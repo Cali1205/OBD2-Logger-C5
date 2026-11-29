@@ -1,0 +1,2 @@
+# CAN sniffer (Y-cable next to another tester), see README "Sniffer"
+CONFIG_LOGGER_CAN_SNIFF=y

@@ -1,0 +1,53 @@
+# Auf die microSD-Karte als CONFIG.TXT (Hauptverzeichnis, FAT32). Zeilen mit # sind Kommentare.
+
+# Bis zu vier bekannte Netze; verbunden wird mit dem stärksten, das gerade in Reichweite ist.
+wifi1_ssid=Zuhause
+wifi1_pass=geheim
+wifi2_ssid=iPhone von Rainer
+wifi2_pass=geheim
+
+# InfluxDB 3: Basis-URL ohne Pfad, Datenbank, Token mit Schreibrecht auf diese Datenbank
+influx_url=https://influx.example.org
+influx_db=car
+influx_token=apiv3_...
+
+# Wert des Tags "vehicle" in allen Tabellen
+vehicle=idbuzz
+
+# --- Feineinstellung (Voreinstellungen stehen hier als Beispiel) ---
+# Sekunden zwischen zwei Abfragerunden
+interval_s=5
+# Spannung an OBD-Pin 16, ab der das Auto als "an oder ladend" gilt
+v_awake=13.0
+# So lange ohne Fahrt und ohne Laden: Abfragen einstellen ...
+quiet_after_s=300
+# ... und so lange den Bus in Ruhe lassen, bevor die Spannung entscheidet
+quiet_len_s=180
+# Schlafdauer zwischen zwei Spannungsmessungen
+sleep_check_s=20
+# Wie oft nach einem bekannten Netz gesucht wird (während das Auto an ist)
+upload_every_s=60
+# Geparkt mit Restdaten auf der Karte: wie oft ein Upload versucht wird
+pending_retry_s=900
+# Stillstand, der eine Fahrt beendet
+trip_gap_s=300
+# 1 = hochgeladene Dateien als .DON auf der Karte behalten
+keep_files=0
+# Füllbyte der Anfragen (VW-Tester: 0x55)
+can_pad=0x55
+
+# --- Bluetooth für die iOS-App ---
+# 0 = aus
+ble=1
+# So erscheint der Logger in der App
+ble_name=OBD2-Logger
+# Sechsstellige PIN, die das iPhone beim Koppeln abfragt. Bitte ändern!
+# Koppeln geht nur in den ersten 5 Minuten nach dem Einstecken (und im Tischmodus).
+ble_pin=123456
+
+# --- Live-Ansicht in jolt (leer = aus) ---
+# Server ohne Pfad und das Logger-Token des Fahrzeugs (in jolt beim Fahrzeug erzeugen)
+jolt_url=
+jolt_token=
+# Sekunden zwischen zwei Meldungen; gemeldet wird nur, solange ein WLAN verbunden ist
+jolt_every_s=15
