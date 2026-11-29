@@ -64,5 +64,69 @@ check(out == image && pacer.done && pacer.progress == 1, "image arrives whole an
 
 check(Signals.info("soc_pct").unit == "%" && Signals.info("gps_lat").decimals == 6 && Signals.info("nope").title == "nope", "signal catalog")
 
+// sniffer decoder: the same capture as 3_firmware/test/host/sniff_test.cjs checks the panel's JavaScript with
+let capture = """
+(10.000000) note #clock 2026-11-25T10:00:00.000Z
+(10.100000) can0 17FC0076#0322F19055555555
+(10.110000) can0 17FE0076#101462F190575630
+(10.111000) can0 17FC0076#300000AAAAAAAAAA
+(10.112000) can0 17FE0076#215A5A5A31323334
+(10.113000) can0 17FE0076#2235363738393031
+(10.200000) note tippe jetzt Codierung
+(10.300000) can0 710#0322F1875555555
+(10.300000) can0 710#0322F18755555555
+(10.301000) can0 746#0322028C55555555
+(10.310000) can0 7B0#037F223155555555
+(10.320000) can0 77A#0662F18731323355
+(10.400000) can0 17FC0076#062E06000102035555
+(10.400000) can0 17FC0076#062E060001020355
+(10.410000) can0 17FE0076#037F2E7855555555
+(11.410000) can0 17FE0076#036E060055555555
+(12.000000) can0 710#0322F18755555555
+(12.010000) can0 77A#0662F18731323455
+(12.100000) can0 17FC0076#023E005555555555
+(12.110000) can0 17FE0076#027E005555555555
+"""
+var dec = SniffDecoder()
+for l in capture.split(whereSeparator: \.isNewline) { dec.line(String(l)) }
+let hexs = { (a: [UInt8]?) in (a ?? []).map { String(format: "%02x", $0) }.joined() }
+check(dec.clock?.date == UDS.isoDate("2026-11-25T10:00:00Z"), "#clock note sets the wall clock")
+check(dec.rows.filter { $0.kind == .note }.map(\.text) == ["tippe jetzt Codierung"], "#clock is not a visible note")
+let txs = dec.rows.filter { $0.kind == .tx }
+check(txs.count == 6, "malformed frames ignored, one row per request: \(txs.map(\.text))")
+if txs.count == 6 {
+    let (vin, gw1, clim, wr, gw2, tp) = (txs[0], txs[1], txs[2], txs[3], txs[4], txs[5])
+    check(vin.text == "ReadDID F190" && UDS.ascii(vin.shownAnswer ?? []) == "WV0ZZZ12345678901" && vin.rid == 0x17FE0076, "multi-frame answer reassembled across the flow control frame")
+    check(hexs(clim.a) == "7f2231", "answer from 7B0 goes to the request on 746 although 710 was asked earlier")
+    check(hexs(gw1.a) == "62f187313233" && dec.pair[0x77A] == 0x710, "11-bit pair 710/77A learnt without a rule")
+    check(wr.write && hexs(wr.a) == "6e0600" && wr.latencyMs == 1010, "write flagged, response pending waited out")
+    check(hexs(gw2.a) == "62f187313234" && tp.text == "TesterPresent 00", "second read, tester present")
+}
+check(dec.dids["\(0x710):\(0xF187)"]?.changes == 1 && dec.dids["\(0x710):\(0xF187)"]?.reads == 2, "value change counted")
+check(dec.dids["\(0x17FC0076):\(0x0600)"]?.written == true && hexs(dec.dids["\(0x17FC0076):\(0x0600)"]?.val) == "010203", "write lands in the DID table")
+let lf = SniffFrame.parse(logger: "c 12.000345 17FC0076#0322F19055555555")
+check(lf == SniffFrame(t: 12.000345, id: 0x17FC0076, ext: true, data: [3, 0x22, 0xF1, 0x90, 0x55, 0x55, 0x55, 0x55]), "logger stream line")
+check(lf?.candump == "(12.000345) can0 17FC0076#0322F19055555555", "candump line for the file")
+check(SniffFrame.parse(logger: "c 1.0 7E8#0") == nil && SniffFrame.parse(logger: "c 1.0 7E8#001122334455667788") == nil, "bad frames refused")
+check(LoggerMessage.parse("sniff lost 12") == .sniffLost(12) && LoggerMessage.parse("sniff off car asleep") == .sniffOff("car asleep"), "sniff lines")
+
+// a session: frames and a note to the file, and the file read back as the recordings list opens it
+let folderExisted = FileManager.default.fileExists(atPath: Sniffer.folder.path)
+let live = Sniffer()
+live.begin()
+for l in ["c 1.000000 17FC0076#0322F19055555555", "c 1.010000 17FE0076#101462F190575630", "c 1.011000 17FC0076#300000AAAAAAAAAA",
+          "c 1.012000 17FE0076#215A5A5A31323334", "c 1.013000 17FE0076#2235363738393031"] { live.ingest(l) }
+live.note("now\ncoding")
+live.end(reason: nil)
+check(live.frames == 5 && live.state == .off && live.decoder.rows.count == 2, "live session: \(live.frames) frames, \(live.decoder.rows.count) rows")
+if let file = live.recording {
+    let back = Sniffer()
+    back.open(file)
+    check(back.frames == 5 && back.decoder.rows.first?.text == "ReadDID F190" && back.decoder.rows.last?.text == "now coding"
+          && back.decoder.clock != nil && UDS.ascii(back.decoder.rows.first?.shownAnswer ?? []) == "WV0ZZZ12345678901", "recording read back")
+    try? FileManager.default.removeItem(at: file)
+    if !folderExisted { try? FileManager.default.removeItem(at: Sniffer.folder) }
+} else { check(false, "recording file") }
+
 print("\(checks) checks, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

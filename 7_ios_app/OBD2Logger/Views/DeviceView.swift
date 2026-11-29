@@ -4,7 +4,6 @@ import UniformTypeIdentifiers
 struct DeviceView: View {
     @Environment(LoggerLink.self) private var link
     @State private var confirmReboot = false
-    @State private var confirmSniffer = false
     @State private var pickFirmware = false
     @State private var fileError: String?
 
@@ -38,6 +37,27 @@ struct DeviceView: View {
                     }
                     .disabled(link.phase != .ready)
                 }
+                Section {
+                    NavigationLink {
+                        SnifferView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: link.sniffer.state == .listening ? "dot.radiowaves.left.and.right" : "waveform.path.ecg")
+                                .font(.title3)
+                                .foregroundStyle(link.sniffer.running ? Color.green : Color.accentColor)
+                                .frame(width: 30)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("CAN sniffer").font(.body.weight(.medium))
+                                Text(link.sniffer.running ? "Listening · \(link.sniffer.frames.formatted()) frames" : "Watch what OBDeleven & co. do")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                } footer: {
+                    Text("Needs an OBD Y-cable. The logger only listens while the other tester works.")
+                }
                 Section("Firmware") {
                     LabeledContent("Version", value: link.firmware ?? "–")
                     if let p = link.otaProgress, p < 1 {
@@ -50,15 +70,6 @@ struct DeviceView: View {
                         if link.otaProgress == 1 { Button("Restart with the new version") { link.reboot() } }
                     }
                     if let fileError { Text(fileError).font(.footnote).foregroundStyle(.red) }
-                }
-                Section {
-                    Button { confirmSniffer = true } label: { Label("Start CAN sniffer", systemImage: "waveform.path.ecg") }
-                        .disabled(link.phase != .ready)
-                    Link(destination: URL(string: "http://192.168.4.1")!) { Label("Open sniffer panel", systemImage: "safari") }
-                } header: {
-                    Text("CAN sniffer")
-                } footer: {
-                    Text("Listens to another tester on a Y-cable. Join the WiFi OBD2-Sniff (password obd2sniff), then open the panel. Back to the logger: \"Back to logger\" in the panel, unplugging, or 10 minutes after the car is switched off.")
                 }
                 Section("Connection") {
                     LabeledContent("Logger", value: link.deviceName ?? "–")
@@ -80,11 +91,6 @@ struct DeviceView: View {
                 Button("Restart", role: .destructive) { link.reboot() }
             } message: {
                 Text("A running recording is closed and then continued.")
-            }
-            .confirmationDialog("Restart as CAN sniffer?", isPresented: $confirmSniffer, titleVisibility: .visible) {
-                Button("Start sniffer") { link.startSniffer() }
-            } message: {
-                Text("The logger stops logging and Bluetooth, and opens its own WiFi OBD2-Sniff instead. The app reconnects once it is the logger again.")
             }
             .fileImporter(isPresented: $pickFirmware, allowedContentTypes: [UTType(filenameExtension: "bin") ?? .data, .data]) { result in
                 load(result)

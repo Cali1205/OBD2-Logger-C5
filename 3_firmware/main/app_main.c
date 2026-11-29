@@ -68,6 +68,9 @@ static void restart_if_asked(sess_t *s)
     esp_restart();
 }
 
+/* A wait the app can cut short (ble.c wakes the main task when it wants the sniffer). */
+static void nap(int64_t ms) { if (ms > 0) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(ms)); }
+
 /* The app is connected, or the logger was just plugged in: stay up for it, at most ten minutes. */
 static void hold_for_app(void)
 {
@@ -76,8 +79,9 @@ static void hold_for_app(void)
     while (ble_connected() || dev_ms() - t0 < (int64_t)app_window_s * 1000) {
         if (dev_ms() - t0 > 600000) break;
         led_rgb(0, 4, 4); vTaskDelay(pdMS_TO_TICKS(100)); led_rgb(0, 0, 0);
-        vTaskDelay(pdMS_TO_TICKS(1900));
+        nap(1900);
         restart_if_asked(NULL);
+        if (ble_sniff_wanted()) sniff_ble(cfg.v_awake);
     }
     app_window_s = 0;
 }
@@ -175,6 +179,13 @@ static void active(bool usb)
         int64_t t0 = dev_ms();
         sample_t x;
         restart_if_asked(&sess);
+        if (ble_sniff_wanted()) {
+            /* two testers asking at once confuse the control units: the logger steps back while the other one works */
+            can_stop();
+            sniff_ble(cfg.v_awake);
+            if (!can_start()) { if (usb) { close_sessions(&sess); return; } go_to_sleep(&sess); }
+            last_busy = dev_ms(); silent = 0;
+        }
         if (!usb) ble_state("active", vbat_read());
         led_rgb(0, 6, 0);
         int answered = read_round(round, fail, dropped, &x);
@@ -202,7 +213,7 @@ static void active(bool usb)
             if (silent < 3 || usb || vbat_read() >= cfg.v_awake) {
                 ESP_LOGI(TAG, "nothing happening - leaving the bus alone for %d s", cfg.quiet_len_s);
                 ble_state("quiet", vbat_read());
-                vTaskDelay(pdMS_TO_TICKS(cfg.quiet_len_s * 1000));
+                nap(cfg.quiet_len_s * 1000LL);
             }
             double v = vbat_read();
             if (!usb && v < cfg.v_awake) { ESP_LOGI(TAG, "%.2f V - the car is off", v); go_to_sleep(&sess); }
@@ -211,7 +222,7 @@ static void active(bool usb)
             continue;
         }
         int64_t wait = (int64_t)cfg.interval_s * 1000 - (dev_ms() - t0);
-        if (wait > 0) vTaskDelay(pdMS_TO_TICKS(wait));
+        nap(wait);
     }
 }
 
@@ -229,7 +240,8 @@ static void bench(void)
         ESP_LOGI(TAG, "pin 16: %.2f V, files waiting: %s", vbat_read(), storage_pending() ? "yes" : "no");
         ble_state("bench", vbat_read());
         restart_if_asked(NULL);
-        vTaskDelay(pdMS_TO_TICKS(5000));
+        if (ble_sniff_wanted()) sniff_ble(cfg.v_awake);
+        nap(5000);
         if (vbat_read() > 6.0) esp_restart();
     }
 }
@@ -291,7 +303,7 @@ void app_main(void)
 #ifdef CONFIG_LOGGER_CAN_SNIFF
     nvs_flash_init();
     led_init();
-    sniff_main(0);
+    sniff_main();
 #endif
     bool cold = esp_reset_reason() != ESP_RST_DEEPSLEEP || rtc.magic != MAGIC;
     double v = vbat_read();
@@ -320,7 +332,6 @@ void app_main(void)
         ESP_LOGE(TAG, "no microSD card - nothing is stored, settings from NVS");
     }
     if (!storage_load_config(&cfg)) ESP_LOGW(TAG, "no settings yet - defaults, no upload");
-    if (sniff_requested()) sniff_main(cfg.v_awake);              /* before WLAN and Bluetooth: it needs their memory */
     rtc.v_awake = (float)cfg.v_awake; rtc.sleep_check_s = cfg.sleep_check_s; rtc.pending_retry_s = cfg.pending_retry_s;
     storage_set_epoch(rtc.epoch);
     net_start(&cfg, rtc.epoch);

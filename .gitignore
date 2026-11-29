@@ -14,3 +14,4 @@ DerivedData/
 .history/
 .DS_Store
 __pycache__/
+7_ios_app/Info.plist

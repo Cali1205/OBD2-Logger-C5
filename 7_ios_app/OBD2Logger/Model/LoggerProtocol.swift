@@ -98,6 +98,8 @@ enum LoggerMessage: Equatable {
     case ok(String)
     case err(String)
     case otaAt(Int)
+    case sniffLost(Int)          // frames the logger could not pass on so far
+    case sniffOff(String)        // sniffing ended without the app asking; the reason
     case unknown(String)
 
     static func parse(_ line: String) -> LoggerMessage {
@@ -125,6 +127,11 @@ enum LoggerMessage: Equatable {
         case "ota":
             let (sub, n) = split(rest)
             if sub == "at", let v = Int(n) { return .otaAt(v) }
+            return .unknown(line)
+        case "sniff":
+            let (sub, arg) = split(rest)
+            if sub == "lost", let n = Int(arg) { return .sniffLost(n) }
+            if sub == "off" { return .sniffOff(arg) }
             return .unknown(line)
         case "ok": return .ok(rest)
         case "err": return .err(rest)

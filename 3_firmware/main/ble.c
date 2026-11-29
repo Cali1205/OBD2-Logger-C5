@@ -9,6 +9,7 @@
  * on the bench; bonded phones reconnect at any time. */
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
@@ -54,12 +55,16 @@ static double vbat_last;
 static uint32_t rounds;
 static char last_round[4800];          /* sent again on connect, so the app shows values at once */
 static volatile int64_t reboot_at_us;  /* the app asked for a restart; the main loop does it, this is the fallback */
+static volatile bool sniff_wanted;     /* the app asked to listen to another tester (sniff_ble.c) */
+static volatile uint32_t sniff_test;   /* made-up frames asked for, to measure the Bluetooth path on the bench */
+static TaskHandle_t main_task;         /* woken when the app wants something of the main loop */
 
 static void advertise(void);
 
 /* ------------------------------------------------------------------ sending */
 
-static void tx_raw(const char *p, size_t n)
+/* keep: buffers left for everything but the sniffer stream, so the app's commands still get through */
+static void tx_raw(const char *p, size_t n, int keep)
 {
     if (conn == BLE_HS_CONN_HANDLE_NONE || !subscribed) return;
     size_t chunk = ble_att_mtu(conn);
@@ -67,7 +72,10 @@ static void tx_raw(const char *p, size_t n)
     while (n) {
         size_t k = n < chunk ? n : chunk;
         int rc = BLE_HS_ENOMEM;
-        for (int tries = 0; tries < 100 && conn != BLE_HS_CONN_HANDLE_NONE; tries++) {
+        /* the sniffer stream waits longer instead of losing frames: its own queue counts what overflows */
+        int waited = 0, limit = keep ? 1000 : 100;
+        for (int tries = 0; tries < limit && conn != BLE_HS_CONN_HANDLE_NONE; tries++) {
+            if (os_msys_num_free() <= keep && waited++ < 400) { vTaskDelay(pdMS_TO_TICKS(5)); tries--; continue; }
             struct os_mbuf *om = ble_hs_mbuf_from_flat(p, k);
             rc = om ? ble_gatts_notify_custom(conn, tx_handle, om) : BLE_HS_ENOMEM;   /* consumes om */
             if (rc != BLE_HS_ENOMEM && rc != BLE_HS_EBUSY) break;
@@ -87,7 +95,7 @@ static void tx_vline(const char *fmt, va_list ap)
     if (n > 0) {
         if ((size_t)n > sizeof buf - 2) n = sizeof buf - 2;
         buf[n++] = '\n';
-        tx_raw(buf, (size_t)n);
+        tx_raw(buf, (size_t)n, 0);
     }
     xSemaphoreGive(tx_mtx);
 }
@@ -193,10 +201,19 @@ static void run_cmd(char *s)
         tx_line("ok reboot");
         reboot_at_us = esp_timer_get_time() + 15000000;
     }
-    else if (!strcmp(s, "sniff")) {
-        if (!sniff_request()) { tx_line("err sniff flash not writable"); return; }
-        tx_line("ok sniff");
-        reboot_at_us = esp_timer_get_time() + 15000000;
+    else if (!strcmp(s, "sniff start")) {
+        /* 15-30 ms instead of iOS's usual 30: more frames per second (Apple's accessory guidelines allow it) */
+        struct ble_gap_upd_params p = { .itvl_min = 12, .itvl_max = 24, .latency = 0, .supervision_timeout = 400 };
+        if (conn != BLE_HS_CONN_HANDLE_NONE) ble_gap_update_params(conn, &p);
+        sniff_wanted = true;
+        tx_line("ok sniff start");
+        if (main_task) xTaskNotifyGive(main_task);
+    }
+    else if (!strcmp(s, "sniff stop")) { sniff_wanted = false; tx_line("ok sniff stop"); }
+    else if (!strncmp(s, "sniff test ", 11)) {
+        if (!sniff_wanted) { tx_line("err sniff test only while sniffing"); return; }
+        sniff_test = (uint32_t)strtoul(s + 11, NULL, 10);
+        tx_line("ok sniff test");
     }
     else tx_line("err unknown command");
 }
@@ -274,6 +291,9 @@ static int on_gap(struct ble_gap_event *ev, void *arg)
         if (ev->connect.status) { advertise(); break; }
         conn = ev->connect.conn_handle; encrypted = false;
         ESP_LOGI(TAG, "phone connected");
+        /* longer packets and the 2 Mbit radio, where the phone has them: the sniffer streams a lot */
+        ble_gap_set_data_len(conn, 251, 2120);
+        ble_gap_set_prefered_le_phy(conn, BLE_GAP_LE_PHY_2M_MASK | BLE_GAP_LE_PHY_1M_MASK, BLE_GAP_LE_PHY_2M_MASK | BLE_GAP_LE_PHY_1M_MASK, 0);
         break;
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGI(TAG, "phone gone (reason 0x%x)", ev->disconnect.reason);
@@ -351,6 +371,7 @@ void ble_start(cfg_t *c, int pair_window_s)
 {
     if (running) return;
     active = c;
+    main_task = xTaskGetCurrentTaskHandle();
     pair_until_us = pair_window_s < 0 ? INT64_MAX : esp_timer_get_time() + (int64_t)pair_window_s * 1000000;
     if (!tx_mtx) tx_mtx = xSemaphoreCreateMutex();
     if (!cmd_q) {
@@ -389,6 +410,33 @@ void ble_stop(void)
 bool ble_connected(void) { return running && conn != BLE_HS_CONN_HANDLE_NONE; }
 
 bool ble_reboot_pending(void) { return reboot_at_us != 0; }
+
+bool ble_sniff_wanted(void) { return sniff_wanted; }
+
+void ble_sniff_off(const char *why)
+{
+    sniff_wanted = false;
+    tx_line("sniff off %s", why);
+}
+
+uint32_t ble_sniff_test_frames(void) { uint32_t n = sniff_test; sniff_test = 0; return n; }
+
+void ble_stream(const char *p, size_t n)
+{
+    if (!subscribed) return;
+    xSemaphoreTake(tx_mtx, portMAX_DELAY);
+    tx_raw(p, n, 10);
+    xSemaphoreGive(tx_mtx);
+}
+
+size_t ble_stream_chunk(void)
+{
+    uint16_t c = conn;
+    size_t mtu = c != BLE_HS_CONN_HANDLE_NONE ? ble_att_mtu(c) : 0;
+    return mtu > 23 ? mtu - 3 : 20;
+}
+
+void ble_state_name(char *out, size_t cap) { strlcpy(out, state_name, cap); }
 
 void ble_state(const char *state, double vbat)
 {

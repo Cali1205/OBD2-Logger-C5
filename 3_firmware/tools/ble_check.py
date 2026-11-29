@@ -6,11 +6,12 @@
     python tools/ble_check.py "set interval_s=10" save
     python tools/ble_check.py --listen 60           # print live lines for a minute
     python tools/ble_check.py --ota build-logger/obd2logger.bin
+    python tools/ble_check.py --sniff 5000          # sniffer: how many frames per second get through Bluetooth
 
 Pairing: the logger wants a PIN (ble_pin, default 123456; --pin to change). On Windows the script
 pairs with that PIN itself while pairing is open (on USB, or 5 minutes after plugging in); afterwards
 the bond is kept. --repair drops an old bond first (needed after the logger lost its bonds)."""
-import argparse, asyncio, hashlib, sys
+import argparse, asyncio, hashlib, sys, time
 
 from bleak import BleakClient, BleakScanner
 
@@ -107,11 +108,42 @@ async def ota(link, path):
     print("update written - send 'reboot' to start it" if done and done.startswith("ok") else f"update failed: {done}")
 
 
+async def sniff_bench(link, n):
+    """The logger makes up n frames (counting down in the last four bytes) and streams them like real ones."""
+    await link.send("sniff start")
+    if not (await link.until(lambda l: l.startswith(("ok sniff", "err")))).startswith("ok"):
+        sys.exit("logger refused to sniff")
+    if not await link.until(lambda l: '"state":"sniff"' in l, 60, show=False):   # the main loop picks it up
+        sys.exit("the logger did not start sniffing")
+    await link.send(f"sniff test {n}")
+    got, gaps, prev, t_first = 0, 0, None, None
+    while got < n:
+        try:
+            line = await asyncio.wait_for(link.lines.get(), 10)
+        except asyncio.TimeoutError:
+            break
+        if not line.startswith("c "):
+            print("  " + line)
+            continue
+        count = int(line[-8:], 16)
+        if prev is not None and count != prev - 1:
+            gaps += 1
+        prev, got = count, got + 1
+        t_first = t_first or time.monotonic()
+        t_last = time.monotonic()
+    secs = (t_last - t_first) if got > 1 else 0
+    print(f"  {got} of {n} frames, {gaps} gaps, {got / secs:.0f} frames/s" if secs else f"  {got} of {n} frames")
+    await link.send("sniff stop")
+    await link.until(lambda l: l.startswith("ok sniff stop"), show=False)
+    return got == n and not gaps
+
+
 async def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("commands", nargs="*", help="commands to send after hello, e.g. status config \"set interval_s=10\" save reboot")
     ap.add_argument("--listen", type=int, default=0, help="then print everything for this many seconds")
     ap.add_argument("--ota", help="firmware image to upload")
+    ap.add_argument("--sniff", type=int, default=0, help="sniffer bench test: stream this many made-up frames")
     ap.add_argument("--pin", default="123456", help="ble_pin of the logger")
     ap.add_argument("--repair", action="store_true", help="forget an existing bond and pair again")
     a = ap.parse_args()
@@ -141,6 +173,8 @@ async def main():
                 await link.until(lambda l: l.startswith(("ok", "err", "status")))
         if a.ota:
             await ota(link, a.ota)
+        if a.sniff and not await sniff_bench(link, a.sniff):
+            sys.exit("sniffer bench test: frames missing")
         if a.listen:
             await link.until(lambda l: False, timeout=a.listen)
 

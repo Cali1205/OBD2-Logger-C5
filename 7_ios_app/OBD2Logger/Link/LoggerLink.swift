@@ -63,6 +63,7 @@ final class LoggerLink: NSObject {
     private(set) var otaProgress: Double?
     private(set) var otaMessage: String?
     private(set) var log: [String] = []
+    let sniffer = Sniffer()
 
     var knownDevice: UUID? {
         get { UserDefaults.standard.string(forKey: "logger.device").flatMap(UUID.init) }
@@ -131,7 +132,18 @@ final class LoggerLink: NSObject {
     func refreshStatus() { send("status") }
     func uploadNow() { send("upload") }
     func reboot() { send("reboot") }
-    func startSniffer() { send("sniff") }
+
+    /// The logger stops reading the car and passes on what another tester (OBDeleven …) says on the bus.
+    func startSniffing() {
+        guard phase == .ready else { return }
+        sniffer.begin()
+        send("sniff start")
+    }
+
+    func stopSniffing() {
+        sniffer.stopping()
+        if phase == .ready { send("sniff stop") } else { sniffer.end(reason: nil) }
+    }
 
     func loadConfig() {
         guard phase == .ready else { return }
@@ -180,6 +192,7 @@ final class LoggerLink: NSObject {
     }
 
     private func handle(_ line: String) {
+        if line.hasPrefix("c ") { sniffer.ingest(line); return }     // a sniffed frame: hundreds a second, not for the log
         let msg = LoggerMessage.parse(line)
         switch msg {
         case .live: break
@@ -190,6 +203,8 @@ final class LoggerLink: NSObject {
             firmware = fw; deviceName = name
         case .status(let s):
             status = s; statusAt = Date()
+            if s.state == "sniff" { sniffer.confirm() }
+            else if sniffer.state == .listening || sniffer.state == .stopping { sniffer.end(reason: nil) }   // not while it starts: the main loop takes a moment
         case .live(let r):
             latest = r; latestAt = Date()
             remember(r)
@@ -228,9 +243,15 @@ final class LoggerLink: NSObject {
             if text.hasPrefix("ota") {
                 pacer = nil; pendingImage = nil; otaProgress = nil
                 otaMessage = "Fehler: " + text.dropFirst(4)
+            } else if text.hasPrefix("sniff") {
+                sniffer.end(reason: String(text.dropFirst(6)))
             } else {
                 replies.append("err " + text)
             }
+        case .sniffLost(let n):
+            sniffer.lostFrames(n)
+        case .sniffOff(let why):
+            sniffer.end(reason: why)
         case .unknown:
             break
         }

@@ -58,6 +58,16 @@ bool ble_reboot_pending(void);                   /* the app asked for a restart:
 void ble_state(const char *state, double vbat);   /* what the logger does now: boot setup active quiet sleep bench */
 void ble_send_round(const char *stored);          /* a stored line "S|T|C <dev_ms> <fields>" goes to the app too */
 void ble_say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   /* one message line to the app */
+void ble_state_name(char *out, size_t cap);      /* the state last set with ble_state() */
+bool ble_sniff_wanted(void);                     /* the app wants the CAN traffic of another tester */
+void ble_sniff_off(const char *why);             /* sniffing ends without the app asking: tell it why */
+uint32_t ble_sniff_test_frames(void);            /* made-up frames the app asked for (bench test), once */
+void ble_stream(const char *p, size_t n);        /* raw lines to the app, waits while Bluetooth is busy */
+size_t ble_stream_chunk(void);                   /* bytes in one notification */
+
+/* ---- sniff_ble.c: listen-only, every frame to the app; returns when the app stops it, is gone 5 minutes,
+ * or the car sleeps 10 minutes (pin 16 between 6 V and v_off) */
+void sniff_ble(double v_off);
 
 /* ---- ota.c: firmware update from the app */
 #define OTA_WINDOW 8192                    /* bytes the phone may send beyond the last acknowledgement */
@@ -67,11 +77,9 @@ void ota_cancel(void);
 bool ota_running(void);
 void ota_confirm(void);                    /* a freshly updated image made it to app_main: keep it */
 
-/* ---- sniff.c: listen-only capture with a control panel on the chip's own WLAN */
-bool sniff_request(void);                  /* the app asked for it: the next start is a sniffer start */
-bool sniff_requested(void);                /* true once after sniff_request(); any later start is the logger again */
-/* v_off > 0: on the car's supply and below v_off (car asleep) for 10 minutes, restart as the logger */
-void sniff_main(double v_off) __attribute__((noreturn));
+#ifdef CONFIG_LOGGER_CAN_SNIFF         /* sniff.c: listen-only capture with a control panel on the chip's own WLAN */
+void sniff_main(void) __attribute__((noreturn));
+#endif
 
 #ifdef CONFIG_LOGGER_CAN_TEST          /* webtest.c: status page on the chip's own WLAN */
 void web_start(void);
