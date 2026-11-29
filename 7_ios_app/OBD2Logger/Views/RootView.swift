@@ -8,10 +8,10 @@ struct RootView: View {
             ConnectView()
         } else {
             TabView {
-                DashboardView().tabItem { Label("Auto", systemImage: "car.fill") }
-                ValuesView().tabItem { Label("Werte", systemImage: "list.bullet.rectangle") }
-                TripsView().tabItem { Label("Fahrten", systemImage: "road.lanes") }
-                ConfigView().tabItem { Label("Einstellungen", systemImage: "slider.horizontal.3") }
+                DashboardView().tabItem { Label("Car", systemImage: "car.fill") }
+                ValuesView().tabItem { Label("Values", systemImage: "list.bullet.rectangle") }
+                TripsView().tabItem { Label("Trips", systemImage: "road.lanes") }
+                ConfigView().tabItem { Label("Settings", systemImage: "slider.horizontal.3") }
                 DeviceView().tabItem { Label("Logger", systemImage: "cpu") }
             }
         }
@@ -39,15 +39,15 @@ struct ConnectionBanner: View {
         switch link.phase {
         case .ready:
             if let at = link.latestAt, Date().timeIntervalSince(at) > 30, ["active", "usb"].contains(link.status?.state ?? "") {
-                return ("Seit \(Int(Date().timeIntervalSince(at))) s keine Werte", .orange)
+                return ("No values for \(Int(Date().timeIntervalSince(at))) s", .orange)
             }
             return nil
-        case .connecting: return ("Warte auf den Logger. Er ist erreichbar, solange das Auto an ist.", .secondary)
-        case .pairing: return ("Verbinde …", .secondary)
-        case .bluetoothOff: return ("Bluetooth ist aus", .red)
-        case .unauthorized: return ("Bluetooth für die App in den Einstellungen erlauben", .red)
+        case .connecting: return ("Waiting for the logger. It can be reached while the car is on.", .secondary)
+        case .pairing: return ("Connecting …", .secondary)
+        case .bluetoothOff: return ("Bluetooth is off", .red)
+        case .unauthorized: return ("Allow Bluetooth for the app in Settings", .red)
         case .failed(let why): return (why, .red)
-        case .idle, .scanning: return ("Nicht verbunden", .secondary)
+        case .idle, .scanning: return ("Not connected", .secondary)
         }
     }
 }

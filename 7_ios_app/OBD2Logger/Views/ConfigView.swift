@@ -12,8 +12,8 @@ struct ConfigView: View {
                 ConnectionBanner().listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                 if link.config.isEmpty {
                     Section {
-                        if link.configLoading { HStack { ProgressView(); Text("Lade Einstellungen …") } }
-                        else { Button("Einstellungen laden") { link.loadConfig() }.disabled(link.phase != .ready) }
+                        if link.configLoading { HStack { ProgressView(); Text("Loading settings …") } }
+                        else { Button("Load settings") { link.loadConfig() }.disabled(link.phase != .ready) }
                     }
                 }
                 ForEach(ConfigCatalog.sections, id: \.self) { section in
@@ -26,18 +26,18 @@ struct ConfigView: View {
                 }
                 if !link.config.isEmpty {
                     Section {
-                        Text("Gespeichert wird auf der Karte in CONFIG.TXT. Kommentare bleiben erhalten, die alte Fassung liegt danach als CONFIG.BAK daneben. Wirksam wird es nach einem Neustart des Loggers.")
+                        Text("Settings are saved on the card in CONFIG.TXT (without a card in the logger's flash). Comments are kept, the old version is kept next to it as CONFIG.BAK. They take effect after the logger restarts.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
             }
-            .navigationTitle("Einstellungen")
+            .navigationTitle("Settings")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Speichern") { save() }.disabled(changes.isEmpty || !problems.isEmpty || link.phase != .ready)
+                    Button("Save") { save() }.disabled(changes.isEmpty || !problems.isEmpty || link.phase != .ready)
                 }
                 ToolbarItem(placement: .cancellationAction) {
-                    if !draft.isEmpty { Button("Verwerfen") { draft = [:] } }
+                    if !draft.isEmpty { Button("Discard") { draft = [:] } }
                 }
             }
             .task(id: link.phase) {
@@ -101,7 +101,7 @@ struct ConfigRow: View {
     @ViewBuilder private func field(_ l: ConfigLabel) -> some View {
         let unit = l.unit.isEmpty ? "" : " \(l.unit)"
         if entry.meta.secret {
-            SecureField(entry.value == "***" ? "gesetzt, unverändert" : "nicht gesetzt", text: $text)
+            SecureField(entry.value == "***" ? "set, unchanged" : "not set", text: $text)
                 .keyboardType(entry.meta.key == "ble_pin" ? .numberPad : .default)
         } else {
             switch entry.meta.type {
@@ -123,8 +123,8 @@ struct SaveResult: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Antwort des Loggers") {
-                    if link.replies.isEmpty { HStack { ProgressView(); Text("Warte …") } }
+                Section("Logger response") {
+                    if link.replies.isEmpty { HStack { ProgressView(); Text("Waiting …") } }
                     ForEach(Array(link.replies.enumerated()), id: \.offset) { _, r in
                         Label(text(r), systemImage: r.hasPrefix("ok") ? "checkmark.circle.fill" : "xmark.octagon.fill")
                             .foregroundStyle(r.hasPrefix("ok") ? Color.green : Color.red)
@@ -132,16 +132,16 @@ struct SaveResult: View {
                 }
                 if saved {
                     Section {
-                        Button("Jetzt neu starten") { link.reboot(); onDone(); dismiss() }
-                        Button("Später", role: .cancel) { onDone(); dismiss() }
+                        Button("Restart now") { link.reboot(); onDone(); dismiss() }
+                        Button("Later", role: .cancel) { onDone(); dismiss() }
                     } footer: {
-                        Text("Die neuen Werte gelten nach dem Neustart. Er dauert ein paar Sekunden, die App verbindet sich danach von selbst.")
+                        Text("The new values apply after the restart. It takes a few seconds, then the app reconnects by itself.")
                     }
                 } else if failed {
-                    Section { Button("Schließen") { onDone(); dismiss() } }
+                    Section { Button("Close") { onDone(); dismiss() } }
                 }
             }
-            .navigationTitle("Speichern")
+            .navigationTitle("Save")
             .navigationBarTitleDisplayMode(.inline)
         }
         .presentationDetents([.medium, .large])
@@ -152,12 +152,12 @@ struct SaveResult: View {
 
     private func text(_ r: String) -> String {
         let body = r.split(separator: " ", maxSplits: 1).dropFirst().first.map(String.init) ?? r
-        if body.hasPrefix("save restart") { return "Auf der Karte gespeichert" }
-        if body.hasPrefix("save nothing") { return "Nichts geändert" }
-        if body.hasPrefix("save") { return "Karte nicht beschreibbar" }
+        if body.hasPrefix("save restart") { return "Saved" }
+        if body.hasPrefix("save nothing") { return "Nothing changed" }
+        if body.hasPrefix("save") { return "Could not save" }
         let parts = body.split(separator: " ").map(String.init)      // "set key [reason…]"
         guard parts.count >= 2 else { return body }
         let title = ConfigCatalog.label(parts[1]).title
-        return r.hasPrefix("ok") ? title : "\(title): \(parts.dropFirst(2).joined(separator: " ") == "unknown key" ? "unbekannt" : "Wert nicht erlaubt")"
+        return r.hasPrefix("ok") ? title : "\(title): \(parts.dropFirst(2).joined(separator: " ") == "unknown key" ? "unknown" : "value not allowed")"
     }
 }

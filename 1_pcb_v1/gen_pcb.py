@@ -59,7 +59,7 @@ part('D3', 'Diode_SMD', 'D_SOD-123', 'B5819W', 36.5, 32.6, 180, {'1': 'VBUS', '2
 # --- CAN
 part('U2', 'Package_SO', 'SOIC-8_3.9x4.9mm_P1.27mm', 'TJA1042T/3', 19.6, 5.5, 90,
      {'1': 'CAN_TX', '2': 'GND', '3': '+5V', '4': 'CAN_RX', '5': '+3V3', '6': 'CANL', '7': 'CANH', '8': 'CAN_STB'},
-     'TJA1042T/3/1J', 'C132227', 'HS-CAN-Transceiver, VIO 3.3 V, Standby mit Bus-Wake')
+     'TJA1042T/3/1J', 'C132227', 'HS-CAN-Transceiver, VIO 3.3 V, standby with bus wake')
 part('C7', C, C0603, '100nF/50V', 19.9, 10.4, 0, {'1': '+5V', '2': 'GND'}, 'CC0603KRX7R9BB104', 'C14663', '')
 part('C8', C, C0603, '100nF/50V', 20.5, 0.95, 0, {'1': 'GND', '2': '+3V3'}, 'CC0603KRX7R9BB104', 'C14663', '')
 part('D4', 'Package_TO_SOT_SMD', 'SOT-23', 'NUP2105L', 10.0, 4.0, 180, {'1': 'CANH', '2': 'CANL', '3': 'GND'},

@@ -13,27 +13,27 @@ struct DeviceView: View {
                 ConnectionBanner().listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                 if let s = link.status {
                     let st = Format.state(s.state)
-                    Section("Zustand") {
+                    Section("State") {
                         Label(st.0, systemImage: st.2).foregroundStyle(st.1)
-                        LabeledContent("Spannung Pin 16", value: "\(Format.value(s.vbat, decimals: 2)) V")
-                        LabeledContent("WLAN", value: s.wifi.isEmpty ? "nicht verbunden" : s.wifi)
-                        LabeledContent("Letzter Upload", value: s.upload_s < 0 ? "seit dem Start keiner" : "vor \(Format.duration(s.upload_s))")
-                        if let j = s.jolt_s, j >= 0 { LabeledContent("Letzte Meldung an jolt", value: "vor \(Format.duration(j))") }
+                        LabeledContent("Voltage pin 16", value: "\(Format.value(s.vbat, decimals: 2)) V")
+                        LabeledContent("WiFi", value: s.wifi.isEmpty ? "not connected" : s.wifi)
+                        LabeledContent("Last upload", value: s.upload_s < 0 ? "none since start" : "\(Format.duration(s.upload_s)) ago")
+                        if let j = s.jolt_s, j >= 0 { LabeledContent("Last report to jolt", value: "\(Format.duration(j)) ago") }
                         if s.card == false {
-                            Label("Keine SD-Karte: nichts wird gespeichert, Einstellungen liegen im Logger", systemImage: "sdcard").foregroundStyle(.orange)
+                            Label("No SD card: nothing is stored, settings are kept in the logger", systemImage: "sdcard").foregroundStyle(.orange)
                         } else {
-                            LabeledContent("Dateien auf der Karte", value: s.pending ? "warten auf Upload" : "alle hochgeladen")
+                            LabeledContent("Files on the card", value: s.pending ? "waiting for upload" : "all uploaded")
                         }
-                        LabeledContent("Abfragerunden", value: "\(s.rounds)")
-                        LabeledContent("Wach seit", value: Format.duration(s.uptime_s))
-                        if s.pairing { Label("Kopplung für neue iPhones offen", systemImage: "lock.open").foregroundStyle(.orange) }
+                        LabeledContent("Polling rounds", value: "\(s.rounds)")
+                        LabeledContent("Awake for", value: Format.duration(s.uptime_s))
+                        if s.pairing { Label("Pairing open for new iPhones", systemImage: "lock.open").foregroundStyle(.orange) }
                     }
                     Section {
-                        Button { link.uploadNow() } label: { Label("Jetzt hochladen", systemImage: "icloud.and.arrow.up") }
-                        Button { link.refreshStatus() } label: { Label("Zustand aktualisieren", systemImage: "arrow.clockwise") }
-                        Button(role: .destructive) { confirmReboot = true } label: { Label("Neu starten", systemImage: "restart") }
+                        Button { link.uploadNow() } label: { Label("Upload now", systemImage: "icloud.and.arrow.up") }
+                        Button { link.refreshStatus() } label: { Label("Refresh state", systemImage: "arrow.clockwise") }
+                        Button(role: .destructive) { confirmReboot = true } label: { Label("Restart", systemImage: "restart") }
                     } footer: {
-                        Text("Hochladen braucht ein bekanntes WLAN in Reichweite, zum Beispiel den Hotspot dieses iPhones.")
+                        Text("Uploading needs a known WiFi in range, for example this iPhone's hotspot.")
                     }
                     .disabled(link.phase != .ready)
                 }
@@ -41,23 +41,23 @@ struct DeviceView: View {
                     LabeledContent("Version", value: link.firmware ?? "–")
                     if let p = link.otaProgress, p < 1 {
                         ProgressView(value: p) { Text(link.otaMessage ?? "") }
-                        Button("Update abbrechen", role: .destructive) { link.cancelUpdate() }
+                        Button("Cancel update", role: .destructive) { link.cancelUpdate() }
                     } else {
-                        Button { pickFirmware = true } label: { Label("Update einspielen …", systemImage: "arrow.down.doc") }
+                        Button { pickFirmware = true } label: { Label("Install update …", systemImage: "arrow.down.doc") }
                             .disabled(link.phase != .ready)
                         if let m = link.otaMessage { Text(m).font(.footnote).foregroundStyle(.secondary) }
-                        if link.otaProgress == 1 { Button("Neu starten mit der neuen Version") { link.reboot() } }
+                        if link.otaProgress == 1 { Button("Restart with the new version") { link.reboot() } }
                     }
                     if let fileError { Text(fileError).font(.footnote).foregroundStyle(.red) }
                 }
-                Section("Verbindung") {
+                Section("Connection") {
                     LabeledContent("Logger", value: link.deviceName ?? "–")
-                    if link.phase == .ready { Button("Trennen") { link.disconnect() } }
-                    else if let id = link.knownDevice { Button("Verbinden") { link.connect(id) } }
-                    Button("Anderen Logger wählen", role: .destructive) { link.forget() }
+                    if link.phase == .ready { Button("Disconnect") { link.disconnect() } }
+                    else if let id = link.knownDevice { Button("Connect") { link.connect(id) } }
+                    Button("Choose another logger", role: .destructive) { link.forget() }
                 }
                 Section {
-                    DisclosureGroup("Meldungen") {
+                    DisclosureGroup("Messages") {
                         ForEach(Array(link.log.suffix(60).reversed().enumerated()), id: \.offset) { _, l in
                             Text(l).font(.caption.monospaced()).textSelection(.enabled)
                         }
@@ -66,10 +66,10 @@ struct DeviceView: View {
             }
             .navigationTitle("Logger")
             .refreshable { link.refreshStatus() }
-            .confirmationDialog("Logger neu starten?", isPresented: $confirmReboot, titleVisibility: .visible) {
-                Button("Neu starten", role: .destructive) { link.reboot() }
+            .confirmationDialog("Restart the logger?", isPresented: $confirmReboot, titleVisibility: .visible) {
+                Button("Restart", role: .destructive) { link.reboot() }
             } message: {
-                Text("Eine laufende Aufzeichnung wird dabei geschlossen und danach fortgesetzt.")
+                Text("A running recording is closed and then continued.")
             }
             .fileImporter(isPresented: $pickFirmware, allowedContentTypes: [UTType(filenameExtension: "bin") ?? .data, .data]) { result in
                 load(result)
@@ -85,7 +85,7 @@ struct DeviceView: View {
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             let data = try Data(contentsOf: url)
             // an ESP32 app image starts with 0xE9; anything else is not firmware
-            guard data.count > 1024, data.first == 0xE9 else { fileError = "Das ist keine Firmware-Datei (obd2logger.bin aus build-logger)."; return }
+            guard data.count > 1024, data.first == 0xE9 else { fileError = "This is not a firmware file (obd2logger.bin from build-logger)."; return }
             link.startUpdate(image: data)
         } catch {
             fileError = error.localizedDescription

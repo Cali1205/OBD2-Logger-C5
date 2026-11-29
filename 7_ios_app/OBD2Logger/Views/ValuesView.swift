@@ -29,10 +29,10 @@ struct ValuesView: View {
                     }
                 }
             }
-            .searchable(text: $query, prompt: "Wert suchen")
-            .navigationTitle("Alle Werte")
+            .searchable(text: $query, prompt: "Search values")
+            .navigationTitle("All values")
             .overlay {
-                if link.latest == nil { ContentUnavailableView("Noch keine Werte", systemImage: "car", description: Text("Sie kommen etwa alle 5 Sekunden, solange das Auto an ist.")) }
+                if link.latest == nil { ContentUnavailableView("No values yet", systemImage: "car", description: Text("They arrive about every 5 seconds while the car is on.")) }
             }
         }
     }
@@ -49,15 +49,15 @@ struct ValuesView: View {
 
     private func groupTitle(_ g: String) -> String {
         switch g {
-        case "BMS": return "Batterie (BMS)"
-        case "VEHICLE": return "Fahrzeug"
-        case "CLIMATE": return "Klima"
-        case "CHARGER": return "Ladegerät"
-        case "AKKU11": return "Bordnetz"
+        case "BMS": return "Battery (BMS)"
+        case "VEHICLE": return "Vehicle"
+        case "CLIMATE": return "Climate"
+        case "CHARGER": return "Charger"
+        case "AKKU11": return "12 V system"
         case "DCDC": return "DC/DC-Wandler"
-        case "OCU": return "Telematik / GPS"
-        case "LOGGER": return "Berechnet im Logger"
-        case "": return "Sonstige"
+        case "OCU": return "Telematics / GPS"
+        case "LOGGER": return "Computed in the logger"
+        case "": return "Other"
         default: return g
         }
     }
@@ -76,12 +76,12 @@ struct SignalDetail: View {
                 Text(Format.signal(name, link.latest?[name]))
                     .font(.largeTitle.weight(.semibold)).monospacedDigit()
             }
-            Section("Letzte 30 Minuten") {
+            Section("Last 30 minutes") {
                 if points.count < 2 {
-                    Text("Sammle Werte …").foregroundStyle(.secondary)
+                    Text("Collecting values …").foregroundStyle(.secondary)
                 } else {
                     Chart(points) { p in
-                        LineMark(x: .value("Zeit", p.date), y: .value(s.unit, p.value))
+                        LineMark(x: .value("Time", p.date), y: .value(s.unit, p.value))
                             .interpolationMethod(.monotone)
                     }
                     .chartYScale(domain: .automatic(includesZero: false))
@@ -94,7 +94,7 @@ struct SignalDetail: View {
             }
             Section {
                 LabeledContent("Name", value: name)
-                if !s.group.isEmpty { LabeledContent("Steuergerät", value: s.group) }
+                if !s.group.isEmpty { LabeledContent("ECU", value: s.group) }
             }
         }
         .navigationTitle(s.title)

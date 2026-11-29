@@ -95,8 +95,8 @@ part('U5', 'RF_GPS', 'Quectel_L76', 'L76K', GX, GY, 90,
 part('J4', 'Connector_Coaxial', 'U.FL_Hirose_U.FL-R-SMT-1_Vertical', 'U.FL GNSS', 4.4, 3.0, 0,
      {'1': 'GNSS_ANT', '2': 'GND'}, 'U.FL-R-SMT-1(80)', '', 'Antennenbuchse GNSS (aktive Antenne)', 'B', 'gps')
 part('C17', C, C0402, '100pF', 2.7, 5.85, 90, {'1': 'GNSS_RF', '2': 'GNSS_ANT'}, 'CL05C101JB5NNNC', '', 'DC-Block', 'B', 'gps')
-part('L3', 'Inductor_SMD', 'L_0402_1005Metric', '47nH', 1.3, 3.9, 90, {'1': 'GNSS_ANT', '2': 'GNSS_BIAS'}, 'LQG15HS47NJ02D', '', 'Bias-T (nur aktive Antenne)', 'B', 'gps')
-part('R16', R, R0402, '10R', 1.3, 1.7, 90, {'1': 'GNSS_BIAS', '2': 'GNSS_VRF'}, '0402WGF100JTCE', '', 'Bias-T (nur aktive Antenne)', 'B', 'gps')
+part('L3', 'Inductor_SMD', 'L_0402_1005Metric', '47nH', 1.3, 3.9, 90, {'1': 'GNSS_ANT', '2': 'GNSS_BIAS'}, 'LQG15HS47NJ02D', '', 'bias tee (active antenna only)', 'B', 'gps')
+part('R16', R, R0402, '10R', 1.3, 1.7, 90, {'1': 'GNSS_BIAS', '2': 'GNSS_VRF'}, '0402WGF100JTCE', '', 'bias tee (active antenna only)', 'B', 'gps')
 part('C18', C, C0402, '100nF/16V', 11.6, 16.0, 90, {'1': 'VPERI', '2': 'GND'}, 'CL05B104KO5NNNC', 'C1525', '', 'B', 'gps')
 part('C19', C, C0603, '4.7uF/10V', 11.7, 12.6, 90, {'1': 'VPERI', '2': 'GND'}, 'CL10A475KP8NNNC', '', '', 'B', 'gps')
 

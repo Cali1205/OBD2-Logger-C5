@@ -62,13 +62,13 @@ jobs:
           echo "KEY_PATH=$RUNNER_TEMP/keys/AuthKey_$KEY_ID.p8" >> "$GITHUB_ENV"
       - name: Generate the Xcode project
         run: brew install xcodegen && xcodegen generate
-      - name: Archive (signing is managed by Xcode through the API key)
+      # Archived unsigned: signing here would need a development profile, and that needs a registered device.
+      # The export below signs it for the App Store with a cloud-managed distribution certificate.
+      - name: Archive
         run: |
           xcodebuild archive -quiet -project OBD2Logger.xcodeproj -scheme OBD2Logger \
             -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/OBD2Logger.xcarchive" \
-            -allowProvisioningUpdates -authenticationKeyPath "$KEY_PATH" \
-            -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID" \
-            DEVELOPMENT_TEAM="$TEAM_ID" PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
+            CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM="$TEAM_ID" PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
             CURRENT_PROJECT_VERSION="${{ github.run_number }}"
       - name: Upload to App Store Connect
         run: |

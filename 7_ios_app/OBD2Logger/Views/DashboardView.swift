@@ -15,26 +15,26 @@ struct DashboardView: View {
                         .frame(height: 220)
                         .padding(.top, 8)
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                        Tile(name: "range_km", title: "Reichweite", symbol: "road.lanes")
-                        Tile(name: "speed_kmh", title: "Tempo", symbol: "speedometer")
+                        Tile(name: "range_km", title: "Range", symbol: "road.lanes")
+                        Tile(name: "speed_kmh", title: "Speed", symbol: "speedometer")
                         Tile(name: "voltage_v", title: "HV-Spannung", symbol: "bolt")
                         Tile(name: "current_a", title: "HV-Strom", symbol: "arrow.left.arrow.right")
-                        Tile(name: "batt_temp_max_c", title: "Akku max.", symbol: "thermometer.high")
-                        Tile(name: "outside_temp_c", title: "Außen", symbol: "thermometer.sun")
+                        Tile(name: "batt_temp_max_c", title: "Battery max.", symbol: "thermometer.high")
+                        Tile(name: "outside_temp_c", title: "Outside", symbol: "thermometer.sun")
                         Tile(name: "aux12_v", fallback: "vbat_v", title: "12 V", symbol: "minus.plus.batteryblock")
-                        Tile(name: "odometer_km", title: "Kilometerstand", symbol: "gauge.with.dots.needle.bottom.50percent")
+                        Tile(name: "odometer_km", title: "Odometer", symbol: "gauge.with.dots.needle.bottom.50percent")
                     }
                     if let lat = r?["gps_lat"], let lon = r?["gps_lon"] {
                         CarMap(coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon))
                     }
                     if let at = link.latestAt {
-                        Text("Stand \(at.formatted(date: .omitted, time: .standard))")
+                        Text("As of \(at.formatted(date: .omitted, time: .standard))")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 .padding()
             }
-            .navigationTitle(link.deviceName ?? "Auto")
+            .navigationTitle(link.deviceName ?? "Car")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     if let s = link.status {
@@ -67,13 +67,13 @@ struct SocRing: View {
                 Text(soc.map { "\(Format.value($0, decimals: 1)) %" } ?? "– %")
                     .font(.system(size: 44, weight: .semibold, design: .rounded))
                     .contentTransition(.numericText())
-                Text("Ladestand").font(.subheadline).foregroundStyle(.secondary)
+                Text("State of charge").font(.subheadline).foregroundStyle(.secondary)
                 if let p = power {
                     // the firmware's convention: current into the battery is positive
                     Label("\(Format.value(abs(p), decimals: 1)) kW", systemImage: p > 0.3 ? "bolt.fill" : "arrow.down.right")
                         .font(.headline)
                         .foregroundStyle(p > 0.3 ? .green : .primary)
-                        .accessibilityLabel(p > 0.3 ? "Lädt mit \(Format.value(p, decimals: 1)) Kilowatt" : "Verbraucht \(Format.value(abs(p), decimals: 1)) Kilowatt")
+                        .accessibilityLabel(p > 0.3 ? "Charging at \(Format.value(p, decimals: 1)) kilowatts" : "Using \(Format.value(abs(p), decimals: 1)) kilowatts")
                 }
             }
         }
@@ -112,7 +112,7 @@ struct CarMap: View {
 
     var body: some View {
         Map(initialPosition: .region(MKCoordinateRegion(center: coordinate, latitudinalMeters: 800, longitudinalMeters: 800))) {
-            Marker("Auto", systemImage: "car.fill", coordinate: coordinate)
+            Marker("Car", systemImage: "car.fill", coordinate: coordinate)
         }
         .frame(height: 200)
         .clipShape(RoundedRectangle(cornerRadius: 14))

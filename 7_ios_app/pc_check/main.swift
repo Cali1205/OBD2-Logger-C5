@@ -25,11 +25,11 @@ case .live(let r):
     check(r.fields.map(\.name) == ["soc_pct", "power_kw", "duration_s"], "order kept")
 default: check(false, "live parsed")
 }
-check(LoggerMessage.parse("hello 1.2.0 Mein Logger") == .hello(firmware: "1.2.0", name: "Mein Logger"), "name with a space")
+check(LoggerMessage.parse("hello 1.2.0 My Logger") == .hello(firmware: "1.2.0", name: "My Logger"), "name with a space")
 
-let st = #"status {"state":"active","vbat":14.21,"pending":true,"wifi":"Zu \"Hause\"","upload_s":-1,"uptime_s":5321,"rounds":118,"fw":"1.2.0","heap":81234,"pairing":false,"vehicle":"idbuzz","card":false}"#
+let st = #"status {"state":"active","vbat":14.21,"pending":true,"wifi":"At \"Home\"","upload_s":-1,"uptime_s":5321,"rounds":118,"fw":"1.2.0","heap":81234,"pairing":false,"vehicle":"idbuzz","card":false}"#
 if case .status(let s) = LoggerMessage.parse(st) {
-    check(s.state == "active" && s.wifi == "Zu \"Hause\"" && s.upload_s == -1 && s.pending && s.card == false, "status JSON")
+    check(s.state == "active" && s.wifi == "At \"Home\"" && s.upload_s == -1 && s.pending && s.card == false, "status JSON")
 } else { check(false, "status parsed") }
 
 let meta = LoggerMessage.parse("meta v_awake real 6 16 0")

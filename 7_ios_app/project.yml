@@ -22,7 +22,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: OBD2 Logger
-        INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: "Die App verbindet sich per Bluetooth mit deinem OBD2-Logger im Auto."
+        INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: "The app connects over Bluetooth to your OBD2 logger in the car."
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO      # only Apple's own TLS/BLE crypto: no export question on each upload

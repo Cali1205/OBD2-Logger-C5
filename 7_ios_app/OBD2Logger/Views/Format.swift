@@ -4,7 +4,7 @@ import SwiftUI
 enum Format {
     static func value(_ v: Double?, decimals: Int) -> String {
         guard let v else { return "–" }
-        return v.formatted(.number.precision(.fractionLength(max(0, min(decimals, 6)))).locale(Locale(identifier: "de_DE")))
+        return v.formatted(.number.precision(.fractionLength(max(0, min(decimals, 6)))))
     }
 
     static func signal(_ name: String, _ v: Double?) -> String {
@@ -21,13 +21,13 @@ enum Format {
 
     static func state(_ s: String) -> (String, Color, String) {
         switch s {
-        case "active": return ("Liest das Auto", .green, "dot.radiowaves.left.and.right")
-        case "quiet": return ("Lässt den Bus in Ruhe", .orange, "pause.circle")
-        case "setup": return ("Wartet auf die App", .teal, "iphone.radiowaves.left.and.right")
-        case "sleep": return ("Schläft gleich ein", .indigo, "moon.zzz")
-        case "bench": return ("Am USB, kein Auto am Bus", .yellow, "wrench.and.screwdriver")
-        case "usb": return ("Liest das Auto, Strom vom USB", .green, "cable.connector")
-        case "boot": return ("Startet", .gray, "power")
+        case "active": return ("Reading the car", .green, "dot.radiowaves.left.and.right")
+        case "quiet": return ("Leaving the bus alone", .orange, "pause.circle")
+        case "setup": return ("Waiting for the app", .teal, "iphone.radiowaves.left.and.right")
+        case "sleep": return ("About to sleep", .indigo, "moon.zzz")
+        case "bench": return ("On USB, no car on the bus", .yellow, "wrench.and.screwdriver")
+        case "usb": return ("Reading the car, powered by USB", .green, "cable.connector")
+        case "boot": return ("Starting", .gray, "power")
         default: return (s, .gray, "questionmark.circle")
         }
     }

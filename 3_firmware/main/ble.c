@@ -2,7 +2,7 @@
  *
  * One service with two characteristics, built like the Nordic UART service: the phone writes command
  * lines to RX, the logger answers and reports on TX by notification. Every message ends with '\n'
- * and may span several notifications; the protocol is in ../../7_ios_app/PROTOKOLL.md.
+ * and may span several notifications; the protocol is in ../../7_ios_app/PROTOCOL.md.
  *
  * Writing commands needs an encrypted, authenticated link (LE Secure Connections with the six-digit
  * ble_pin from CONFIG.TXT). A phone can pair only in the minutes after the logger was plugged in, or
