@@ -11,6 +11,11 @@ CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 # 4 MB works on every variant of the board; raise it in menuconfig if yours has more
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+# TLS buffers only while a connection needs them: next to WiFi and Bluetooth there is too little RAM for a
+# handshake otherwise (mbedtls_ssl_setup -0x7F00 with an https InfluxDB)
+CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
+CONFIG_MBEDTLS_DYNAMIC_FREE_CONFIG_DATA=y
+CONFIG_MBEDTLS_DYNAMIC_FREE_CA_CERT=y
 CONFIG_FREERTOS_HZ=1000
 # Bluetooth LE for the app (NimBLE, peripheral only, one phone, bonds kept in NVS)
 CONFIG_BT_ENABLED=y

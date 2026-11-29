@@ -32,7 +32,13 @@ struct ConfigView: View {
                 }
             }
             .navigationTitle("Settings")
+            .scrollDismissesKeyboard(.interactively)
             .toolbar {
+                // number pads have no return key, so the keyboard needs its own way out
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }.disabled(changes.isEmpty || !problems.isEmpty || link.phase != .ready)
                 }

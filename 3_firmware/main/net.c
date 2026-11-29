@@ -104,6 +104,7 @@ static int http_do(const char *url, bool is_post, const char *body, size_t len, 
     esp_err_t err = esp_http_client_perform(h);
     int64_t t1 = dev_ms();
     int status = err == ESP_OK ? esp_http_client_get_status_code(h) : -1;
+    if (err != ESP_OK) ESP_LOGW(TAG, "%s: %s", url, esp_err_to_name(err));
     esp_http_client_cleanup(h);
     int64_t utc = resp.date[0] ? http_date_parse(resp.date) : -1;
     /* one reference per ten minutes is plenty; the header has a resolution of one second */
