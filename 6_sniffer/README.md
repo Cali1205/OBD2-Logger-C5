@@ -1,89 +1,89 @@
-# OBD2-Sniffer – einfacher Aufbau (ESP32-C5-Zero + MCP2515-Modul)
+# OBD2 sniffer – simple build (ESP32-C5-Zero + MCP2515 module)
 
-Hört über ein OBD-Y-Kabel mit, was ein anderes Diagnosegerät (OBDeleven) mit dem Auto spricht.
-Bedienung und Firmware: `../3_firmware/README.md`, Abschnitt „Sniffer“.
+Listens through an OBD Y-cable to what another diagnostic tool (OBDeleven) says to the car.
+Usage and firmware: `../3_firmware/README.md`, section "Sniffer".
 
-**Stand:** Firmware gebaut (`../3_firmware/build-sniff-mcp/`), Gehäuse auf Kollision geprüft, nichts davon
-an echter Hardware ausprobiert. Die Platinenmaße im Gehäuse sind Schätzwerte – **vor dem Drucken nachmessen**.
+**Status:** firmware builds (`../3_firmware/build-sniff-mcp/`), case checked for collisions, none of it
+tried on real hardware. The board dimensions in the case are estimates – **measure before printing**.
 
-| Datei | Inhalt |
+| File | Contents |
 |---|---|
-| `schaltplan.svg` / `.png` | Verdrahtungsplan (erzeugt mit `python gen_schaltplan.py`) |
-| `sniffer_druckplatte.3mf` | Wanne und Deckel nebeneinander, in Bambu Studio öffnen |
-| `sniffer_base.stl`, `sniffer_lid.stl` | dieselben Teile einzeln |
-| `sniffer_case.scad` | parametrische Quelle (OpenSCAD) |
-| `vorschau_offen.png`, `vorschau_druckplatte.png` | Ansichten |
+| `schematic.svg` / `.png` | wiring diagram (generated with `python gen_schematic.py`) |
+| `sniffer_plate.3mf` | base and lid side by side, open in Bambu Studio |
+| `sniffer_base.stl`, `sniffer_lid.stl` | the same parts as separate files |
+| `sniffer_case.scad` | parametric source (OpenSCAD) |
+| `preview_open.png`, `preview_plate.png` | views |
 
-## Teile
+## Parts
 
 - Waveshare ESP32-C5-Zero
-- MCP2515-Modul (blau, MCP2515 + TJA1050). Quarz ablesen: 8 MHz ist voreingestellt
-- OBD2-Stecker (männlich) mit offenem Kabel, mindestens 4 Adern, Ø ≤ 6,5 mm
-- Widerstände 1 kΩ, 2 kΩ, 10 kΩ, 20 kΩ (je 1), Schrumpfschlauch
-- 2 Schrauben M2,5 × 10 (Kunststoff-/Blechschraube), Schaumklebeband, 1 Kabelbinder 2,5 mm
-- optional microSD-Modul (3,3 V, ohne Pegelwandler) – ohne Karte zeichnet nur das Handy auf
+- MCP2515 module (blue, MCP2515 + TJA1050). Read the crystal: 8 MHz is the default
+- OBD2 plug (male) with an open cable, at least 4 wires, Ø ≤ 6.5 mm
+- resistors 1 kΩ, 2 kΩ, 10 kΩ, 20 kΩ (one each), heat-shrink tubing
+- 2 screws M2.5 × 10 (plastic/self-tapping screw), foam tape, 1 cable tie 2.5 mm
+- optional microSD module (3.3 V, without level shifter) – without a card only the phone records
 
-![Verdrahtung](schaltplan.png)
+![Wiring](schematic.png)
 
-## Verdrahtung
+## Wiring
 
-| Von | Nach |
+| From | To |
 |---|---|
-| OBD Pin 6 (CAN-H) | Modul Klemme H |
-| OBD Pin 14 (CAN-L) | Modul Klemme L |
-| OBD Pin 4 + 5 | GND (Zero) |
-| OBD Pin 16 | frei, isolieren |
-| Modul VCC | Zero 5V |
-| Modul GND | Zero GND |
-| Modul CS | GP6 |
-| Modul SI | GP7 |
-| Modul SCK | GP8 |
-| Modul SO | 1 kΩ → GP9, und GP9 → 2 kΩ → GND |
-| Modul INT | 10 kΩ → RX (GP12), und RX → 20 kΩ → GND |
+| OBD pin 6 (CAN-H) | module terminal H |
+| OBD pin 14 (CAN-L) | module terminal L |
+| OBD pin 4 + 5 | GND (Zero) |
+| OBD pin 16 | free, insulate |
+| module VCC | Zero 5V |
+| module GND | Zero GND |
+| module CS | GP6 |
+| module SI | GP7 |
+| module SCK | GP8 |
+| module SO | 1 kΩ → GP9, and GP9 → 2 kΩ → GND |
+| module INT | 10 kΩ → RX (GP12), and RX → 20 kΩ → GND |
 
-- **Jumper J1 am Modul abziehen.** Der Bus ist im Auto schon abgeschlossen.
-- Die Teiler sind nötig, weil das Modul mit 5 V läuft und der ESP an seinen Eingängen nur 3,3 V verträgt.
-  In die Gegenrichtung (SI, SCK, CS) liegen 3,3 V knapp unter der Spezifikation des MCP2515; das läuft fast
-  immer, siehe `../4_prototyp_steckbrett/README.md`, Weg B.
-- Drähte **anlöten** statt Dupont-Stecker: hält im Auto, und die Widerstände sitzen ohnehin im Draht. Das
-  Gehäuse ist dafür ausgelegt (Innenhöhe 22 mm). Mit senkrechten Dupont-Buchsen `h_in = 32` setzen.
-- Versorgung über USB-C am Zero (Auto-USB, Powerbank, Laptop).
+- **Pull jumper J1 off the module.** The bus in the car is already terminated.
+- The dividers are needed because the module runs on 5 V and the ESP's inputs only take 3.3 V.
+  In the other direction (SI, SCK, CS) 3.3 V is just below the MCP2515's spec; that almost always
+  works, see `../4_breadboard_prototype/README.md`, way B.
+- **Solder** the wires instead of Dupont connectors: holds up in a car, and the resistors sit in the wire anyway. The
+  case is designed for that (22 mm inner height). With upright Dupont sockets set `h_in = 32`.
+- Power through USB-C on the Zero (car USB, power bank, laptop).
 
-## Gehäuse drucken (Bambu Lab A1)
+## Printing the case (Bambu Lab A1)
 
-Außenmaß etwa 101 × 34 × 26 mm. Die Teile liegen schon richtig auf der Platte: Wanne offen nach oben,
-Deckel mit der Oberseite aufs Bett (die vertiefte Schrift druckt sauber auf dem Bett).
+Outer size about 101 × 34 × 26 mm. The parts already lie correctly on the plate: base open side up,
+lid top side down on the bed (the engraved text prints cleanly on the bed).
 
-- **PETG**, Düse 0,4 mm, Schicht 0,2 mm, 3 Wände, 15 % Füllung, ohne Stützen.
-  PLA reicht für den Test am Tisch, wird aber im Sommer im Auto weich.
-- Vorher nachmessen und oben in `sniffer_case.scad` eintragen: `m_l`, `m_w` (Modul), `z_l`, `z_w`
-  (Zero), `cable_d` (OBD-Kabel). Prüfen, ob die vier Niederhalter im Deckel auf Bauteile des Moduls treffen
-  (`m_hole`: Abstand zu den Befestigungslöchern). Dann neu exportieren:
+- **PETG**, 0.4 mm nozzle, 0.2 mm layers, 3 walls, 15 % infill, no supports.
+  PLA is fine for the bench test but gets soft in a car in summer.
+- Measure first and enter at the top of `sniffer_case.scad`: `m_l`, `m_w` (module), `z_l`, `z_w`
+  (Zero), `cable_d` (OBD cable). Check whether the four hold-downs in the lid hit parts on the module
+  (`m_hole`: distance to the mounting holes). Then export again:
 
 ```
-openscad -D 'part="plate"' -o sniffer_druckplatte.3mf sniffer_case.scad
+openscad -D 'part="plate"' -o sniffer_plate.3mf sniffer_case.scad
 openscad -D 'part="base"'  -o sniffer_base.stl sniffer_case.scad
 openscad -D 'part="lid"'   -o sniffer_lid.stl  sniffer_case.scad
 ```
 
-## Zusammenbau
+## Assembly
 
-1. Kabel durch das Loch an der Stirnseite, mit Kabelbinder am Steg dahinter festziehen.
-2. Modul mit Schaumklebeband in die linke Tasche (Schraubklemme zum Kabel), Zero in die rechte
-   (USB-C zur Öffnung, gegen den Anschlag schieben).
-3. Deckel aufsetzen, zwei Schrauben. Das Lichtloch im Deckel sitzt über der RGB-LED:
-   grün = Verkehr auf dem Bus, blau = still mit Karte, rot = still ohne Karte.
+1. Cable through the hole in the end wall, tighten it with a cable tie on the rib behind it.
+2. Module with foam tape into the left pocket (screw terminal towards the cable), Zero into the right one
+   (USB-C towards the opening, push it against the stop).
+3. Put the lid on, two screws. The light hole in the lid sits above the RGB LED:
+   green = traffic on the bus, blue = quiet with card, red = quiet without card.
 
-## Flashen
+## Flashing
 
 ```
 cd ../3_firmware
 idf.py -B build-sniff-mcp -p <port> flash
 ```
 
-Neu bauen (nach Änderungen):
+Rebuild (after changes):
 `idf.py -B build-sniff-mcp -D SDKCONFIG=build-sniff-mcp/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.mcp2515;sdkconfig.sniff" build`
 
-Im Auto: Y-Kabel an die OBD-Buchse, OBDeleven an die eine Buchse, Sniffer an die andere. Handy ins WLAN
-`OBD2-Sniff` (Passwort `obd2sniff`), `http://192.168.4.1`. Ohne Karte am Ende **„Aufnahme speichern“**
-drücken; die Datei lässt sich später über „Dateien öffnen“ wieder ansehen.
+In the car: Y-cable into the OBD socket, OBDeleven into one socket, sniffer into the other. Phone onto the WiFi
+`OBD2-Sniff` (password `obd2sniff`), `http://192.168.4.1`. Without a card press **"Save recording"**
+at the end; the file can be viewed again later via "Open files".

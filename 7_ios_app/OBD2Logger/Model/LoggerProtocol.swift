@@ -1,4 +1,4 @@
-/* The logger's text protocol (PROTOKOLL.md), free of CoreBluetooth so it builds and is tested anywhere. */
+/* The logger's text protocol (PROTOCOL.md), free of CoreBluetooth so it builds and is tested anywhere. */
 import Foundation
 
 /// Notifications arrive in MTU-sized pieces; messages end with a newline.
@@ -65,9 +65,9 @@ struct ConfigMeta: Equatable {
     func problem(with value: String) -> String? {
         switch type {
         case .str:
-            if value.contains(where: { $0.isNewline || $0 == "\t" }) { return "keine Zeilenumbrüche" }
-            if min >= 1 && value.isEmpty { return "darf nicht leer sein" }
-            if Double(value.utf8.count) > max { return "höchstens \(Int(max)) Zeichen" }
+            if value.contains(where: { $0.isNewline || $0 == "\t" }) { return "no line breaks" }
+            if min >= 1 && value.isEmpty { return "must not be empty" }
+            if Double(value.utf8.count) > max { return "at most \(Int(max)) characters" }
             return nil
         case .int, .real:
             let v: Double?
@@ -77,8 +77,8 @@ struct ConfigMeta: Equatable {
             } else {
                 v = Double(value.replacingOccurrences(of: ",", with: "."))
             }
-            guard let v else { return type == .int ? "ganze Zahl" : "Zahl" }
-            if v < min || v > max { return "erlaubt \(fmt(min)) bis \(fmt(max))" }
+            guard let v else { return type == .int ? "whole number" : "number" }
+            if v < min || v > max { return "allowed \(fmt(min)) to \(fmt(max))" }
             return nil
         }
     }

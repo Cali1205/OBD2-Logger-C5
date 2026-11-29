@@ -1,53 +1,53 @@
-# Auf die microSD-Karte als CONFIG.TXT (Hauptverzeichnis, FAT32). Zeilen mit # sind Kommentare.
+# Copy to the microSD card as CONFIG.TXT (root directory, FAT32). Lines starting with # are comments.
 
-# Bis zu vier bekannte Netze; verbunden wird mit dem stärksten, das gerade in Reichweite ist.
-wifi1_ssid=Zuhause
-wifi1_pass=geheim
-wifi2_ssid=iPhone von Rainer
-wifi2_pass=geheim
+# Up to four known networks; the logger connects to the strongest one currently in range.
+wifi1_ssid=Home
+wifi1_pass=secret
+wifi2_ssid=My iPhone
+wifi2_pass=secret
 
-# InfluxDB 3: Basis-URL ohne Pfad, Datenbank, Token mit Schreibrecht auf diese Datenbank
+# InfluxDB 3: base URL without path, database, token with write access to this database
 influx_url=https://influx.example.org
 influx_db=car
 influx_token=apiv3_...
 
-# Wert des Tags "vehicle" in allen Tabellen
+# Value of the "vehicle" tag in all tables
 vehicle=idbuzz
 
-# --- Feineinstellung (Voreinstellungen stehen hier als Beispiel) ---
-# Sekunden zwischen zwei Abfragerunden
+# --- Fine tuning (the defaults are shown here as examples) ---
+# Seconds between two polling rounds
 interval_s=5
-# Spannung an OBD-Pin 16, ab der das Auto als "an oder ladend" gilt
+# Voltage at OBD pin 16 above which the car counts as "on or charging"
 v_awake=13.0
-# So lange ohne Fahrt und ohne Laden: Abfragen einstellen ...
+# This long without driving or charging: stop polling ...
 quiet_after_s=300
-# ... und so lange den Bus in Ruhe lassen, bevor die Spannung entscheidet
+# ... and leave the bus alone this long before the voltage decides
 quiet_len_s=180
-# Schlafdauer zwischen zwei Spannungsmessungen
+# Sleep time between two voltage measurements
 sleep_check_s=20
-# Wie oft nach einem bekannten Netz gesucht wird (während das Auto an ist)
+# How often to look for a known network (while the car is on)
 upload_every_s=60
-# Geparkt mit Restdaten auf der Karte: wie oft ein Upload versucht wird
+# Parked with data left on the card: how often to try an upload
 pending_retry_s=900
-# Stillstand, der eine Fahrt beendet
+# Standstill that ends a trip
 trip_gap_s=300
-# 1 = hochgeladene Dateien als .DON auf der Karte behalten
+# 1 = keep uploaded files on the card as .DON
 keep_files=0
-# Füllbyte der Anfragen (VW-Tester: 0x55)
+# Padding byte of the requests (VW testers: 0x55)
 can_pad=0x55
 
-# --- Bluetooth für die iOS-App ---
-# 0 = aus
+# --- Bluetooth for the iOS app ---
+# 0 = off
 ble=1
-# So erscheint der Logger in der App
+# The logger shows up in the app under this name
 ble_name=OBD2-Logger
-# Sechsstellige PIN, die das iPhone beim Koppeln abfragt. Bitte ändern!
-# Koppeln geht nur in den ersten 5 Minuten nach dem Einstecken (und im Tischmodus).
+# Six-digit PIN the iPhone asks for when pairing. Please change it!
+# Pairing only works during the first 5 minutes after plugging in (and in bench mode).
 ble_pin=123456
 
-# --- Live-Ansicht in jolt (leer = aus) ---
-# Server ohne Pfad und das Logger-Token des Fahrzeugs (in jolt beim Fahrzeug erzeugen)
+# --- Live view in jolt (empty = off) ---
+# Server without path and the vehicle's logger token (create it in jolt on the vehicle)
 jolt_url=
 jolt_token=
-# Sekunden zwischen zwei Meldungen; gemeldet wird nur, solange ein WLAN verbunden ist
+# Seconds between two reports; reports are only sent while WiFi is connected
 jolt_every_s=15

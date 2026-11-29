@@ -1,5 +1,5 @@
 /* CAN through an MCP2515 module (the common blue board with a TJA1050) for the breadboard set-up.
- * The module shares MOSI/MISO/SCK with the card; see ../../prototyp/README.md for the wiring. */
+ * The module shares MOSI/MISO/SCK with the card; see ../../4_breadboard_prototype/README.md for the wiring. */
 #include "sdkconfig.h"
 #if CONFIG_LOGGER_CAN_MCP2515
 #include <string.h>

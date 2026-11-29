@@ -10,11 +10,11 @@ struct TripsView: View {
             List(link.summaries) { s in
                 NavigationLink { SummaryDetail(summary: s) } label: { SummaryRow(summary: s) }
             }
-            .navigationTitle("Fahrten & Laden")
+            .navigationTitle("Trips & charging")
             .overlay {
                 if link.summaries.isEmpty {
-                    ContentUnavailableView("Noch nichts abgeschlossen", systemImage: "road.lanes",
-                                           description: Text("Eine Fahrt endet nach 5 Minuten Stillstand, ein Ladevorgang 2 Minuten nach dem Ende des Ladestroms. Alle früheren stehen in InfluxDB."))
+                    ContentUnavailableView("Nothing finished yet", systemImage: "road.lanes",
+                                           description: Text("A trip ends after 5 minutes of standstill, a charging session 2 minutes after the charging current stops. All earlier ones are in InfluxDB."))
                 }
             }
         }
@@ -31,7 +31,7 @@ struct SummaryRow: View {
                 .foregroundStyle(summary.kind == .trip ? Color.blue : Color.green)
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
-                Text(summary.kind == .trip ? "Fahrt" : (r["dc"] == 1 ? "Schnellladen (DC)" : "Laden (AC)")).font(.headline)
+                Text(summary.kind == .trip ? "Trip" : (r["dc"] == 1 ? "Fast charging (DC)" : "Charging (AC)")).font(.headline)
                 Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
@@ -69,27 +69,27 @@ struct SummaryDetail: View {
                 }
             }
         }
-        .navigationTitle(summary.kind == .trip ? "Fahrt" : "Ladevorgang")
+        .navigationTitle(summary.kind == .trip ? "Trip" : "Charging session")
     }
 
     private var mapPoints: [(String, CLLocationCoordinate2D)]? {
         let r = summary.reading
         if summary.kind == .trip, let a = r["lat_start"], let b = r["lon_start"], let c = r["lat_end"], let d = r["lon_end"] {
-            return [("Start", .init(latitude: a, longitude: b)), ("Ziel", .init(latitude: c, longitude: d))]
+            return [("Start", .init(latitude: a, longitude: b)), ("Destination", .init(latitude: c, longitude: d))]
         }
-        if let a = r["lat"], let b = r["lon"] { return [("Ladeort", .init(latitude: a, longitude: b))] }
+        if let a = r["lat"], let b = r["lon"] { return [("Charging location", .init(latitude: a, longitude: b))] }
         return nil
     }
 
     private func label(_ n: String) -> String {
         [
-            "duration_s": "Dauer (s)", "soc_start": "Ladestand Beginn (%)", "soc_end": "Ladestand Ende (%)",
-            "odo_start": "km-Stand Beginn", "odo_end": "km-Stand Ende", "distance_km": "Strecke (km)",
-            "energy_kwh": "Energie (kWh)", "recup_kwh": "Rekuperiert (kWh)", "kwh_per_100km": "Verbrauch (kWh/100 km)",
-            "speed_max_kmh": "Höchsttempo (km/h)", "outside_temp_c": "Außentemperatur (°C)",
-            "power_max_kw": "Leistung max. (kW)", "power_avg_kw": "Leistung Mittel (kW)", "dc": "DC (1 = ja)",
-            "lat_start": "Start Breite", "lon_start": "Start Länge", "lat_end": "Ziel Breite", "lon_end": "Ziel Länge",
-            "lat": "Breite", "lon": "Länge",
+            "duration_s": "Duration (s)", "soc_start": "State of charge start (%)", "soc_end": "State of charge end (%)",
+            "odo_start": "Odometer start", "odo_end": "Odometer end", "distance_km": "Distance (km)",
+            "energy_kwh": "Energy (kWh)", "recup_kwh": "Recuperated (kWh)", "kwh_per_100km": "Consumption (kWh/100 km)",
+            "speed_max_kmh": "Top speed (km/h)", "outside_temp_c": "Outside temperature (°C)",
+            "power_max_kw": "Power max. (kW)", "power_avg_kw": "Power average (kW)", "dc": "DC (1 = yes)",
+            "lat_start": "Start latitude", "lon_start": "Start longitude", "lat_end": "Destination latitude", "lon_end": "Destination longitude",
+            "lat": "Latitude", "lon": "Longitude",
         ][n] ?? n
     }
 }

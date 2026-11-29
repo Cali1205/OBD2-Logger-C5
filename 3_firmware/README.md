@@ -1,249 +1,253 @@
-# OBD2-Logger C5 – Firmware (ESP-IDF)
+# OBD2 Logger C5 – firmware (ESP-IDF)
 
-Liest einen VW-MEB (ID. Buzz) über die OBD-Buchse aus, puffert auf microSD und lädt nach InfluxDB 3 hoch,
-sobald ein bekanntes WLAN (Heimnetz oder Handy-Hotspot) in Reichweite ist.
+Reads a VW MEB (ID. Buzz) through the OBD socket, buffers on microSD and uploads to InfluxDB 3
+as soon as a known WiFi (home network or phone hotspot) is in range.
 
-Dazu eine iOS-App per Bluetooth: aktuelle Werte, Konfiguration, Firmware-Update (`../7_ios_app/`).
+Plus an iOS app over Bluetooth: current values, configuration, firmware update (`../7_ios_app/`).
 
-**Stand:** Alle Varianten bauen mit ESP-IDF v5.5.6 ohne Warnung, die PC-Tests laufen. Logger, Bluetooth und App
-sind **noch nicht am Fahrzeug und noch nicht mit einem iPhone getestet**. Was geprüft ist und was nicht, steht
-unter „Prüfstand“.
+**Status:** all variants build with ESP-IDF v5.5.6 without warnings, the host tests pass. On a mock-up (Zero +
+transceiver board, no card) boot, Bluetooth pairing with PIN, configuration and the update over Bluetooth were tested
+from a PC. The logger has **not been tested on a vehicle or with an iPhone yet**. What is checked and what is not
+is listed under "Test status".
 
-## Aufbau
+## Layout
 
 ```
-components/core/        hardwareunabhängig, auf dem PC getestet
-  core.c                ISO-TP, UDS-Prüfung, Dekodierung, Zeitzuordnung, Fahrten/Ladevorgänge, Konfiguration
-  profile_meb.c         GENERIERT aus jolt/frontend/platforms/meb.js (90 Abfragen, 7 Steuergeräte, mit GPS)
+components/core/        hardware-independent, tested on the PC
+  core.c                ISO-TP, UDS checks, decoding, time mapping, trips/charging sessions, configuration
+  profile_meb.c         GENERATED from jolt/frontend/platforms/meb.js (90 requests, 7 ECUs, with GPS)
 main/
-  app_main.c            Ablauf: schlafen – Spannung prüfen – abfragen – ruhen lassen
-  can_bus.c             Anfrage/Antwort (ISO-TP-Ablauf, Wartezeiten)
-  can_twai.c            CAN über den eingebauten TWAI-Controller (Platine oder Transceiver-Board)
-  can_mcp2515.c         CAN über ein MCP2515-Modul am SPI-Bus (Steckbrett; Auswahl: sdkconfig.mcp2515)
-  storage.c             microSD: Versorgung schalten, Logdateien, Upload-Zeiger
-  net.c                 WLAN, HTTP-Upload, Zeitbezug
-  power.c, led.c        Spannungsmessung, Tiefschlaf, Status-LED
-  ble.c                 Bluetooth LE für die App: Werte, Zustand, Konfiguration (Protokoll: ../7_ios_app/PROTOKOLL.md)
-  ota.c                 Firmware-Update über Bluetooth, mit Rückfall auf die alte Version
-  sniff.c, sniff.html   Sniffer-Variante: nur mithören (Y-Kabel), eigenes WLAN mit Bedienseite
-partitions.csv          4 MB: zwei App-Bereiche à 1,9 MB (Update), NVS
-tools/gen_profile.js    jolt-Profil → C
-tools/gen_signals_swift.js  jolt-Profil → Namen/Einheiten für die App
-test/host/              PC-Tests gegen jolts Decoder-Baseline
-CONFIG.TXT.example      Einstellungen für die SD-Karte
+  app_main.c            flow: sleep – check voltage – poll – let the car rest
+  can_bus.c             request/response (ISO-TP flow, timeouts)
+  can_twai.c            CAN through the built-in TWAI controller (board or transceiver board)
+  can_mcp2515.c         CAN through an MCP2515 module on the SPI bus (breadboard; selected by sdkconfig.mcp2515)
+  storage.c             microSD: power switching, log files, upload pointer, settings
+  net.c                 WiFi, HTTP upload, time reference
+  power.c, led.c        voltage measurement, deep sleep, status LED
+  ble.c                 Bluetooth LE for the app: values, state, configuration (protocol: ../7_ios_app/PROTOCOL.md)
+  ota.c                 firmware update over Bluetooth, with fallback to the old version
+  sniff.c, sniff.html   sniffer variant: listen only (Y-cable), its own WiFi with a web page
+partitions.csv          4 MB: two app slots of 1.9 MB each (update), NVS
+tools/gen_profile.js    jolt profile → C
+tools/gen_signals_swift.js  jolt profile → names/units for the app
+tools/ble_check.py      Bluetooth test from a PC: pair with PIN, status, config, update
+test/host/              host tests against jolt's decoder baseline
+CONFIG.TXT.example      settings for the SD card
 ```
 
-Das Fahrzeugprofil ist **dein `meb.js` aus jolt, unverändert übernommen**: gleiche Feldnamen, gleiche
-Rechenreihenfolge, gleiche Signalnamen (`soc_raw`, `voltage_v`, `current_a`, `odometer_km` …). jolt bleibt die
-Referenz. Nach einer Änderung dort:
+The vehicle profile is **your `meb.js` from jolt, taken over unchanged**: same field names, same
+order of calculation, same signal names (`soc_raw`, `voltage_v`, `current_a`, `odometer_km` …). jolt stays the
+reference. After a change there:
 
 ```
 node tools/gen_profile.js <jolt>/frontend/platforms/meb.js > components/core/profile_meb.c
 ```
 
-Abweichung von meiner Ankündigung: Das Profil ist einkompiliert und liegt nicht als Datei auf der SD-Karte.
-So gibt es genau eine Quelle (jolt), und der Generator bricht bei einem fehlerhaften Profil ab, statt dass der
-Logger im Auto still nichts liest.
+The profile is compiled in and is not a file on the SD card. That way there is exactly one source (jolt),
+and the generator stops on a broken profile instead of the logger silently reading nothing in the car.
 
-## Bauen und flashen
+## Building and flashing
 
-ESP-IDF **v5.5 oder neuer** (gebaut mit v5.5.6).
+ESP-IDF **v5.5 or newer** (built with v5.5.6).
 
 ```
 idf.py -B build-logger -D SDKCONFIG=build-logger/sdkconfig set-target esp32c5 build
-idf.py -B build-logger -p <port> flash monitor        # USB-C des Zero, kein Adapter nötig
+idf.py -B build-logger -p <port> flash monitor        # the Zero's USB-C, no adapter needed
 ```
 
-**Einmal per USB flashen.** Diese Version hat ein neues Speicherlayout (`partitions.csv`: zwei App-Bereiche
-für Updates). `flash` schreibt Bootloader, Partitionstabelle und App neu. Die Einstellungen liegen auf der Karte
-und bleiben. Ab dann gehen Updates auch per Bluetooth aus der App.
+**Flash once over USB.** This version has a new flash layout (`partitions.csv`: two app slots
+for updates). `flash` rewrites bootloader, partition table and app. The settings live on the card (or in NVS)
+and stay. From then on updates also work over Bluetooth from the app.
 
-`sdkconfig.defaults` stellt 4 MB Flash ein – bei mehr Flash in `menuconfig` anpassen.
+`sdkconfig.defaults` sets 4 MB flash – adjust in `menuconfig` if you have more.
 
-## Sniffer (OBDeleven & Co. mithören)
+## Sniffer (listening to OBDeleven & co.)
 
-Eigene Firmware-Variante, um die Kommunikation eines anderen Diagnosegeräts (z. B. OBDeleven) über ein
-OBD-Y-Kabel mitzuschneiden. Der CAN-Controller läuft **nur hörend**: kein ACK, kein Fehlerrahmen, keine
-eigene Anfrage. Der Logger kann den Bus also weder stören noch das Auto wecken. Einzige Ausnahme ist der
-Knopf **„Auto abfragen“**: Er fragt einmal den Ladestand beim BMS ab (`22 02 8C`, wie der Logger) und die
-GPS-Position des Autos bei der OCU (`17FC00BA`, `22 24 30`, aus jolts `meb.js`) und hört danach sofort wieder
-nur zu. Das Ergebnis steht auf dem Knopf und als Notiz im Ablauf. „Anfrage ohne
-Bestätigung“ heißt: Niemand hat den Rahmen quittiert, also Verdrahtung, CAN-H/L oder Bus prüfen.
+A separate firmware variant that records what another diagnostic tool (e.g. OBDeleven) says over an
+OBD Y-cable. The CAN controller runs **listen-only**: no ACK, no error frames, no requests of its own.
+So the logger can neither disturb the bus nor wake the car. The only exception is the
+**"Query car"** button: it asks the BMS once for the state of charge (`22 02 8C`, like the logger) and the
+OCU for the car's GPS position (`17FC00BA`, `22 24 30`, from jolt's `meb.js`), and goes straight back to
+listening. The result shows on the button and as a note in the flow. "request not
+acknowledged" means nobody acknowledged the frame: check wiring, CAN-H/L or the bus.
 
 ```
 idf.py -B build-sniff -D SDKCONFIG=build-sniff/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.sniff" set-target esp32c5 build
 idf.py -B build-sniff -p <port> flash
 ```
 
-Mit MCP2515 auf dem Steckbrett: `sdkconfig.defaults;sdkconfig.mcp2515;sdkconfig.sniff`. Verdrahtung und Gehäuse dafür: `../6_sniffer/`.
+With an MCP2515 on the breadboard: `sdkconfig.defaults;sdkconfig.mcp2515;sdkconfig.sniff`. Wiring and case for it: `../6_sniffer/`.
 
-**Bedienung:** Mit dem Handy ins WLAN `OBD2-Sniff` (Passwort `obd2sniff`), dann `http://192.168.4.1` öffnen.
-Das OBDeleven steuerst du dabei mit einem zweiten Gerät, oder du wechselst zwischen den Apps.
+**Usage:** join the WiFi `OBD2-Sniff` (password `obd2sniff`) with the phone, then open `http://192.168.4.1`.
+Operate the OBDeleven from a second device, or switch between the apps.
 
-- **Ablauf** zeigt Anfrage und Antwort als eine Zeile, schon zusammengesetzt (ISO-TP) und benannt
-  (`ReadDID F190`, `WriteDID 0600`, `NRC 31 requestOutOfRange`). Schreib- und Steuerdienste (2E, 2F, 31, 27,
-  Session ≠ default …) sind orange hinterlegt. TesterPresent ist standardmäßig ausgeblendet.
-- **Notiz** oder **Marke**, *bevor* du in der App etwas antippst („jetzt Tagfahrlicht aus“). Die Notiz
-  landet mit Zeitstempel im Ablauf und auf der Karte. Tippe auf eine Zeile, dann wird sie als Bezug in die
-  Notiz übernommen.
-- **DIDs** listet jeden gelesenen oder geschriebenen Datenwert pro Steuergerät mit dem letzten Wert.
-  Ändert sich ein Wert, blinkt die Zeile und bleibt gelb. Das ist der schnellste Weg zu „welcher DID ist
-  dieser Schalter“: den Schalter umlegen, OBDeleven neu lesen lassen, gelbe Zeile ansehen.
-- Steuergeräte und DIDs per Antippen benennen. Die Namen bleiben im Browser, „Namen sichern“ exportiert sie
-  als JSON, „Dateien öffnen“ liest sie wieder ein.
-- **Transkript** lädt den Ablauf mit Notizen als Text herunter.
-- **Aufnahme speichern** lädt alles live Empfangene (Rahmen und Notizen) als eine Datei herunter. Ohne
-  Karte ist das die Aufzeichnung; „Dateien öffnen“ liest sie wieder ein.
+- **Flow** shows request and response as one line, already reassembled (ISO-TP) and named
+  (`ReadDID F190`, `WriteDID 0600`, `NRC 31 requestOutOfRange`). Write and control services (2E, 2F, 31, 27,
+  session ≠ default …) have an orange background. TesterPresent is hidden by default.
+- **Note** or **Mark** *before* you tap something in the app ("now daytime running lights off"). The note
+  lands in the flow and on the card with a timestamp. Tap a line to take it into the note as a reference.
+- **DIDs** lists every data value read or written per ECU with its last value.
+  When a value changes, the line flashes and stays yellow. That is the quickest way to "which DID is
+  this switch": flip the switch, let OBDeleven read again, look at the yellow line.
+- Name ECUs and DIDs by tapping them. The names stay in the browser, "Save names" exports them
+  as JSON, "Open files" reads them back.
+- **Transcript** downloads the flow with notes as text.
+- **Save recording** downloads everything received live (frames and notes) as one file. Without a
+  card this is the recording; "Open files" reads it back.
 
-**Karte:** Pro Start entstehen `SNIFF/Snnnnn.LOG` (alle Rahmen im candump-Format, lesbar mit SavvyCAN,
-python-can und can-utils) und `SNIFF/Snnnnn.TXT` (Notizen, gleiche Zeitbasis). Unter **Dateien** lassen sie
-sich direkt übers WLAN herunterladen. Dieselbe Seite (`main/sniff.html`) am PC im Browser öffnen und beide
-Dateien über „Dateien öffnen“ laden, dann zeigt sie die Aufnahme genauso wie live. Zeiten sind Sekunden seit
-dem Einschalten; die Uhrzeit des Handys wird beim Verbinden als `#clock`-Notiz mitgeschrieben.
+**Card:** each start creates `SNIFF/Snnnnn.LOG` (all frames in candump format, readable by SavvyCAN,
+python-can and can-utils) and `SNIFF/Snnnnn.TXT` (notes, same time base). Under **Files** they can be
+downloaded directly over WiFi. Open the same page (`main/sniff.html`) in a browser on the PC and load both
+files with "Open files"; it then shows the recording just like live. Times are seconds since
+power-on; the phone's clock is recorded as a `#clock` note when it connects.
 
-**Grenzen:** Live hält die Seite die letzten 2048 Rahmen. Wer langsamer abholt, sieht „live verpasst“,
-die Karte hat trotzdem alles. Die Paarung Anfrage↔Antwort wird gelernt (VW 11-Bit wie 710/77A folgt keiner
-festen Regel); bei mehreren gleichzeitig offenen Anfragen desselben Dienstes kann die erste Zuordnung falsch
-sein und korrigiert sich bei der nächsten. Der Sniffer schläft nicht: Y-Kabel nach der Sitzung abziehen.
-Der Decoder wird mit `node test/host/sniff_test.cjs` geprüft.
+**Limits:** live, the page keeps the last 2048 frames. If it polls more slowly it shows "live missed";
+the card still has everything. Request↔response pairing is learned (VW 11-bit like 710/77A follows no
+fixed rule); with several open requests of the same service at once the first match can be wrong
+and corrects itself with the next one. The sniffer never sleeps: unplug the Y-cable after the session.
+The decoder is tested with `node test/host/sniff_test.cjs`.
 
-## Einrichten
+## Setting up
 
-1. microSD mit FAT32 formatieren, `CONFIG.TXT.example` als `CONFIG.TXT` ins Hauptverzeichnis, ausfüllen.
-2. In InfluxDB 3 eine Datenbank anlegen und ein Token mit Schreibrecht erzeugen. Die Tabellen entstehen beim
-   ersten Schreiben von selbst.
-3. **Tischtest ohne Auto:** nur USB anstecken. Ohne 12 V an Pin 16 läuft der Logger im Tischmodus: Er liest die
-   Konfiguration, verbindet sich mit dem WLAN, versucht einen Upload und meldet alle 5 s die Spannung.
-   Der CAN-Transceiver der Platine hat dabei keine Versorgung – gelesen wird nichts.
-4. Im Auto: einstecken, Zündung an. Grün blitzt bei jeder Abfragerunde, Blau beim Einschlafen, dreimal Rot beim Start = keine Karte.
+1. Format the microSD with FAT32, copy `CONFIG.TXT.example` as `CONFIG.TXT` to the root directory, fill it in.
+2. Create a database in InfluxDB 3 and a token with write access. The tables are created on the
+   first write.
+3. **Bench test without a car:** plug in USB only. Without 12 V on pin 16 the logger runs in bench mode: it reads the
+   configuration, connects to WiFi, tries an upload and reports the voltage every 5 s.
+   The board's CAN transceiver has no power then – nothing is read.
+4. In the car: plug in, ignition on. Green flashes on each polling round, blue when falling asleep, three red flashes at start = no card.
 
-**Minimalaufbau (nur ESP32-C5-Zero + Transceiver-Board an GP4/GP5, Strom vom USB).** Dieselbe Firmware, dieselbe App:
-- Ohne Spannungsteiler an GP1 misst der Logger 0 V (ein offener Pin wird über den internen Pull-down erkannt).
-- Der Transceiver hat Strom vom 3V3-Pin. Der Logger erkennt ihn am Ruhepegel von RXD und fragt alle 30 s, ob ein
-  Auto antwortet. Antwortet es, läuft er wie im Auto (Zustand `usb` in der App), schläft aber nie ein. Antwortet
-  es drei Runden nicht mehr, wartet er wieder.
-- Ohne microSD wird nichts gespeichert und nichts hochgeladen. Live-Werte, Fahrten und Laden in der App sowie die
-  Live-Meldung an jolt gehen trotzdem. Die Einstellungen speichert die App dann im Flash des ESP (NVS); steckt
-  später eine Karte, gilt wieder deren `CONFIG.TXT`.
-- Koppeln ist ohne 12 V immer offen.
-- Nicht im Auto stecken lassen: Ohne Spannungsmessung fragt er immer wieder und hält den Bus wach.
+**Minimal set-up (only ESP32-C5-Zero + transceiver board on GP4/GP5, powered from USB).** Same firmware, same app:
+- Without the voltage divider on GP1 the logger measures 0 V (a floating pin is detected with the internal pull-down).
+- The transceiver is powered from the 3V3 pin. The logger detects it by the idle level of RXD and asks every 30 s
+  whether a car answers. If it does, it runs as in the car (state `usb` in the app) but never sleeps. If the car
+  stops answering for three rounds, it waits again.
+- Without microSD nothing is stored and nothing uploaded. Live values, trips and charging in the app as well as the
+  live report to jolt still work. The app then saves the settings in the ESP's flash (NVS); if a card is inserted
+  later, its `CONFIG.TXT` applies again.
+- Without 12 V pairing is always open.
+- Do not leave it plugged into the car: without the voltage measurement it keeps asking and keeps the bus awake.
 
-## Ablauf
+## Flow
 
-- **Schlaf:** Alle `sleep_check_s` (20 s) wacht der Chip kurz auf und misst die Spannung an Pin 16 – ohne den
-  CAN-Bus anzufassen, denn jede Anfrage weckt das Auto (dieselbe Überlegung wie `ATRV` in jolt).
-- **Wach:** Liegt die Spannung über `v_awake` (13,0 V, DC/DC läuft = Auto an oder lädt), fragt er alle
-  `interval_s` (5 s) die fälligen Werte ab. Zuerst den Ladestand: bleibt der aus, wird die Runde abgebrochen.
-  Eine Abfrage, die dreimal nicht antwortet, fällt bis zum nächsten Start weg (wie in jolt).
-- **Ruhen lassen:** Ohne Fahrt und ohne Laden seit `quiet_after_s` (5 min) stellt er die Abfragen für
-  `quiet_len_s` (3 min) ein. Fällt die Spannung dann ab, war das Auto nur seinetwegen wach → schlafen.
-  Bleibt sie oben, macht er weiter. **In diesen 3 Minuten wird nichts aufgezeichnet.**
-- **Upload:** Ein eigener Task sucht alle `upload_every_s` nach einem bekannten Netz und lädt geschlossene
-  Dateien hoch. Vor dem Einschlafen gibt es einen letzten Versuch (Ankunft zu Hause), geparkt mit Restdaten
-  alle `pending_retry_s` (15 min).
+- **Sleep:** every `sleep_check_s` (20 s) the chip wakes briefly and measures the voltage on pin 16 – without
+  touching the CAN bus, because every request wakes the car (the same reasoning as `ATRV` in jolt).
+- **Awake:** if the voltage is above `v_awake` (13.0 V, DC/DC running = car on or charging), it polls the due
+  values every `interval_s` (5 s). State of charge first: if that does not answer, the round is aborted.
+  A request that does not answer three times is dropped until the next start (as in jolt).
+- **Letting the car rest:** with no driving and no charging for `quiet_after_s` (5 min) it stops polling for
+  `quiet_len_s` (3 min). If the voltage then drops, the car was only awake because of the logger → sleep.
+  If it stays up, it carries on. **Nothing is recorded during these 3 minutes.**
+- **Upload:** a separate task looks for a known network every `upload_every_s` and uploads closed
+  files. Before falling asleep there is a last attempt (arriving home); parked with data left
+  every `pending_retry_s` (15 min).
 
-### Zeit
+### Time
 
-Der Logger hat keine Echtzeituhr und im Auto meist kein Netz. Jede Zeile bekommt deshalb die **Geräteuhr**
-(läuft im Tiefschlaf weiter, beginnt nach Stromausfall bei 0). Bei jedem Kontakt zum Server liest er dessen
-`Date`-Kopfzeile und merkt sich das Paar Geräteuhr ↔ UTC in `SYNC.CSV`. Beim Upload wird zwischen zwei solchen
-Punkten linear umgerechnet, das gleicht die Drift des internen Oszillators aus. Genauigkeit: etwa ±1 s an den
-Stützpunkten. Daten aus einer Stromphase ganz ohne Serverkontakt lassen sich nicht datieren und werden als
-`.ORP` beiseitegelegt.
+The logger has no real-time clock and usually no network in the car. Every line therefore gets the **device clock**
+(keeps running in deep sleep, starts at 0 after a power loss). On every contact with the server it reads its
+`Date` header and stores the pair device clock ↔ UTC in `SYNC.CSV`. On upload, times are converted linearly between
+two such points, which compensates the drift of the internal oscillator. Accuracy: about ±1 s at the
+reference points. Data from a power phase without any server contact cannot be dated and is put aside as
+`.ORP`.
 
-## App und Bluetooth
+## App and Bluetooth
 
-Der Logger meldet sich per Bluetooth LE als `ble_name` (Voreinstellung `OBD2-Logger`), solange er wach ist:
-bei laufendem Auto, beim Laden, im Tischmodus und 2 Minuten nach dem Einstecken. Ist eine App verbunden, schläft
-er nicht ein (höchstens 10 Minuten nach dem Abstellen). Die LED blinkt dann alle 2 s türkis.
+The logger advertises over Bluetooth LE as `ble_name` (default `OBD2-Logger`) while it is awake:
+with the car running, while charging, in bench mode and for 2 minutes after plugging in. While an app is connected
+it does not fall asleep (at most 10 minutes after switching the car off). The LED then blinks cyan every 2 s.
 
-- **Werte:** Nach jeder Abfragerunde geht dieselbe Zeile an die App, die auf die Karte kommt, dazu Fahrten
-  und Ladevorgänge, sobald sie abgeschlossen sind.
-- **Konfiguration:** Die App liest alle Schlüssel mit Typ und Bereich, ändert einzelne Werte und lässt den
-  Logger `CONFIG.TXT` neu schreiben: Kommentare und Reihenfolge bleiben, die alte Fassung liegt als
-  `CONFIG.BAK` daneben. Wirksam nach Neustart. Passwörter und Token verlassen den Logger nie.
-- **Sicherheit:** Befehle nur über eine verschlüsselte, mit PIN gekoppelte Verbindung (LE Secure Connections).
-  Neue iPhones koppeln nur in den ersten 5 Minuten nach dem Einstecken und im Tischmodus. **Die
-  Voreinstellung `ble_pin=123456` ändern.**
-- **Update:** Die App schickt `build-logger/obd2logger.bin`. Der Logger prüft Länge, SHA-256 und dass es eine
-  Logger-Firmware ist, schreibt in den freien App-Bereich und startet nach dem Neustart daraus. Kommt die neue
-  Version nicht bis `app_main`, startet der Bootloader wieder die alte.
+- **Values:** after each polling round the app gets the same line that goes to the card, plus trips
+  and charging sessions as soon as they are finished.
+- **Configuration:** the app reads all keys with type and range, changes single values and has the
+  logger rewrite `CONFIG.TXT`: comments and order stay, the old version is kept next to it as
+  `CONFIG.BAK`. Takes effect after a restart. Passwords and tokens never leave the logger.
+- **Security:** commands only over an encrypted connection paired with a PIN (LE Secure Connections).
+  New iPhones can only pair during the first 5 minutes after plugging in and in bench mode. **Change the
+  default `ble_pin=123456`.**
+- **Update:** the app sends `build-logger/obd2logger.bin`. The logger checks length, SHA-256 and that it is a
+  logger firmware, writes it to the free app slot and boots from it after the restart. If the new
+  version does not reach `app_main`, the bootloader starts the old one again.
 
-`ble=0` in `CONFIG.TXT` schaltet Bluetooth ganz ab.
+`ble=0` in `CONFIG.TXT` turns Bluetooth off completely.
 
-## Live-Meldung an jolt
+From a Windows/Linux/macOS PC: `python tools/ble_check.py` (needs `bleak`; pairs with the PIN by itself on Windows,
+`--repair` drops an old bond), for example `python tools/ble_check.py status config` or `--ota build-logger/obd2logger.bin`.
 
-Mit `jolt_url` und `jolt_token` (das Logger-Token des Fahrzeugs aus jolt) schickt der Logger alle `jolt_every_s`
-(15 s) den neuesten Punkt an `POST /api/live/report`: Position aus dem GPS des Autos, Ladestand, Tempo,
-Außentemperatur, lädt ja/nein. Das geschieht nur, solange ohnehin ein WLAN verbunden ist (Hotspot des Handys
-im Auto); für jolt sucht der Logger kein Netz. Ohne GPS-Fix oder Ladestand geht nichts raus, weil jolt beides
-verlangt. Läuft in jolt gerade keine Fahrt, antwortet jolt mit „nicht aufgenommen“, das ist kein Fehler.
-Lehnt jolt das Token ab (401), hört der Logger bis zum nächsten Start auf, damit jolt ihn nicht sperrt. Die
-App zeigt unter *Logger*, wann die letzte Meldung angekommen ist.
+## Live report to jolt
 
-## Daten in InfluxDB 3
+With `jolt_url` and `jolt_token` (the vehicle's logger token from jolt) the logger sends the latest point to
+`POST /api/live/report` every `jolt_every_s` (15 s): position from the car's GPS, state of charge, speed,
+outside temperature, charging yes/no. That only happens while WiFi is connected anyway (the phone's hotspot
+in the car); the logger does not look for a network for jolt. Without a GPS fix or state of charge nothing is sent,
+because jolt requires both. If jolt is not recording a trip at the moment, it answers "not recorded", which is not an error.
+If jolt rejects the token (401), the logger stops until the next start so jolt does not block it. The
+app shows under *Logger* when the last report arrived.
 
-Alle Tabellen tragen das Tag `vehicle`.
+## Data in InfluxDB 3
 
-| Tabelle | Zeitstempel | Felder |
+All tables carry the `vehicle` tag.
+
+| Table | Timestamp | Fields |
 |---|---|---|
-| `signals` | Messzeitpunkt | alle Werte aus dem Profil unter ihren jolt-Namen, dazu `soc_bms_pct`, `soc_pct` (Anzeige-Ladestand, `bms·51/46−6,4`), `power_kw`, `vbat_v`. GPS des Autos als `gps_lat`/`gps_lon` (6 Nachkommastellen) |
-| `trips` | Fahrtbeginn | `duration_s`, `soc_start`, `soc_end`, `odo_start`, `odo_end`, `distance_km`, `energy_kwh` (netto aus den Energiezählern), `recup_kwh`, `kwh_per_100km`, `speed_max_kmh`, `outside_temp_c`, mit GPS `lat_start`, `lon_start`, `lat_end`, `lon_end` |
-| `charges` | Ladebeginn | `duration_s`, `soc_start`, `soc_end`, `energy_kwh` (in den Akku, aus dem Ladezähler), `power_max_kw`, `power_avg_kw`, `dc` (1 bei > 12,5 kW), `outside_temp_c`, mit GPS `lat`, `lon` (Ladeort) |
+| `signals` | time of measurement | all values from the profile under their jolt names, plus `soc_bms_pct`, `soc_pct` (displayed state of charge, `bms·51/46−6.4`), `power_kw`, `vbat_v`. The car's GPS as `gps_lat`/`gps_lon` (6 decimals) |
+| `trips` | start of trip | `duration_s`, `soc_start`, `soc_end`, `odo_start`, `odo_end`, `distance_km`, `energy_kwh` (net, from the energy counters), `recup_kwh`, `kwh_per_100km`, `speed_max_kmh`, `outside_temp_c`, with GPS `lat_start`, `lon_start`, `lat_end`, `lon_end` |
+| `charges` | start of charging | `duration_s`, `soc_start`, `soc_end`, `energy_kwh` (into the battery, from the charge counter), `power_max_kw`, `power_avg_kw`, `dc` (1 at > 12.5 kW), `outside_temp_c`, with GPS `lat`, `lon` (charging location) |
 
-**GPS** kommt aus dem Auto selbst: Telematik-Steuergerät (OCU, `17FC00BA`), `22 24 30`, zwei Texte wie
-`48°46'33.6"N`. Abfrage und Umrechnung sind aus jolts aktuellem `meb.js` übernommen. Ein Ausfall stört nichts:
-Antwortet die OCU dreimal nicht, fällt die Abfrage bis zum nächsten Start weg.
+**GPS** comes from the car itself: telematics ECU (OCU, `17FC00BA`), `22 24 30`, two strings like
+`48°46'33.6"N`. Request and conversion are taken from jolt's current `meb.js`. A failure does no harm:
+if the OCU does not answer three times, the request is dropped until the next start.
 
 ```sql
--- Letzte Fahrten
+-- latest trips
 SELECT time, distance_km, energy_kwh, kwh_per_100km, soc_start, soc_end FROM trips ORDER BY time DESC LIMIT 20;
--- Ladekurve eines Ladevorgangs
+-- charging curve of one session
 SELECT time, soc_pct, power_kw FROM signals
 WHERE time BETWEEN '2026-11-12T08:00:00Z' AND '2026-11-12T09:00:00Z' ORDER BY time;
 ```
 
-Eine Fahrt endet nach `trip_gap_s` Stillstand, beim Ladebeginn oder wenn das Auto einschläft. Ein Ladevorgang
-beginnt, wenn im Stand zwei Runden lang mehr als 1 A in den Akku fließt, und endet nach 2 min ohne Ladestrom.
+A trip ends after `trip_gap_s` of standstill, when charging starts or when the car falls asleep. A charging session
+starts when more than 1 A flows into the battery for two rounds while standing still, and ends after 2 min without charging current.
 
-## Prüfstand
+## Test status
 
-**Geprüft**
+**Checked**
 
-- Dekodierung, ISO-TP-Zusammenbau und UDS-Quittung gegen jolts `tools/fixtures/meb_platform_baseline.json`:
-  534 Antworten (445 davon mehrteilig), alle Werte identisch mit jolts Decoder. Dazu die am Auto bestätigte
-  Antwort `04 62 02 8C B4` → 72,0 % brutto / 73,4 % Anzeige.
-- Zeitzuordnung, `Date`-Parser, Line-Protocol-Ausgabe, Fahrt-/Ladeerkennung mit Start, Ziel und Ladeort an
-  einem durchgespielten Ablauf (Fahrt → Ampel → Laden → Parken). `make -C test/host JOLT=<pfad zu jolt>`
-- GPS-Dekodierung wie jolts `gpsDms`: Nord/Süd/Ost/West, kein Fix (leer oder 0/0), Minuten ≥ 60.
-- Konfiguration: Bereichsprüfung, zu lange Werte, Steuerzeichen, Geheimnisse geschwärzt, und `CONFIG.TXT`
-  neu schreiben mit Kommentaren, doppelten Schlüsseln und Rücklesen aller Felder.
-- Build aller Varianten (Logger, Sniffer TWAI/MCP2515, CAN-Test) mit ESP-IDF v5.5.6, ohne Warnung.
-- App-Protokoll (Zeilen über mehrere Notifications, alle Meldungen, Eingabeprüfung, Update-Fenster) mit der
-  Swift-Toolchain auf dem PC: `sh ../7_ios_app/pc_check/typecheck.sh`.
+- Decoding, ISO-TP reassembly and UDS acknowledgement against jolt's `tools/fixtures/meb_platform_baseline.json`:
+  534 responses (445 of them multi-frame), all values identical to jolt's decoder. Plus the response
+  `04 62 02 8C B4` confirmed on the car → 72.0 % gross / 73.4 % displayed.
+- Time mapping, `Date` parser, line protocol output, trip/charge detection with start, destination and charging location
+  in a simulated sequence (drive → traffic light → charge → park). `make -C test/host JOLT=<path to jolt>`
+- GPS decoding like jolt's `gpsDms`: north/south/east/west, no fix (empty or 0/0), minutes ≥ 60.
+- Configuration: range checks, values too long, control characters, secrets masked, and rewriting `CONFIG.TXT`
+  with comments, duplicate keys and reading back all fields.
+- Build of all variants (logger, sniffer TWAI/MCP2515, CAN test) with ESP-IDF v5.5.6, without warnings.
+- App protocol (lines across several notifications, all messages, input checks, update window) with the
+  Swift toolchain on the PC: `sh ../7_ios_app/pc_check/typecheck.sh`. The app itself is built and tested by GitHub Actions.
+- On the mock-up: boot without a card, 0 V detection, transceiver detection, pairing with PIN, saving settings to
+  NVS across a restart, update over Bluetooth with confirmation of the new version.
 
-**Nicht geprüft – beim ersten Bauen und Fahren hinschauen**
+**Not checked – watch out on the first build and drive**
 
-1. **Bluetooth am Gerät.** Werbung, Kopplung mit PIN, Notifications mit iOS-MTU, Konfigurieren, Update.
-   Zum ersten Test reicht der Tischmodus (nur USB): Koppeln ist dort immer offen.
-2. **GPS am Auto.** Ob die OCU des ID. Buzz auf `22 24 30` antwortet, ist in jolt bestätigt, hier nicht.
-3. **Stromrichtung.** Die Ladeerkennung nimmt an: `current_a` > 0 = Laden (jolts MEB-Doku: negativ = Entladen).
-   Ist es am Auto umgekehrt, entstehen keine Ladevorgänge. Am ersten Ladevorgang in `signals` prüfen;
-   die Schwelle steht in `core.c` (`CHARGE_A`).
-4. **CAN-Details am Fahrzeug.** Füllbyte `0x55` (einstellbar), Flusskontrolle `30 00 00`, 300 ms Antwortzeit.
-   Dein ELM-Dongle hat das bisher verdeckt. Die 11-Bit-Steuergeräte (Klima, `AKKU11`, Ladegerät) sind schon in
-   jolt als unbestätigt markiert.
-5. **Weck- und Schlafverhalten.** `v_awake` und die Ruhezeiten sind Annahmen. Wenn das Auto mit eingestecktem
-   Logger nicht einschläft: `quiet_after_s` senken, `quiet_len_s` erhöhen. 12-V-Batterie in den ersten Tagen
-   beobachten.
-6. **SD-Upload-Pfad** (Dateien, Zeiger, Rotation) und das Neuschreiben von `CONFIG.TXT` auf der Karte laufen
-   nur auf dem Gerät und sind ungetestet.
-7. **Strenger beim Einlesen.** Ein Wert außerhalb seines Bereichs (z. B. `interval_s=0`) wurde früher auf die
-   Grenze gesetzt, jetzt bleibt die Voreinstellung und das Log meldet die Zeile.
+1. **Bluetooth with an iPhone.** Advertising, pairing with PIN, notifications with the iOS MTU, configuring, update.
+   Bench mode (USB only) is enough for the first test: pairing is always open there.
+2. **GPS in the car.** That the ID. Buzz's OCU answers `22 24 30` is confirmed in jolt, not here.
+3. **Current direction.** Charge detection assumes `current_a` > 0 = charging (jolt's MEB docs: negative = discharging).
+   If it is the other way round in the car, no charging sessions appear. Check on the first charging session in `signals`;
+   the threshold is in `core.c` (`CHARGE_A`).
+4. **CAN details in the car.** Padding byte `0x55` (configurable), flow control `30 00 00`, 300 ms response time.
+   Your ELM dongle has hidden these so far. The 11-bit ECUs (climate, `AKKU11`, charger) are already marked as
+   unconfirmed in jolt.
+5. **Wake and sleep behaviour.** `v_awake` and the rest times are assumptions. If the car does not fall asleep with the
+   logger plugged in: lower `quiet_after_s`, raise `quiet_len_s`. Watch the 12 V battery during the first days.
+6. **SD upload path** (files, pointer, rotation) and rewriting `CONFIG.TXT` on the card only run
+   on the device and are untested.
+7. **Stricter parsing.** A value out of range (e.g. `interval_s=0`) used to be clamped to the limit;
+   now the default stays and the log reports the line.
 
-## Bewusst nicht enthalten
+## Deliberately left out
 
-- Keine Roh-CAN-Aufzeichnung. An der OBD-Buchse des MEB liegt ohnehin kein Mitlese-Verkehr an.
-- Antwortet InfluxDB mit 400 (Teil eines Pakets abgelehnt, z. B. Typkonflikt), wird das Paket nicht wiederholt.
-  Mit `keep_files=1` bleiben die Dateien als `.DON` auf der Karte.
-- Endet die Versorgung mitten in einer Fahrt, fehlt deren Zeile in `trips`; die `signals` sind vorhanden.
+- No raw CAN recording. There is no traffic to listen to on the MEB's OBD socket anyway.
+- If InfluxDB answers 400 (part of a batch rejected, e.g. type conflict), the batch is not retried.
+  With `keep_files=1` the files stay on the card as `.DON`.
+- If power is lost in the middle of a trip, its line in `trips` is missing; the `signals` are there.

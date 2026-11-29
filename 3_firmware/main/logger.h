@@ -49,7 +49,7 @@ void net_status(char *ssid, size_t cap, int64_t *last_upload_ms, int64_t *last_j
 /* the newest point for jolt's live view; sent by the network task while a WLAN is up */
 void net_report(const sample_t *x, bool charging);
 
-/* ---- ble.c: the app's link, text lines both ways (protocol: ../7_ios_app/PROTOKOLL.md) */
+/* ---- ble.c: the app's link, text lines both ways (protocol: ../7_ios_app/PROTOCOL.md) */
 /* pair_window_s: how long a new phone may pair from now; -1 = always (bench), 0 = bonded phones only */
 void ble_start(cfg_t *c, int pair_window_s);
 void ble_stop(void);

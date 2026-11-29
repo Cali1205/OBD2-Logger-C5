@@ -41,7 +41,7 @@ static esp_err_t page(httpd_req_t *r)
         "<body style='font:16px -apple-system,sans-serif;margin:12px'><div id=b style='padding:14px;border-radius:10px;font-size:22px;color:#fff;background:#888'>...</div>"
         "<pre id=t style='font-size:12px;white-space:pre-wrap'></pre><script>"
         "async function f(){try{const r=await fetch('/s');const s=await r.text();const i=s.indexOf('\n');const h=s.slice(0,i).split('|');"
-        "b.style.background=h[0];b.textContent=h[1];t.textContent=s.slice(i+1)}catch(e){b.style.background='#888';b.textContent='keine Verbindung zum Logger'}setTimeout(f,1000)}f()"
+        "b.style.background=h[0];b.textContent=h[1];t.textContent=s.slice(i+1)}catch(e){b.style.background='#888';b.textContent='no connection to the logger'}setTimeout(f,1000)}f()"
         "</script>";
     return httpd_resp_send(r, h, sizeof h - 1);
 }
@@ -52,11 +52,11 @@ static esp_err_t status(httpd_req_t *r)
     char *o = malloc(LINES * LEN + 400);
     if (!o) return ESP_FAIL;
     const char *col, *msg;
-    if (!d.up)                      { col = "#c00"; msg = "CAN-Controller laeuft nicht"; }
-    else if (r_ok > 0)              { col = "#080"; msg = "AUTO ANTWORTET"; }
-    else if (d.rx_total > 0)        { col = "#d80"; msg = "Bus aktiv, Auto antwortet nicht"; }
-    else                            { col = "#c00"; msg = "Kein Verkehr auf dem Bus"; }
-    int n = snprintf(o, 400, "%s|%s\nlaeuft seit %us | Rahmen empfangen: %u | Fehlerzaehler TX %u / RX %u | Busfehler %u | Zustand %d\nRunde %u: %d ok, %d negativ, %d still\n\n",
+    if (!d.up)                      { col = "#c00"; msg = "CAN controller not running"; }
+    else if (r_ok > 0)              { col = "#080"; msg = "CAR ANSWERS"; }
+    else if (d.rx_total > 0)        { col = "#d80"; msg = "bus active, car not answering"; }
+    else                            { col = "#c00"; msg = "no traffic on the bus"; }
+    int n = snprintf(o, 400, "%s|%s\nrunning for %us | frames received: %u | error counters TX %u / RX %u | bus errors %u | state %d\nround %u: %d ok, %d negative, %d silent\n\n",
                      col, msg, (unsigned)(esp_timer_get_time() / 1000000), (unsigned)d.rx_total, d.tec, d.rec, (unsigned)d.bus_err, d.state, r_n, r_ok, r_neg, r_none);
     portENTER_CRITICAL(&mux);
     unsigned cnt = head < LINES ? head : LINES;

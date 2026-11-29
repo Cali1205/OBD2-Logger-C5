@@ -149,7 +149,7 @@ final class LoggerLink: NSObject {
     func startUpdate(image: Data) {
         let sha = SHA256.hash(data: image).map { String(format: "%02x", $0) }.joined()
         otaProgress = 0
-        otaMessage = "Logger bereitet das Update vor …"
+        otaMessage = "Logger is preparing the update …"
         pacer = nil
         send("ota begin \(image.count) \(sha)")
         pendingImage = image
@@ -158,7 +158,7 @@ final class LoggerLink: NSObject {
     func cancelUpdate() {
         send("ota cancel")
         pacer = nil; pendingImage = nil
-        otaProgress = nil; otaMessage = "Abgebrochen"
+        otaProgress = nil; otaMessage = "Cancelled"
     }
 
     @ObservationIgnored private var pendingImage: Data?
@@ -206,7 +206,7 @@ final class LoggerLink: NSObject {
             pacer?.acknowledge(n)
             if let p = pacer {
                 otaProgress = p.progress
-                otaMessage = "Übertrage \(n / 1024) von \(p.image.count / 1024) KB"
+                otaMessage = "Sending \(n / 1024) of \(p.image.count / 1024) KB"
             }
             pumpOta()
         case .ok(let text):
@@ -214,11 +214,11 @@ final class LoggerLink: NSObject {
                 let window = Int(text.split(separator: " ").last ?? "") ?? 8192
                 pacer = OtaPacer(image: image, window: window)
                 pendingImage = nil
-                otaMessage = "Übertrage …"
+                otaMessage = "Sending …"
                 pumpOta()
             } else if text.hasPrefix("ota done") {
                 pacer = nil; otaProgress = 1
-                otaMessage = "Update übertragen (\(text.dropFirst(9))). Neustart startet die neue Version."
+                otaMessage = "Update sent (\(text.dropFirst(9))). Restarting starts the new version."
             } else if text.hasPrefix("set ") || text.hasPrefix("save") {
                 replies.append("ok " + text)
                 if text.hasPrefix("save") { configUnsaved = false }
@@ -282,13 +282,13 @@ extension LoggerLink: CBCentralManagerDelegate {
     }
 
     func centralManager(_ c: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
-        phase = .failed(error?.localizedDescription ?? "Verbindung fehlgeschlagen")
+        phase = .failed(error?.localizedDescription ?? "Connection failed")
         if !userDisconnected { attach(p) }
     }
 
     func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
         rx = nil; tx = nil; otaChar = nil
-        if pacer != nil || pendingImage != nil { pacer = nil; pendingImage = nil; otaProgress = nil; otaMessage = "Verbindung während des Updates verloren" }
+        if pacer != nil || pendingImage != nil { pacer = nil; pendingImage = nil; otaProgress = nil; otaMessage = "Connection lost during the update" }
         if userDisconnected { phase = .idle; return }
         // the logger sleeps when the car is off: wait for it to come back
         attach(p)
@@ -300,7 +300,7 @@ extension LoggerLink: CBCentralManagerDelegate {
 extension LoggerLink: CBPeripheralDelegate {
     func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
         guard let s = p.services?.first(where: { $0.uuid == LoggerUUID.service }) else {
-            phase = .failed("Kein Logger-Dienst gefunden"); return
+            phase = .failed("No logger service found"); return
         }
         p.discoverCharacteristics([LoggerUUID.rx, LoggerUUID.tx, LoggerUUID.ota], for: s)
     }
@@ -325,7 +325,7 @@ extension LoggerLink: CBPeripheralDelegate {
             let e = error as NSError
             if e.domain == CBATTErrorDomain,
                e.code == CBATTError.insufficientAuthentication.rawValue || e.code == CBATTError.insufficientEncryption.rawValue {
-                phase = .failed("Kopplung fehlgeschlagen. PIN prüfen; koppeln geht nur in den ersten 5 Minuten nach dem Einstecken des Loggers.")
+                phase = .failed("Pairing failed. Check the PIN; pairing only works during the first 5 minutes after plugging the logger in.")
             } else {
                 phase = .failed(error.localizedDescription)
             }
@@ -349,7 +349,7 @@ extension LoggerLink: CBPeripheralDelegate {
     }
 
     func peripheral(_ p: CBPeripheral, didWriteValueFor ch: CBCharacteristic, error: Error?) {
-        if let error { note("Schreiben fehlgeschlagen: \(error.localizedDescription)") }
+        if let error { note("Write failed: \(error.localizedDescription)") }
     }
 
     func peripheralIsReady(toSendWriteWithoutResponse p: CBPeripheral) { pumpOta() }

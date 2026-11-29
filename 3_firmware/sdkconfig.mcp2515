@@ -1,3 +1,3 @@
-# Steckbrett mit MCP2515-Modul (siehe ../prototyp/README.md)
+# breadboard with an MCP2515 module (see ../4_breadboard_prototype/README.md)
 CONFIG_LOGGER_CAN_MCP2515=y
 CONFIG_LOGGER_MCP2515_OSC_MHZ=8

@@ -1,5 +1,5 @@
 /* How the CONFIG.TXT keys are shown. Keys the firmware sends but this table does not know still appear,
- * under "Weitere", with their raw name. */
+ * under "Other", with their raw name. */
 import Foundation
 
 struct ConfigLabel {
@@ -11,38 +11,38 @@ struct ConfigLabel {
 }
 
 enum ConfigCatalog {
-    static let sections = ["WLAN", "InfluxDB", "jolt", "Fahrzeug", "Abfragen", "Upload", "Bluetooth", "Weitere"]
+    static let sections = ["WiFi", "InfluxDB", "jolt", "Vehicle", "Polling", "Upload", "Bluetooth", "Other"]
 
     static let labels: [String: ConfigLabel] = {
         var l: [String: ConfigLabel] = [:]
         for i in 1...4 {
-            l["wifi\(i)_ssid"] = ConfigLabel(section: "WLAN", title: "Netz \(i)", help: "Name (SSID). Verbunden wird mit dem stärksten bekannten Netz.")
-            l["wifi\(i)_pass"] = ConfigLabel(section: "WLAN", title: "Passwort \(i)", help: "")
+            l["wifi\(i)_ssid"] = ConfigLabel(section: "WiFi", title: "Network \(i)", help: "Name (SSID). The logger connects to the strongest known network.")
+            l["wifi\(i)_pass"] = ConfigLabel(section: "WiFi", title: "Password \(i)", help: "")
         }
-        l["influx_url"] = ConfigLabel(section: "InfluxDB", title: "Server", help: "Basis-URL ohne Pfad, z. B. https://influx.example.org")
-        l["influx_db"] = ConfigLabel(section: "InfluxDB", title: "Datenbank", help: "")
-        l["influx_token"] = ConfigLabel(section: "InfluxDB", title: "Token", help: "Mit Schreibrecht auf diese Datenbank")
-        l["vehicle"] = ConfigLabel(section: "Fahrzeug", title: "Fahrzeug-Tag", help: "Wert des Tags vehicle in allen Tabellen")
-        l["can_pad"] = ConfigLabel(section: "Fahrzeug", title: "Füllbyte", help: "Füllbyte der Anfragen, VW-Tester: 0x55")
-        l["interval_s"] = ConfigLabel(section: "Abfragen", title: "Abfrage alle", help: "Sekunden zwischen zwei Runden", unit: "s")
-        l["v_awake"] = ConfigLabel(section: "Abfragen", title: "Wach ab", help: "Spannung an Pin 16, ab der das Auto als an oder ladend gilt", unit: "V")
-        l["quiet_after_s"] = ConfigLabel(section: "Abfragen", title: "Ruhe nach", help: "So lange ohne Fahrt und ohne Laden: Abfragen einstellen", unit: "s")
-        l["quiet_len_s"] = ConfigLabel(section: "Abfragen", title: "Ruhedauer", help: "So lange bleibt der Bus in Ruhe, bevor die Spannung entscheidet", unit: "s")
-        l["sleep_check_s"] = ConfigLabel(section: "Abfragen", title: "Schlaf-Prüfung alle", help: "Tiefschlaf zwischen zwei Spannungsmessungen", unit: "s")
-        l["trip_gap_s"] = ConfigLabel(section: "Abfragen", title: "Fahrtende nach", help: "Stillstand, der eine Fahrt beendet", unit: "s")
-        l["upload_every_s"] = ConfigLabel(section: "Upload", title: "WLAN suchen alle", help: "Während das Auto an ist", unit: "s")
-        l["pending_retry_s"] = ConfigLabel(section: "Upload", title: "Geparkt erneut alle", help: "Upload-Versuch, wenn noch Dateien auf der Karte liegen", unit: "s")
-        l["keep_files"] = ConfigLabel(section: "Upload", title: "Dateien behalten", help: "Hochgeladene Dateien als .DON auf der Karte lassen", toggle: true)
-        l["ble"] = ConfigLabel(section: "Bluetooth", title: "Bluetooth", help: "Aus: Die App kann den Logger erst wieder nach Ändern der CONFIG.TXT erreichen.", toggle: true)
-        l["ble_name"] = ConfigLabel(section: "Bluetooth", title: "Name", help: "So erscheint der Logger in der App")
-        l["ble_pin"] = ConfigLabel(section: "Bluetooth", title: "PIN", help: "Sechsstellig, fragt das iPhone beim Koppeln ab. Gilt für neue Kopplungen.")
-        l["jolt_url"] = ConfigLabel(section: "jolt", title: "Server", help: "Für die Live-Ansicht in jolt, z. B. https://jolt.example.org. Leer = aus.")
-        l["jolt_token"] = ConfigLabel(section: "jolt", title: "Logger-Token", help: "In jolt beim Fahrzeug unter „Logger-Token“ erzeugen")
-        l["jolt_every_s"] = ConfigLabel(section: "jolt", title: "Melden alle", help: "Nur wenn ein WLAN da ist, etwa der Hotspot dieses iPhones", unit: "s")
+        l["influx_url"] = ConfigLabel(section: "InfluxDB", title: "Server", help: "Base URL without path, e.g. https://influx.example.org")
+        l["influx_db"] = ConfigLabel(section: "InfluxDB", title: "Database", help: "")
+        l["influx_token"] = ConfigLabel(section: "InfluxDB", title: "Token", help: "With write access to this database")
+        l["vehicle"] = ConfigLabel(section: "Vehicle", title: "Vehicle tag", help: "Value of the vehicle tag in all tables")
+        l["can_pad"] = ConfigLabel(section: "Vehicle", title: "Padding byte", help: "Padding byte of the requests, VW testers: 0x55")
+        l["interval_s"] = ConfigLabel(section: "Polling", title: "Poll every", help: "Seconds between two rounds", unit: "s")
+        l["v_awake"] = ConfigLabel(section: "Polling", title: "Awake above", help: "Voltage at pin 16 above which the car counts as on or charging", unit: "V")
+        l["quiet_after_s"] = ConfigLabel(section: "Polling", title: "Rest after", help: "This long without driving or charging: stop polling", unit: "s")
+        l["quiet_len_s"] = ConfigLabel(section: "Polling", title: "Rest duration", help: "The bus is left alone this long before the voltage decides", unit: "s")
+        l["sleep_check_s"] = ConfigLabel(section: "Polling", title: "Sleep check every", help: "Deep sleep between two voltage measurements", unit: "s")
+        l["trip_gap_s"] = ConfigLabel(section: "Polling", title: "Trip ends after", help: "Standstill that ends a trip", unit: "s")
+        l["upload_every_s"] = ConfigLabel(section: "Upload", title: "Look for WiFi every", help: "While the car is on", unit: "s")
+        l["pending_retry_s"] = ConfigLabel(section: "Upload", title: "Parked, retry every", help: "Upload attempt while files are left on the card", unit: "s")
+        l["keep_files"] = ConfigLabel(section: "Upload", title: "Keep files", help: "Keep uploaded files on the card as .DON", toggle: true)
+        l["ble"] = ConfigLabel(section: "Bluetooth", title: "Bluetooth", help: "Off: the app can only reach the logger again after CONFIG.TXT is changed.", toggle: true)
+        l["ble_name"] = ConfigLabel(section: "Bluetooth", title: "Name", help: "The logger shows up in the app under this name")
+        l["ble_pin"] = ConfigLabel(section: "Bluetooth", title: "PIN", help: "Six digits, the iPhone asks for it when pairing. Applies to new pairings.")
+        l["jolt_url"] = ConfigLabel(section: "jolt", title: "Server", help: "For the live view in jolt, e.g. https://jolt.example.org. Empty = off.")
+        l["jolt_token"] = ConfigLabel(section: "jolt", title: "Logger token", help: "Create it in jolt on the vehicle under “Logger token”")
+        l["jolt_every_s"] = ConfigLabel(section: "jolt", title: "Report every", help: "Only while WiFi is available, such as this iPhone's hotspot", unit: "s")
         return l
     }()
 
     static func label(_ key: String) -> ConfigLabel {
-        labels[key] ?? ConfigLabel(section: "Weitere", title: key, help: "")
+        labels[key] ?? ConfigLabel(section: "Other", title: key, help: "")
     }
 }

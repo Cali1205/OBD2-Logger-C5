@@ -1,4 +1,4 @@
-"""Wiring diagram of the simple sniffer (ESP32-C5-Zero + MCP2515 module) as SVG.  python gen_schaltplan.py
+"""Wiring diagram of the simple sniffer (ESP32-C5-Zero + MCP2515 module) as SVG.  python gen_schematic.py
 Pins follow 3_firmware/main/board.h (PIN_MCP_CS 6, SD/SPI 7/8/9, PIN_MCP_INT 12)."""
 
 W, H = 1260, 760
@@ -30,18 +30,18 @@ def pin(x, y, label, side):          # pin label inside a box edge at (x, y)
 
 # --- OBD plug
 ox = 70
-box(ox, 110, 190, 380, "OBD2-Stecker", "an der freien Y-Kabel-Buchse")
-for y, n, lab in ((170, 16, "+12 V Dauerplus"), (300, 6, "CAN-H"), (340, 14, "CAN-L"), (410, 4, "Masse"), (440, 5, "Signalmasse")):
+box(ox, 110, 190, 380, "OBD2 plug", "into the free Y-cable socket")
+for y, n, lab in ((170, 16, "+12 V permanent"), (300, 6, "CAN-H"), (340, 14, "CAN-L"), (410, 4, "Ground"), (440, 5, "Signal ground")):
     pin(ox + 190, y, f"Pin {n}  {lab}", "r")
-text(ox + 95, 205, "frei lassen (USB-Versorgung)", "n", "middle")
+text(ox + 95, 205, "leave free (USB powered)", "n", "middle")
 line(ox + 190, 410, ox + 220, 410); line(ox + 190, 440, ox + 220, 440); line(ox + 220, 410, ox + 220, 440); dot(ox + 220, 410)
 gnd(ox + 220, 440)
 
 # --- MCP2515 module
 mx, mw = 400, 230
-box(mx, 110, mw, 470, "MCP2515-Modul", "MCP2515 + TJA1050, Quarz 8 MHz")
-pin(mx, 300, "H (Klemme)", "l"); pin(mx, 340, "L (Klemme)", "l")
-text(mx + 16, 390, "Jumper J1 OFFEN", "warn"); text(mx + 16, 408, "(kein 120 Ω – das Auto", "n"); text(mx + 16, 424, "terminiert selbst)", "n")
+box(mx, 110, mw, 470, "MCP2515 module", "MCP2515 + TJA1050, 8 MHz crystal")
+pin(mx, 300, "H (terminal)", "l"); pin(mx, 340, "L (terminal)", "l")
+text(mx + 16, 390, "Jumper J1 OPEN", "warn"); text(mx + 16, 408, "(no 120 Ω – the car", "n"); text(mx + 16, 424, "terminates the bus)", "n")
 line(ox + 190, 300, mx, 300); line(ox + 190, 340, mx, 340)
 rows = {"CS": 175, "SI": 220, "SCK": 265, "SO": 320, "INT": 410, "VCC": 505, "GND": 550}
 for k, y in rows.items(): pin(mx + mw, y, k, "r")
@@ -52,11 +52,11 @@ box(zx, 110, zw, 470, "ESP32-C5-Zero", "Waveshare")
 zero = {"CS": "GP6", "SI": "GP7", "SCK": "GP8", "SO": "GP9", "INT": "RX (GP12)", "VCC": "5V", "GND": "GND"}
 for k, y in rows.items(): pin(zx, y, zero[k], "l")
 add(f'<rect x="{zx + zw - 6}" y="320" width="22" height="60" rx="5" class="usb"/>')
-text(zx + zw + 26, 345, "USB-C", "p"); text(zx + zw + 26, 365, "Auto-USB,", "n"); text(zx + zw + 26, 381, "Powerbank", "n"); text(zx + zw + 26, 397, "oder Laptop", "n")
+text(zx + zw + 26, 345, "USB-C", "p"); text(zx + zw + 26, 365, "car USB,", "n"); text(zx + zw + 26, 381, "power bank", "n"); text(zx + zw + 26, 397, "or laptop", "n")
 
 a, b = mx + mw, zx
 for k in ("CS", "SI", "SCK", "VCC", "GND"): line(a, rows[k], b, rows[k])
-text(a + 20, rows["VCC"] - 8, "5 V vom USB für den TJA1050", "n")
+text(a + 20, rows["VCC"] - 8, "5 V from USB for the TJA1050", "n")
 dot(a + 40, rows["GND"]); gnd(a + 40, rows["GND"])
 
 # SO and INT are 5-V outputs of the module: divide down to 3.3 V
@@ -64,18 +64,18 @@ for k, rs, rp in (("SO", "1 kΩ", "2 kΩ"), ("INT", "10 kΩ", "20 kΩ")):
     y = rows[k]; node = a + 150
     res_h(a, node, y, rs); line(node, y, b, y); dot(node, y)
     res_v(node, y, y + 52, rp); gnd(node, y + 52)
-text(a + 95, rows["SO"] - 30, "Spannungsteiler 5 V → 3,3 V", "n", "middle")
+text(a + 95, rows["SO"] - 30, "Voltage divider 5 V → 3.3 V", "n", "middle")
 
 # --- notes
 nx, ny = 70, 620
 add(f'<rect x="{nx}" y="{ny}" width="1030" height="120" rx="8" class="opt"/>')
-text(nx + 16, ny + 26, "Alle Massesymbole sind miteinander verbunden (OBD Pin 4/5, Modul GND, Zero GND, Fußpunkte der Teiler).", "t")
-text(nx + 16, ny + 52, "Option ohne USB: OBD Pin 16 → Sicherung 1 A → Step-down (Mini360/MP1584, vorher ohne Last auf 5,0 V) → Schottky SS14 → Zero 5V.", "t")
-text(nx + 16, ny + 74, "Dann den USB-Stecker nur mit dieser Diode zusätzlich einstecken. Pin 16 ist Dauerplus: der Sniffer schläft nicht, nach der Sitzung abziehen.", "t")
-text(nx + 16, ny + 100, "Firmware: sdkconfig.defaults;sdkconfig.mcp2515;sdkconfig.sniff  –  Quarz 16 MHz? In sdkconfig.mcp2515 CONFIG_LOGGER_MCP2515_OSC_MHZ=16.", "t")
+text(nx + 16, ny + 26, "All ground symbols are connected to each other (OBD pin 4/5, module GND, Zero GND, bottom of the dividers).", "t")
+text(nx + 16, ny + 52, "Option without USB: OBD pin 16 → 1 A fuse → step-down (Mini360/MP1584, set to 5.0 V without load first) → Schottky SS14 → Zero 5V.", "t")
+text(nx + 16, ny + 74, "Then only plug USB in as well with this diode in place. Pin 16 is permanent plus: the sniffer never sleeps, unplug it after the session.", "t")
+text(nx + 16, ny + 100, "Firmware: sdkconfig.defaults;sdkconfig.mcp2515;sdkconfig.sniff  –  16 MHz crystal? Set CONFIG_LOGGER_MCP2515_OSC_MHZ=16 in sdkconfig.mcp2515.", "t")
 
-text(70, 60, "OBD2-Sniffer – einfacher Aufbau mit MCP2515-Modul", "title")
-text(70, 86, "Verdrahtungsplan · Pins aus 3_firmware/main/board.h · Reihenfolge der Modul-Stiftleiste laut Aufdruck, hier logisch sortiert", "s")
+text(70, 60, "OBD2 sniffer – simple build with an MCP2515 module", "title")
+text(70, 86, "Wiring diagram · pins from 3_firmware/main/board.h · module header order as printed on it, sorted logically here", "s")
 
 style = """
 svg{background:#fff;font-family:'Segoe UI',Arial,sans-serif}
@@ -87,5 +87,5 @@ svg{background:#fff;font-family:'Segoe UI',Arial,sans-serif}
 .p{font-size:14px;font-weight:600}.n{font-size:12.5px;fill:#555}.warn{font-size:14px;font-weight:700;fill:#c0392b}
 """
 svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}"><style>{style}</style>' + "".join(out) + "</svg>"
-open("schaltplan.svg", "w", encoding="utf-8").write(svg)
-print("schaltplan.svg written")
+open("schematic.svg", "w", encoding="utf-8").write(svg)
+print("schematic.svg written")

@@ -225,9 +225,9 @@ static const char *why(int res, const char *unit)
 {
     static char w[96];
     if (res == Q_OK) return NULL;
-    if (res == Q_NEGATIVE) snprintf(w, sizeof w, "%s antwortet, lehnt die Anfrage aber ab", unit);
-    else if (res == Q_TX_FAILED) snprintf(w, sizeof w, "Anfrage ohne Bestätigung: Verdrahtung, CAN-H/L vertauscht oder Bus aus");
-    else snprintf(w, sizeof w, "keine Antwort vom %s (Zündung an?)", unit);
+    if (res == Q_NEGATIVE) snprintf(w, sizeof w, "%s answers but rejects the request", unit);
+    else if (res == Q_TX_FAILED) snprintf(w, sizeof w, "request not acknowledged: wiring, CAN-H/L swapped or bus off");
+    else snprintf(w, sizeof w, "no answer from %s (ignition on?)", unit);
     return w;
 }
 
@@ -263,14 +263,14 @@ static esp_err_t h_soc(httpd_req_t *r)
     int o;
     if (res == Q_OK && pf_decode(&q->vals[0], pl, pn, &raw)) {
         double bms = meb_soc_bms(raw);
-        o = snprintf(out, sizeof out, "Ladestand %.1f %% (BMS brutto %.1f %%)", meb_soc_hmi(bms), bms);
+        o = snprintf(out, sizeof out, "SoC %.1f %% (BMS gross %.1f %%)", meb_soc_hmi(bms), bms);
     }
-    else if (res == Q_OK) o = snprintf(out, sizeof out, "Antwort vom BMS nicht lesbar");
+    else if (res == Q_OK) o = snprintf(out, sizeof out, "BMS answer not readable");
     else o = snprintf(out, sizeof out, "%s", why(res, "BMS"));
     if (res != Q_TX_FAILED) {                    /* no ACK at all: the second question would only repeat that */
         int g = up ? can_query(&ocu, gps_req, (uint8_t)c.can_pad, &pl, &pn) : Q_TX_FAILED;
         if (g == Q_OK) gps_text(pl, pn, pos, sizeof pos);
-        snprintf(out + o, sizeof out - o, " · GPS: %s", g != Q_OK ? why(g, "OCU") : pos[0] ? pos : "leer (kein Fix?)");
+        snprintf(out + o, sizeof out - o, " · GPS: %s", g != Q_OK ? why(g, "OCU") : pos[0] ? pos : "empty (no fix?)");
     }
     can_stop();
     candrv_listen_only = true;

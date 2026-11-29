@@ -1,69 +1,70 @@
-# App über GitHub bauen und per TestFlight aufs iPhone
+# Building the app on GitHub and installing it via TestFlight
 
-Gebaut wird auf einem Mac von GitHub (`.github/workflows/ios.yml`). Es gibt zwei Stufen:
+GitHub builds on a Mac (`.github/workflows/ios.yml`). There are two stages:
 
-- **Bei jedem Push** in `7_ios_app/` baut GitHub die App für den Simulator und führt die Protokolltests aus. Dafür
-  braucht es kein Apple-Konto. So zeigen sich Fehler beim Übersetzen, bevor irgendetwas signiert wird.
-- **Auf Knopfdruck** (Actions → „iOS app“ → *Run workflow* → Haken bei *Sign and upload to TestFlight*) signiert
-  GitHub die App und lädt sie zu App Store Connect hoch. Nach 10 bis 30 Minuten Verarbeitung steht sie in TestFlight.
+- **On every push** that touches `7_ios_app/`, GitHub builds the app for the simulator and runs the protocol tests.
+  No Apple account is needed for that. Compile errors show up before anything is signed.
+- **At the push of a button** (Actions → "iOS app" → *Run workflow* → tick *Sign and upload to TestFlight*) GitHub
+  signs the app and uploads it to App Store Connect. After 10 to 30 minutes of processing it shows up in TestFlight.
 
-Signiert wird mit Xcodes automatischer Signierung über einen API-Schlüssel. Zertifikate und Profile musst du nicht
-von Hand anlegen oder exportieren.
+The app is archived unsigned and only signed during the upload, with a distribution certificate that Apple manages
+for you through the API key. You do not have to create or export certificates, profiles or register devices.
 
-## Einmal einrichten
+## One-time setup
 
-1. **Apple Developer Program.** TestFlight braucht die bezahlte Mitgliedschaft (99 € im Jahr). In App Store Connect
-   unter *Geschäftlich* müssen die aktuellen Vereinbarungen akzeptiert sein, sonst lehnt der Upload ab.
+1. **Apple Developer Program.** TestFlight needs the paid membership (€99 a year). In App Store Connect under
+   *Business* the current agreements must be accepted, otherwise the upload is rejected.
 
-2. **Bundle-ID registrieren.** [developer.apple.com](https://developer.apple.com/account/resources/identifiers/list)
-   → *Identifiers* → **+** → *App IDs* → *App* → *Explicit*: `de.obd2logger.app`. Zusätzliche Capabilities braucht
-   die App nicht, Bluetooth ist keine. Wenn du eine eigene ID nimmst, zum Beispiel `de.deinname.obd2logger`, trag sie
-   in GitHub als Variable `BUNDLE_ID` ein (Schritt 6).
+2. **Register the bundle ID.** [developer.apple.com](https://developer.apple.com/account/resources/identifiers/list)
+   → *Identifiers* → **+** → *App IDs* → *App* → *Explicit*: `de.obd2logger.app`. The app needs no extra
+   capabilities; Bluetooth is not one. If you use your own ID, for example `de.yourname.obd2logger`, enter it in
+   GitHub as the variable `BUNDLE_ID` (step 6).
 
-3. **App in App Store Connect anlegen.** [appstoreconnect.apple.com](https://appstoreconnect.apple.com) → *Apps* →
-   **+** → *Neue App*: Plattform iOS, ein Name, Sprache Deutsch, die Bundle-ID aus Schritt 2, als SKU irgendetwas
-   wie `obd2logger`. Der Name muss im ganzen App Store eindeutig sein, auch wenn die App nie veröffentlicht wird.
-   Ist „OBD2 Logger“ vergeben, nimm etwas wie „OBD2 Logger RS“. Der Name auf dem Home-Bildschirm bleibt trotzdem
-   „OBD2 Logger“.
+3. **Create the app in App Store Connect.** [appstoreconnect.apple.com](https://appstoreconnect.apple.com) → *Apps* →
+   **+** → *New App*: platform iOS, a name, a primary language, the bundle ID from step 2, any SKU such as
+   `obd2logger`. The name must be unique across the whole App Store, even if the app is never published.
+   If "OBD2 Logger" is taken, use something like "OBD2 Logger RS". The name on the home screen stays "OBD2 Logger".
 
-4. **API-Schlüssel erzeugen.** App Store Connect → *Benutzer und Zugriff* → *Integrationen* → *App Store Connect
-   API* → *Team-Schlüssel* → **+**. Als Zugriff **Admin** wählen: Nur damit darf Xcode das Verteilungszertifikat
-   selbst anlegen. Die `.p8`-Datei lässt sich **nur einmal** herunterladen. Notiere die *Schlüssel-ID* und oben auf
-   der Seite die *Issuer-ID*.
+4. **Create an API key.** App Store Connect → *Users and Access* → *Integrations* → *App Store Connect
+   API* → *Team Keys* → **+**. Choose **Admin** access: only then may Xcode create the distribution certificate
+   itself. The `.p8` file can be downloaded **only once**. Note the *Key ID* and, at the top of the page, the
+   *Issuer ID*.
 
-5. **Team-ID.** [developer.apple.com/account](https://developer.apple.com/account) → *Mitgliedschaft*: die
-   zehnstellige Team-ID.
+5. **Team ID.** [developer.apple.com/account](https://developer.apple.com/account) → *Membership*: the
+   ten-character team ID.
 
-6. **In GitHub eintragen.** Im Repository → *Settings* → *Secrets and variables* → *Actions*:
+6. **Enter them in GitHub.** In the repository → *Settings* → *Secrets and variables* → *Actions*:
 
-   | Secret | Inhalt |
+   | Secret | Contents |
    |---|---|
-   | `APPLE_TEAM_ID` | Team-ID aus Schritt 5 |
-   | `ASC_KEY_ID` | Schlüssel-ID aus Schritt 4 |
-   | `ASC_ISSUER_ID` | Issuer-ID aus Schritt 4 |
-   | `ASC_KEY_P8` | der ganze Inhalt der `.p8`-Datei, mit den Zeilen `-----BEGIN PRIVATE KEY-----` und `-----END …` |
+   | `APPLE_TEAM_ID` | team ID from step 5 |
+   | `ASC_KEY_ID` | key ID from step 4 |
+   | `ASC_ISSUER_ID` | issuer ID from step 4 |
+   | `ASC_KEY_P8` | the whole content of the `.p8` file, including the lines `-----BEGIN PRIVATE KEY-----` and `-----END …` |
 
-   Nur bei eigener Bundle-ID zusätzlich unter *Variables*: `BUNDLE_ID`.
+   Only with your own bundle ID, additionally under *Variables*: `BUNDLE_ID`.
 
-   Die `.p8`-Datei gehört nie ins Repository, `.gitignore` schließt sie aus.
+   The `.p8` file never belongs in the repository; `.gitignore` excludes it.
 
-7. **Erster Upload.** Actions → „iOS app“ → *Run workflow* → Haken setzen → *Run*. Läuft er durch, erscheint der
-   Build in App Store Connect unter *TestFlight*. Dort unter *Interne Tests* eine Gruppe anlegen und dich selbst
-   eintragen. Auf dem iPhone die App **TestFlight** installieren und die Einladung annehmen.
+7. **First upload.** Actions → "iOS app" → *Run workflow* → tick the box → *Run*. When it succeeds, the build shows up
+   in App Store Connect under *TestFlight*. Create a group under *Internal Testing* there and add yourself. Install the
+   **TestFlight** app on the iPhone and accept the invitation.
 
-## Danach
+## Afterwards
 
-- Die Build-Nummer ist die Laufnummer des Workflows, sie steigt von selbst. Für eine neue sichtbare Version
-  `MARKETING_VERSION` in `project.yml` erhöhen.
-- TestFlight-Builds laufen 90 Tage. Danach einfach neu hochladen.
-- Läuft der Test-Job rot, stehen die Fehlermeldungen von Xcode im Log des Schritts „Build and test on a simulator“.
+- The build number is the workflow's run number and increases by itself. For a new visible version raise
+  `MARKETING_VERSION` in `project.yml`.
+- TestFlight builds run for 90 days. Then just upload again.
+- If the test job fails, Xcode's error messages are in the log of the step "Build and test on a simulator".
+- App Store Connect warns when the iOS SDK gets old (from April 2027 the iOS 27 SDK is required). GitHub updates
+  Xcode on its runners; if not, replace `macos-26` in `ios.yml` with the newer runner label.
 
-## Wenn es klemmt
+## When it gets stuck
 
-| Meldung | Ursache |
+| Message | Cause |
 |---|---|
-| `secret for … is missing` | Schritt 6 unvollständig |
-| `No Accounts` / `No signing certificate` | Schlüssel nicht mit Rolle Admin erzeugt (Schritt 4) |
-| `No profiles for 'de.obd2logger.app'` | Bundle-ID nicht registriert, oder sie weicht von `BUNDLE_ID` ab (Schritt 2) |
-| Upload: `Invalid Bundle` / Agreement | Vereinbarungen in App Store Connect nicht akzeptiert (Schritt 1) |
-| `Unable to find a destination` / unbekanntes `runs-on` | GitHub hat die Runner-Bezeichnung geändert: in `ios.yml` `macos-26` durch die aktuelle ersetzen. App Store Connect verlangt ein aktuelles iOS-SDK, also ein aktuelles Xcode. |
+| `secret for … is missing` | step 6 incomplete |
+| `No Accounts` / `No signing certificate` | key not created with the Admin role (step 4) |
+| `No profiles for 'de.obd2logger.app'` | bundle ID not registered, or it differs from `BUNDLE_ID` (step 2) |
+| Upload: `Invalid Bundle` / agreement | agreements in App Store Connect not accepted (step 1) |
+| `Unable to find a destination` / unknown `runs-on` | GitHub changed the runner label: replace `macos-26` in `ios.yml` with the current one. App Store Connect requires a recent iOS SDK, i.e. a recent Xcode. |

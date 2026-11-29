@@ -10,7 +10,7 @@ struct ConnectView: View {
                     if link.found.isEmpty {
                         HStack(spacing: 12) {
                             ProgressView()
-                            Text("Suche Logger …").foregroundStyle(.secondary)
+                            Text("Looking for loggers …").foregroundStyle(.secondary)
                         }
                     }
                     ForEach(link.found.sorted { $0.rssi > $1.rssi }) { f in
@@ -26,13 +26,13 @@ struct ConnectView: View {
                         }
                     }
                 } footer: {
-                    Text("Der Logger ist erreichbar, solange das Auto an ist, und in den ersten Minuten nach dem Einstecken. Beim ersten Verbinden fragt das iPhone nach der PIN aus der CONFIG.TXT (Voreinstellung 123456). Koppeln geht nur in den ersten 5 Minuten nach dem Einstecken.")
+                    Text("The logger can be reached while the car is on and during the first minutes after plugging it in. On the first connection the iPhone asks for the PIN from CONFIG.TXT (default 123456). Pairing only works during the first 5 minutes after plugging in.")
                 }
                 if case .failed(let why) = link.phase {
                     Section { Text(why).foregroundStyle(.red) }
                 }
             }
-            .navigationTitle("Logger verbinden")
+            .navigationTitle("Connect logger")
             .onAppear { link.startScan() }
             .onDisappear { link.stopScan() }
             .refreshable { link.startScan() }
@@ -52,6 +52,6 @@ struct SignalBars: View {
             }
         }
         .foregroundStyle(.secondary)
-        .accessibilityLabel("Empfang \(bars) von 3")
+        .accessibilityLabel("Signal \(bars) of 3")
     }
 }
