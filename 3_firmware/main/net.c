@@ -147,7 +147,13 @@ static void run_once(void)
     if (!connect_known() || !cfg->influx_url[0]) return;
     static char url[200];
     snprintf(url, sizeof url, "%s/health", cfg->influx_url);
-    if (last_sync_dev < 0 && http_do(url, false, NULL, 0, influx_auth(), NULL) < 0) { ESP_LOGW(TAG, "server not reachable"); return; }
+    if (last_sync_dev < 0) {
+        int st = http_do(url, false, NULL, 0, influx_auth(), NULL);
+        if (st < 0) { ESP_LOGW(TAG, "server not reachable"); return; }
+        /* 403: the token is known but may not read /health - normal for a token that may only write */
+        if (st == 401) ESP_LOGW(TAG, "InfluxDB does not know the token (401) - uploads will fail");
+        else ESP_LOGI(TAG, "InfluxDB reachable, token %s (%d)", st == 403 ? "known" : "accepted", st);
+    }
     if (last_sync_dev < 0) { ESP_LOGW(TAG, "server sends no Date header - cannot timestamp"); return; }
     storage_rotate();
     if (storage_upload(cfg, post_lp, NULL)) { ESP_LOGI(TAG, "upload complete"); last_ok_ms = dev_ms(); }
