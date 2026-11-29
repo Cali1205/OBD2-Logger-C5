@@ -40,6 +40,9 @@ to the end of the line. One write to RX may contain several commands, separated 
 | `reboot` | `ok reboot`, then the logger disconnects |
 | `ota begin <bytes> <sha256>` | `ok ota ready <window>` or `err ota <reason>` |
 | `ota cancel` | `ok ota cancel` |
+| `sniff start` | `ok sniff start`; once the logger listens, `status` with state `sniff`, then `c …` lines |
+| `sniff stop` | `ok sniff stop`; the logger goes back to reading the car |
+| `sniff test <n>` | bench test while sniffing: the logger streams n made-up frames (`tools/ble_check.py --sniff`) |
 
 `set` changes a pending copy; only `save` writes `CONFIG.TXT` (comments and order stay, `CONFIG.BAK` is
 created first). It takes effect after `reboot`. Secret fields (passwords, tokens, PIN) come back as `***`
@@ -62,13 +65,22 @@ err set interval_s value not allowed
 ota at 40960
 ok ota done 1.3.0
 err ota checksum does not match
+c 12.345678 17FC0076#0322F19055555555
+sniff lost 12
+sniff off car asleep
 ```
 
 - `live`, `trip`, `charge`: device clock in ms, then the field list as in InfluxDB (names from jolt's `meb.js`).
   Integers carry a trailing `i`. `live` comes after every polling round, so about every 5 s.
 - `status.state`: `boot`, `setup` (after plugging in, car off, waiting for the app), `active` (polling),
   `quiet` (leaving the bus alone), `sleep` (about to fall asleep), `bench` (on USB without 12 V, no car on the bus),
-  `usb` (on USB without 12 V, reading a car through a separately powered transceiver; never sleeps).
+  `usb` (on USB without 12 V, reading a car through a separately powered transceiver; never sleeps),
+  `sniff` (listen-only, every frame goes to the app).
+- `c <seconds> <id>#<data>`: one CAN frame while sniffing; seconds since sniffing started (µs resolution),
+  identifier in hex (8 digits = 29 bit), up to 8 data bytes. Several per notification.
+- `sniff lost <n>`: frames so far that did not fit through Bluetooth (the logger's queue overflowed).
+- `sniff off <reason>`: sniffing ended without the app asking: `app gone` (no connection for 5 minutes),
+  `car asleep` (pin 16 between 6 V and `v_awake` for 10 minutes), `CAN did not start`.
 - `status.card`: `false` without microSD. Then nothing is stored, and `save` writes the settings to the
   logger's flash (NVS) instead of `CONFIG.TXT`.
 - `status.upload_s`: seconds since the last complete upload, `-1` = none since the start.

@@ -26,7 +26,8 @@ main/
   power.c, led.c        voltage measurement, deep sleep, status LED
   ble.c                 Bluetooth LE for the app: values, state, configuration (protocol: ../7_ios_app/PROTOCOL.md)
   ota.c                 firmware update over Bluetooth, with fallback to the old version
-  sniff.c, sniff.html   sniffer variant: listen only (Y-cable), its own WiFi with a web page
+  sniff_ble.c           sniffer in the logger: listen only, every frame to the app over Bluetooth
+  sniff.c, sniff.html   separate sniffer build: listen only (Y-cable), its own WiFi with a web page
 partitions.csv          4 MB: two app slots of 1.9 MB each (update), NVS
 tools/gen_profile.js    jolt profile → C
 tools/gen_signals_swift.js  jolt profile → names/units for the app
@@ -62,6 +63,19 @@ and stay. From then on updates also work over Bluetooth from the app.
 `sdkconfig.defaults` sets 4 MB flash – adjust in `menuconfig` if you have more.
 
 ## Sniffer (listening to OBDeleven & co.)
+
+**In the logger, over Bluetooth (the usual way).** App → Logger → **CAN sniffer** → **Start listening**.
+The logger stops reading the car, switches its CAN controller to listen-only and streams every frame to the
+app, which decodes it (flow, DIDs, raw) and records it as candump in its Files folder. The iPhone keeps its
+normal internet, so OBDeleven runs on the same phone at the same time; the app keeps recording while
+OBDeleven is in front. The logger goes back to logging on **Stop listening**, after 5 minutes without the
+app, or after 10 minutes with the car asleep (pin 16 between 6 V and `v_awake`), so it cannot drain the
+12 V battery. Measured from a PC: 214 frames/s through Bluetooth without a gap
+(`python tools/ble_check.py status --sniff 8000`); a 384-frame queue takes bursts, and frames that still do not
+fit are reported as `sniff lost`. Protocol: `../7_ios_app/PROTOCOL.md`.
+
+**Separate WLAN build** (below, e.g. for the MCP2515 breadboard): its own WLAN with a web panel, raw log
+on the card.
 
 A separate firmware variant that records what another diagnostic tool (e.g. OBDeleven) says over an
 OBD Y-cable. The CAN controller runs **listen-only**: no ACK, no error frames, no requests of its own.

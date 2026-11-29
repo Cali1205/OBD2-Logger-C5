@@ -20,6 +20,13 @@ checked on the PC (`pc_check/`, 21 checks). The app has not run against a real l
   (comments stay, old version as `CONFIG.BAK`; without a card the logger's flash), then the logger restarts.
 - **Logger:** state (reading, resting, bench mode …), WiFi, last upload, files waiting, "Upload now",
   restart, **firmware update over Bluetooth** and the latest messages for troubleshooting.
+- **CAN sniffer** (in the Logger tab): with the logger and OBDeleven on an OBD Y-cable, the logger listens
+  and the app shows what OBDeleven does. **Flow** pairs every request with its answer (ISO-TP reassembled,
+  services and error codes named, writes in orange). **DIDs** collects every value read or written per
+  control unit and turns yellow when one changes. **Raw** shows the frames. Notes and marks ("now tapping
+  daytime running lights") go between the lines. Control units and DIDs can be named; the names stay on the
+  iPhone. Every session is saved as a candump file (Files app → OBD2 Logger → Sniffs), which SavvyCAN or
+  the WLAN sniffer's panel open too. The app keeps recording in the background, so OBDeleven can be in front.
 
 The app reconnects by itself as soon as the logger is in range and awake.
 
@@ -79,6 +86,8 @@ From then on it works over Bluetooth.
 | `OBD2Logger/Model/LoggerProtocol.swift` | assembling lines, parsing messages, checking input, update window |
 | `OBD2Logger/Model/Signals.swift` | **generated** from jolt's `meb.js`: `node ../3_firmware/tools/gen_signals_swift.js <jolt>/frontend/platforms/meb.js > OBD2Logger/Model/Signals.swift` |
 | `OBD2Logger/Model/ConfigCatalog.swift` | labels and help texts of the settings |
-| `OBD2Logger/Views/` | the five tabs |
+| `OBD2Logger/Model/SniffDecoder.swift` | the sniffer's UDS decoder, a port of the one in `3_firmware/main/sniff.html` |
+| `OBD2Logger/Link/Sniffer.swift` | a sniffer session: decoding in batches, recording file, notes, names |
+| `OBD2Logger/Views/` | the five tabs and the sniffer |
 | `OBD2LoggerTests/` | XCTest for the protocol part (in Xcode: Cmd-U) |
-| `pc_check/` | the same checks without Xcode, plus the type check of the connection |
+| `pc_check/` | the same checks without Xcode (also the sniffer decoder against the panel's test capture), plus the type check of the connection and the sniffer session |
