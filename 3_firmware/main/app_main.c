@@ -291,7 +291,7 @@ void app_main(void)
 #ifdef CONFIG_LOGGER_CAN_SNIFF
     nvs_flash_init();
     led_init();
-    sniff_main();
+    sniff_main(0);
 #endif
     bool cold = esp_reset_reason() != ESP_RST_DEEPSLEEP || rtc.magic != MAGIC;
     double v = vbat_read();
@@ -320,6 +320,7 @@ void app_main(void)
         ESP_LOGE(TAG, "no microSD card - nothing is stored, settings from NVS");
     }
     if (!storage_load_config(&cfg)) ESP_LOGW(TAG, "no settings yet - defaults, no upload");
+    if (sniff_requested()) sniff_main(cfg.v_awake);              /* before WLAN and Bluetooth: it needs their memory */
     rtc.v_awake = (float)cfg.v_awake; rtc.sleep_check_s = cfg.sleep_check_s; rtc.pending_retry_s = cfg.pending_retry_s;
     storage_set_epoch(rtc.epoch);
     net_start(&cfg, rtc.epoch);

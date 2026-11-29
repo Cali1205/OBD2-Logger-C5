@@ -61,6 +61,7 @@ pre{font:12px ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-br
     <button type="button" id="rec">Save recording</button>
     <button type="button" id="exp">Transcript</button>
     <button type="button" id="lblx">Save names</button>
+    <button type="button" id="stop">Back to logger</button>
     <label class="btn">Open files<input type="file" id="open" multiple accept=".log,.txt,.json" hidden></label>
   </div>
 </header>
@@ -335,6 +336,12 @@ $('#soc').onclick = async () => {
 };
 /* everything received live, frames and notes in one file: the record when there is no card */
 $('#rec').onclick = () => download('sniff-' + new Date().toISOString().slice(0, 19).replace(/:/g, '') + '.log', capture.join('\n') + '\n', 'text/plain');
+$('#stop').onclick = async () => {
+  if (!live || !confirm('End the sniffer and restart as the logger? This WLAN goes away.')) return;
+  const b = $('#stop'); b.disabled = true;
+  try { const r = await fetch('/stop', {method: 'POST'}); b.textContent = r.ok ? 'restarting …' : 'not in the sniffer build'; }
+  catch { b.textContent = 'no connection'; }
+};
 $('#lblx').onclick = () => download('sniff-names.json', JSON.stringify(names, null, 1), 'application/json');
 $('#exp').onclick = () => {
   const out = [];

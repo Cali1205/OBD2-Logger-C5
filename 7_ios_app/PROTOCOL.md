@@ -38,6 +38,7 @@ to the end of the line. One write to RX may contain several commands, separated 
 | `save` | `ok save restart to apply`, `ok save nothing changed` or `err save …` |
 | `upload` | `ok upload started`, after the attempt `status …` |
 | `reboot` | `ok reboot`, then the logger disconnects |
+| `sniff` | `ok sniff`, then the logger restarts once as the CAN sniffer (WiFi `OBD2-Sniff`, no Bluetooth); `err sniff …` if it cannot |
 | `ota begin <bytes> <sha256>` | `ok ota ready <window>` or `err ota <reason>` |
 | `ota cancel` | `ok ota cancel` |
 

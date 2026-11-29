@@ -4,6 +4,4 @@ idf_component_register(
     PRIV_REQUIRES core esp_driver_twai esp_driver_gpio esp_driver_spi esp_driver_sdspi sdmmc fatfs vfs
                   esp_adc esp_wifi esp_netif esp_event nvs_flash esp_http_client esp_http_server mbedtls esp_timer esp_system bt esp_app_format app_update)
 
-if(CONFIG_LOGGER_CAN_SNIFF)
-    target_add_binary_data(${COMPONENT_LIB} "sniff.html" TEXT)
-endif()
+target_add_binary_data(${COMPONENT_LIB} "sniff.html" TEXT)
