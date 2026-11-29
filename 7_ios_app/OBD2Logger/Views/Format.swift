@@ -28,6 +28,7 @@ enum Format {
         case "bench": return ("On USB, no car on the bus", .yellow, "wrench.and.screwdriver")
         case "usb": return ("Reading the car, powered by USB", .green, "cable.connector")
         case "boot": return ("Starting", .gray, "power")
+        case "sniff": return ("Listening to another tester", .blue, "ear")
         default: return (s, .gray, "questionmark.circle")
         }
     }

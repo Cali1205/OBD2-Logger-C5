@@ -26,7 +26,7 @@ main/
   power.c, led.c        voltage measurement, deep sleep, status LED
   ble.c                 Bluetooth LE for the app: values, state, configuration (protocol: ../7_ios_app/PROTOCOL.md)
   ota.c                 firmware update over Bluetooth, with fallback to the old version
-  sniff.c, sniff.html   sniffer: listen only (Y-cable), its own WiFi with a web page; started from the app
+  sniff.c, sniff.html   sniffer variant: listen only (Y-cable), its own WiFi with a web page
 partitions.csv          4 MB: two app slots of 1.9 MB each (update), NVS
 tools/gen_profile.js    jolt profile → C
 tools/gen_signals_swift.js  jolt profile → names/units for the app
@@ -63,12 +63,8 @@ and stay. From then on updates also work over Bluetooth from the app.
 
 ## Sniffer (listening to OBDeleven & co.)
 
-Records what another diagnostic tool (e.g. OBDeleven) says over an OBD Y-cable. It is part of the
-normal logger firmware: **Logger → CAN sniffer → Start CAN sniffer** in the app restarts the logger once as
-a sniffer (Bluetooth and logging stop meanwhile). It goes back to the logger with **"Back to logger"** in
-the panel, after any restart or unplugging, and by itself when the car has been off for 10 minutes (pin 16
-on the car's supply below `v_awake`), so it cannot drain the 12 V battery. On USB it stays on.
-The separate build below is a sniffer only, e.g. for the MCP2515 breadboard. The CAN controller runs **listen-only**: no ACK, no error frames, no requests of its own.
+A separate firmware variant that records what another diagnostic tool (e.g. OBDeleven) says over an
+OBD Y-cable. The CAN controller runs **listen-only**: no ACK, no error frames, no requests of its own.
 So the logger can neither disturb the bus nor wake the car. The only exception is the
 **"Query car"** button: it asks the BMS once for the state of charge (`22 02 8C`, like the logger) and the
 OCU for the car's GPS position (`17FC00BA`, `22 24 30`, from jolt's `meb.js`), and goes straight back to
@@ -108,7 +104,7 @@ power-on; the phone's clock is recorded as a `#clock` note when it connects.
 **Limits:** live, the page keeps the last 2048 frames. If it polls more slowly it shows "live missed";
 the card still has everything. Request↔response pairing is learned (VW 11-bit like 710/77A follows no
 fixed rule); with several open requests of the same service at once the first match can be wrong
-and corrects itself with the next one. The sniffer build never sleeps: unplug the Y-cable after the session.
+and corrects itself with the next one. The sniffer never sleeps: unplug the Y-cable after the session.
 The decoder is tested with `node test/host/sniff_test.cjs`.
 
 ## Setting up
