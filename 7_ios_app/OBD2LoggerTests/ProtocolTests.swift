@@ -45,4 +45,19 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(sent, 20000)
         XCTAssertTrue(p.done)
     }
+
+    func testSnifferReassemblesAndPairs() {
+        var d = SniffDecoder()
+        for l in ["c 10.100000 17FC0076#0322F19055555555", "c 10.110000 17FE0076#101462F190575630",
+                  "c 10.111000 17FC0076#300000AAAAAAAAAA", "c 10.112000 17FE0076#215A5A5A31323334",
+                  "c 10.113000 17FE0076#2235363738393031", "c 10.300000 710#0322F18755555555", "c 10.320000 77A#0662F18731323355"] {
+            guard let f = SniffFrame.parse(logger: l) else { return XCTFail(l) }
+            d.frame(f)
+        }
+        XCTAssertEqual(d.rows.count, 2)
+        XCTAssertEqual(d.rows[0].text, "ReadDID F190")
+        XCTAssertEqual(UDS.ascii(d.rows[0].shownAnswer ?? []), "WV0ZZZ12345678901")
+        XCTAssertEqual(d.pair[0x77A], 0x710)
+        XCTAssertEqual(d.dids["\(0x710):\(0xF187)"]?.val, [0x31, 0x32, 0x33])
+    }
 }
