@@ -131,6 +131,7 @@ final class LoggerLink: NSObject {
     func refreshStatus() { send("status") }
     func uploadNow() { send("upload") }
     func reboot() { send("reboot") }
+    func startSniffer() { send("sniff") }
 
     func loadConfig() {
         guard phase == .ready else { return }

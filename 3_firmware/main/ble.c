@@ -193,6 +193,11 @@ static void run_cmd(char *s)
         tx_line("ok reboot");
         reboot_at_us = esp_timer_get_time() + 15000000;
     }
+    else if (!strcmp(s, "sniff")) {
+        if (!sniff_request()) { tx_line("err sniff flash not writable"); return; }
+        tx_line("ok sniff");
+        reboot_at_us = esp_timer_get_time() + 15000000;
+    }
     else tx_line("err unknown command");
 }
 

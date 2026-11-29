@@ -67,9 +67,11 @@ void ota_cancel(void);
 bool ota_running(void);
 void ota_confirm(void);                    /* a freshly updated image made it to app_main: keep it */
 
-#ifdef CONFIG_LOGGER_CAN_SNIFF         /* sniff.c: listen-only capture with a control panel on the chip's own WLAN */
-void sniff_main(void) __attribute__((noreturn));
-#endif
+/* ---- sniff.c: listen-only capture with a control panel on the chip's own WLAN */
+bool sniff_request(void);                  /* the app asked for it: the next start is a sniffer start */
+bool sniff_requested(void);                /* true once after sniff_request(); any later start is the logger again */
+/* v_off > 0: on the car's supply and below v_off (car asleep) for 10 minutes, restart as the logger */
+void sniff_main(double v_off) __attribute__((noreturn));
 
 #ifdef CONFIG_LOGGER_CAN_TEST          /* webtest.c: status page on the chip's own WLAN */
 void web_start(void);
