@@ -1,0 +1,344 @@
+/* microSD: switched supply, FAT, the log files and their upload cursor.
+ *
+ * Files (8.3 names, so FAT long-name support is not needed):
+ *   /sd/CONFIG.TXT          settings, key=value
+ *   /sd/LOG/EEESSSSS.LOG    stored lines; EEE = epoch (hex), SSSSS = running number (hex)
+ *   /sd/SYNC.CSV            epoch,device_ms,utc_ms - where the device clock met real time
+ *   /sd/CURSOR.TXT          how far the oldest file has been uploaded
+ * An epoch is one stretch of uninterrupted supply; the device clock restarts with each. */
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "driver/gpio.h"
+#include "driver/sdspi_host.h"
+#include "driver/spi_common.h"
+#include "esp_log.h"
+#include "esp_vfs_fat.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "nvs.h"
+#include "sdmmc_cmd.h"
+#include "board.h"
+#include "logger.h"
+
+#define MNT "/sd"
+#define LOGDIR MNT "/LOG"
+#define ROTATE_BYTES (256 * 1024)
+#define MAX_FILES 64
+#define MAX_SYNC 96
+#define LINE_MAX_LEN 6000
+#define BATCH_BYTES 12000
+
+static const char *TAG = "sd";
+static sdmmc_card_t *card;
+static SemaphoreHandle_t mtx;
+static FILE *logf;
+static char open_name[16];
+static uint32_t cur_epoch, next_seq;
+static bool seq_known;
+static size_t log_size;
+
+bool storage_mount(void)
+{
+    if (card) return true;
+    if (!mtx) mtx = xSemaphoreCreateMutex();
+    gpio_set_level(PIN_SD_EN, 0);                       /* R7/C10 ramp the gate: give the card time */
+    vTaskDelay(pdMS_TO_TICKS(150));
+    spi_bus_config_t bus = { .mosi_io_num = PIN_SD_MOSI, .miso_io_num = PIN_SD_MISO, .sclk_io_num = PIN_SD_CLK,
+                             .quadwp_io_num = -1, .quadhd_io_num = -1, .max_transfer_sz = 4000 };
+    esp_err_t be = spi_bus_initialize(SPI2_HOST, &bus, SDSPI_DEFAULT_DMA);
+    if (be != ESP_OK && be != ESP_ERR_INVALID_STATE) { gpio_set_level(PIN_SD_EN, 1); return false; }   /* INVALID_STATE: already set up */
+    /* the board has pull-ups on DAT1/DAT2 only */
+    gpio_set_pull_mode(PIN_SD_MISO, GPIO_PULLUP_ONLY);
+    gpio_set_pull_mode(PIN_SD_MOSI, GPIO_PULLUP_ONLY);
+    gpio_set_pull_mode(PIN_SD_CS, GPIO_PULLUP_ONLY);
+    sdmmc_host_t host = SDSPI_HOST_DEFAULT();
+    host.slot = SPI2_HOST;
+    sdspi_device_config_t slot = SDSPI_DEVICE_CONFIG_DEFAULT();
+    slot.gpio_cs = PIN_SD_CS;
+    slot.host_id = SPI2_HOST;
+    esp_vfs_fat_mount_config_t m = { .format_if_mount_failed = false, .max_files = 4, .allocation_unit_size = 16 * 1024 };
+    if (esp_vfs_fat_sdspi_mount(MNT, &host, &slot, &m, &card) != ESP_OK) {
+        ESP_LOGE(TAG, "no card or no FAT file system");
+        card = NULL;
+        spi_bus_free(SPI2_HOST);
+        gpio_set_level(PIN_SD_EN, 1);
+        return false;
+    }
+    mkdir(LOGDIR, 0775);
+    return true;
+}
+
+void storage_unmount(void)
+{
+    if (!card) return;
+    xSemaphoreTake(mtx, portMAX_DELAY);
+    if (logf) { fclose(logf); logf = NULL; }
+    esp_vfs_fat_sdcard_unmount(MNT, card);
+    card = NULL;
+    spi_bus_free(SPI2_HOST);
+    /* no pin may feed the unpowered card through its protection diodes */
+    const int pins[] = { PIN_SD_MOSI, PIN_SD_MISO, PIN_SD_CLK, PIN_SD_CS };
+    for (size_t i = 0; i < sizeof pins / sizeof pins[0]; i++) { gpio_reset_pin(pins[i]); gpio_set_pull_mode(pins[i], GPIO_FLOATING); }
+    gpio_set_level(PIN_SD_EN, 1);
+    xSemaphoreGive(mtx);
+}
+
+#define CFG_FILE MNT "/CONFIG.TXT"
+#define CFG_NEW MNT "/CONFIG.NEW"
+#define CFG_BAK MNT "/CONFIG.BAK"
+#define CFG_CAP 8192
+
+/* The settings as text: CONFIG.TXT on the card, or the .BAK of an interrupted save. Without a card
+ * (a test set-up of only the Zero and a transceiver) the same text lives in NVS, written by the app. */
+static bool cfg_text_read(char *buf, size_t *len)
+{
+    size_t n = 0; bool found = false;
+    if (card) {
+        FILE *f = fopen(CFG_FILE, "r");
+        if (!f && (f = fopen(CFG_BAK, "r"))) ESP_LOGW(TAG, "CONFIG.TXT missing - using CONFIG.BAK from an interrupted save");
+        if (f) { n = fread(buf, 1, CFG_CAP - 1, f); fclose(f); found = true; }
+    } else {
+        nvs_handle_t h; size_t l = CFG_CAP - 1;
+        if (nvs_open("logger", NVS_READONLY, &h) == ESP_OK) {
+            if (nvs_get_blob(h, "config", buf, &l) == ESP_OK) { n = l; found = true; }
+            nvs_close(h);
+        }
+    }
+    buf[n] = 0;
+    *len = n;
+    return found;
+}
+
+static bool cfg_nvs_write(const char *text, size_t n)
+{
+    nvs_handle_t h;
+    if (nvs_open("logger", NVS_READWRITE, &h) != ESP_OK) return false;
+    esp_err_t e = n ? nvs_set_blob(h, "config", text, n) : nvs_erase_key(h, "config");
+    bool ok = (e == ESP_OK || e == ESP_ERR_NVS_NOT_FOUND) && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    return ok;
+}
+
+bool storage_load_config(cfg_t *c)
+{
+    char *text = malloc(CFG_CAP);
+    size_t n;
+    bool found = text && cfg_text_read(text, &n);
+    if (found && n == CFG_CAP - 1) ESP_LOGW(TAG, "settings longer than %d bytes - the rest is ignored", CFG_CAP - 1);
+    for (char *save, *l = found ? strtok_r(text, "\n", &save) : NULL; l; l = strtok_r(NULL, "\n", &save))
+        if (!cfg_line(c, l)) ESP_LOGW(TAG, "settings: line not understood or value out of range: %.40s", l);
+    free(text);
+    return found;
+}
+
+bool storage_save_config(const cfg_t *c)
+{
+    char *old = malloc(CFG_CAP), *out = malloc(CFG_CAP);
+    bool ok = false;
+    if (!old || !out || !mtx) goto done;
+    xSemaphoreTake(mtx, portMAX_DELAY);
+    size_t got;
+    cfg_text_read(old, &got);
+    size_t n = got < CFG_CAP - 1 ? cfg_rewrite(c, old, out, CFG_CAP) : 0;     /* a text this long would be cut: leave it */
+    FILE *f;
+    if (!card) ok = (n || !got) && cfg_nvs_write(out, n);       /* nothing written from nothing: all defaults */
+    /* never a moment without a readable file: new beside old, old to .BAK, new in place */
+    else if (n && (f = fopen(CFG_NEW, "w"))) {
+        ok = fwrite(out, 1, n, f) == n;
+        ok = fflush(f) == 0 && fsync(fileno(f)) == 0 && ok;
+        fclose(f);
+        if (ok) {
+            unlink(CFG_BAK);
+            rename(CFG_FILE, CFG_BAK);
+            ok = rename(CFG_NEW, CFG_FILE) == 0;
+        }
+    }
+    xSemaphoreGive(mtx);
+done:
+    free(old); free(out);
+    ESP_LOGI(TAG, "settings %s %s", ok ? "saved to" : "NOT saved to", card ? "CONFIG.TXT" : "NVS (no card)");
+    return ok;
+}
+
+bool storage_has_card(void) { return card != NULL; }
+
+void storage_set_epoch(uint32_t epoch) { cur_epoch = epoch & 0xFFF; seq_known = false; }
+
+static bool is_log(const char *n) { size_t l = strlen(n); return l == 12 && !strcasecmp(n + 8, ".LOG"); }
+
+static void find_seq(void)
+{
+    char prefix[4];
+    snprintf(prefix, sizeof prefix, "%03X", (unsigned)cur_epoch);
+    uint32_t max = 0; bool any = false;
+    DIR *d = opendir(LOGDIR);
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            if (strlen(e->d_name) != 12 || strncasecmp(e->d_name, prefix, 3)) continue;
+            char num[6]; memcpy(num, e->d_name + 3, 5); num[5] = 0;
+            uint32_t s = strtoul(num, NULL, 16);
+            if (!any || s > max) max = s;
+            any = true;
+        }
+        closedir(d);
+    }
+    next_seq = any ? max + 1 : 0;
+    seq_known = true;
+}
+
+bool storage_append(const char *line)
+{
+    if (!card) return false;
+    bool ok = false;
+    xSemaphoreTake(mtx, portMAX_DELAY);
+    if (!logf) {
+        if (!seq_known) find_seq();
+        snprintf(open_name, sizeof open_name, "%03X%05X.LOG", (unsigned)cur_epoch, (unsigned)(next_seq & 0xFFFFF));
+        char path[40];
+        snprintf(path, sizeof path, LOGDIR "/%s", open_name);
+        logf = fopen(path, "a");
+        log_size = 0;
+        if (logf) next_seq++;
+    }
+    if (logf) {
+        int w = fprintf(logf, "%s\n", line);
+        ok = w > 0 && fflush(logf) == 0;
+        fsync(fileno(logf));
+        if (w > 0) log_size += (size_t)w;
+        if (log_size > ROTATE_BYTES || !ok) { fclose(logf); logf = NULL; }
+    }
+    xSemaphoreGive(mtx);
+    return ok;
+}
+
+void storage_rotate(void)
+{
+    if (!mtx) return;
+    xSemaphoreTake(mtx, portMAX_DELAY);
+    if (logf) { fclose(logf); logf = NULL; }
+    xSemaphoreGive(mtx);
+}
+
+static int cmp_name(const void *a, const void *b) { return strcasecmp((const char *)a, (const char *)b); }
+
+static int closed_files(char names[][16], int max)
+{
+    int n = 0;
+    xSemaphoreTake(mtx, portMAX_DELAY);
+    DIR *d = opendir(LOGDIR);
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d)) && n < max) {
+            if (!is_log(e->d_name)) continue;
+            if (logf && !strcasecmp(e->d_name, open_name)) continue;
+            strlcpy(names[n++], e->d_name, 16);
+        }
+        closedir(d);
+    }
+    xSemaphoreGive(mtx);
+    qsort(names, n, 16, cmp_name);
+    return n;
+}
+
+bool storage_pending(void)
+{
+    char names[1][16];                           /* local: the app's status asks from another task */
+    return card && closed_files(names, 1) > 0;
+}
+
+void storage_add_sync(uint32_t epoch, int64_t dev, int64_t utc)
+{
+    if (!card) return;
+    FILE *f = fopen(MNT "/SYNC.CSV", "a");
+    if (!f) return;
+    fprintf(f, "%03X,%lld,%lld\n", (unsigned)(epoch & 0xFFF), (long long)dev, (long long)utc);
+    fclose(f);
+}
+
+/* the sync points of one epoch, oldest first; if there are too many, the first and the newest stay */
+static size_t load_sync(uint32_t epoch, sync_pt_t *p, size_t max)
+{
+    FILE *f = fopen(MNT "/SYNC.CSV", "r");
+    if (!f) return 0;
+    char line[64]; size_t n = 0;
+    while (fgets(line, sizeof line, f)) {
+        unsigned e; long long d, u;
+        if (sscanf(line, "%x,%lld,%lld", &e, &d, &u) != 3 || e != epoch) continue;
+        if (n && d <= p[n - 1].dev_ms) continue;          /* keeps the list strictly ascending */
+        if (n == max) { memmove(p + 1, p + 2, (max - 2) * sizeof *p); n--; }
+        p[n].dev_ms = d; p[n].utc_ms = u; n++;
+    }
+    fclose(f);
+    return n;
+}
+
+static void rename_ext(const char *name, const char *ext)
+{
+    char from[40], to[40];
+    snprintf(from, sizeof from, LOGDIR "/%s", name);
+    snprintf(to, sizeof to, LOGDIR "/%.8s.%s", name, ext);
+    unlink(to);
+    rename(from, to);
+}
+
+bool storage_upload(const cfg_t *c, post_fn post, void *ctx)
+{
+    static char names[MAX_FILES][16];
+    static sync_pt_t pts[MAX_SYNC];
+    static char line[LINE_MAX_LEN], batch[BATCH_BYTES + LINE_MAX_LEN + 128];
+    char vtag[80];
+    if (!card) return false;
+    lp_escape_tag(vtag, sizeof vtag, c->vehicle);
+
+    char cur_name[16] = ""; long cur_off = 0;
+    FILE *cf = fopen(MNT "/CURSOR.TXT", "r");
+    if (cf) { if (fscanf(cf, "%15s %ld", cur_name, &cur_off) != 2) { cur_name[0] = 0; cur_off = 0; } fclose(cf); }
+
+    int n = closed_files(names, MAX_FILES);
+    for (int i = 0; i < n; i++) {
+        char hex[4]; memcpy(hex, names[i], 3); hex[3] = 0;
+        uint32_t epoch = strtoul(hex, NULL, 16);
+        size_t np = load_sync(epoch, pts, MAX_SYNC);
+        if (np == 0) {
+            if (epoch == cur_epoch) return false;        /* our own epoch: the caller has not synchronised yet */
+            ESP_LOGW(TAG, "%s: no time reference for this epoch - set aside as .ORP", names[i]);
+            rename_ext(names[i], "ORP");
+            continue;
+        }
+        char path[40];
+        snprintf(path, sizeof path, LOGDIR "/%.15s", names[i]);
+        FILE *f = fopen(path, "r");
+        if (!f) continue;
+        if (!strcasecmp(cur_name, names[i]) && cur_off > 0) fseek(f, cur_off, SEEK_SET);
+        size_t bl = 0; bool eof = false;
+        while (!eof) {
+            if (!fgets(line, sizeof line, f)) eof = true;
+            else {
+                size_t ll = strlen(line);
+                if (ll && line[ll - 1] != '\n' && !feof(f)) {         /* over-long line: skip its rest */
+                    int ch; while ((ch = fgetc(f)) != EOF && ch != '\n') { }
+                } else {
+                    bl += line_to_lp(line, vtag, pts, np, batch + bl, sizeof batch - bl);
+                }
+            }
+            if (bl >= BATCH_BYTES || (eof && bl)) {
+                if (!post(batch, bl, ctx)) { fclose(f); return false; }
+                bl = 0;
+                long off = ftell(f);
+                cf = fopen(MNT "/CURSOR.TXT", "w");
+                if (cf) { fprintf(cf, "%s %ld\n", names[i], off); fclose(cf); }
+            }
+        }
+        fclose(f);
+        if (c->keep_files) rename_ext(names[i], "DON"); else unlink(path);
+        unlink(MNT "/CURSOR.TXT");
+        cur_name[0] = 0;
+    }
+    return true;
+}

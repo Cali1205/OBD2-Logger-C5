@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OBD2 Sniffer</title>
+<style>
+:root{--bg:#fff;--fg:#111;--mut:#777;--line:#e3e3e3;--w:#fff1dc;--neg:#c62828;--note:#e3f0ff;--chg:#fff7b0;--acc:#1565c0}
+@media (prefers-color-scheme:dark){:root{--bg:#141414;--fg:#e8e8e8;--mut:#999;--line:#2c2c2c;--w:#3a2a12;--neg:#ff6b6b;--note:#13283f;--chg:#4a4210;--acc:#64b5f6}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px -apple-system,system-ui,sans-serif}
+header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);padding:8px 12px}
+#st{font-size:12px;color:var(--mut);display:flex;flex-wrap:wrap;gap:4px 12px}
+#st b{color:var(--fg);font-weight:600}
+#st .bad{color:var(--neg)}
+form{display:flex;gap:6px;margin:8px 0 6px}
+input[type=text],input[type=search]{flex:1;min-width:0;font:inherit;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
+button,.btn{font:inherit;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);cursor:pointer;white-space:nowrap}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+nav{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+nav .tab[aria-selected=true]{background:var(--fg);color:var(--bg)}
+nav label{font-size:12px;color:var(--mut);display:flex;gap:4px;align-items:center}
+#tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+main{padding:0 12px 40px}
+table{border-collapse:collapse;width:100%;font:12px ui-monospace,Menlo,Consolas,monospace}
+td,th{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left;vertical-align:top}
+th{color:var(--mut);font-weight:500;position:sticky}
+td.hex{max-width:22em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+tr.open td.hex{white-space:normal;word-break:break-all;overflow:visible}
+tr.w{background:var(--w)}
+tr.note td{background:var(--note);font:13px -apple-system,system-ui,sans-serif;font-weight:600}
+.neg{color:var(--neg)}
+.mut{color:var(--mut)}
+td.ecu,td.lbl{cursor:pointer;text-decoration:underline dotted var(--mut)}
+tr.changed{background:var(--chg)}
+tr.flash{animation:fl 2s}
+@keyframes fl{from{background:var(--acc);color:#fff}}
+body.hidetp tr.tp,body.wonly #tx tr:not(.w):not(.note),tr.hid{display:none}
+section[hidden]{display:none}
+pre{font:12px ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-all}
+#files a{display:block;padding:6px 0;color:var(--acc)}
+</style>
+<header>
+  <div id="st">verbinde …</div>
+  <form id="nf">
+    <input type="text" id="nt" placeholder="Notiz, z. B. „tippe jetzt Codierung lesen“" autocomplete="off">
+    <button class="pri">Notiz</button>
+    <button type="button" id="mk">Marke</button>
+  </form>
+  <nav>
+    <button class="tab" data-t="tx" aria-selected="true">Ablauf</button>
+    <button class="tab" data-t="dids">DIDs</button>
+    <button class="tab" data-t="raw">Rohdaten</button>
+    <button class="tab" data-t="files">Dateien</button>
+    <input type="search" id="flt" placeholder="Filter">
+  </nav>
+  <div id="tools">
+    <label><input type="checkbox" id="hidetp" checked>TesterPresent aus</label>
+    <label><input type="checkbox" id="wonly">nur Schreiben/Steuern</label>
+    <label><input type="checkbox" id="follow" checked>mitlaufen</label>
+    <button type="button" id="soc">Auto abfragen</button>
+    <button type="button" id="rec">Aufnahme speichern</button>
+    <button type="button" id="exp">Transkript</button>
+    <button type="button" id="lblx">Namen sichern</button>
+    <label class="btn">Dateien öffnen<input type="file" id="open" multiple accept=".log,.txt,.json" hidden></label>
+  </div>
+</header>
+<main>
+  <section id="s-tx"><table><thead><tr><th>Zeit</th><th>Steuergerät</th><th>Dienst</th><th>Anfrage</th><th>Antwort</th><th>ms</th></tr></thead><tbody id="tx"></tbody></table></section>
+  <section id="s-dids" hidden><p class="mut">Einzel-DIDs aus 22 (lesen) und 2E (schreiben). Gelb = Wert hat sich geändert. Auf Namen tippen zum Beschriften.</p>
+    <table><thead><tr><th>Steuergerät</th><th>DID</th><th>Name</th><th>Wert</th><th>ASCII</th><th>×</th><th>Δ</th><th>zuletzt</th></tr></thead><tbody id="dids"></tbody></table></section>
+  <section id="s-raw" hidden><pre id="raw"></pre></section>
+  <section id="s-files" hidden><button type="button" id="fr">Aktualisieren</button><div id="files"></div>
+    <p class="mut">Zu jeder Aufnahme gehören Snnnnn.LOG (Rahmen, candump-Format, auch für SavvyCAN) und Snnnnn.TXT (Notizen). Beide zusammen hier über „Dateien öffnen“ laden.</p></section>
+</main>
+<script>
+'use strict';
+const hex2 = b => b.toString(16).toUpperCase().padStart(2, '0');
+const hexs = a => a.map(hex2).join(' ');
+const hexId = (id, ext) => id.toString(16).toUpperCase().padStart(ext ? 8 : 3, '0');
+const ascii = a => a.every(b => b >= 0x20 && b < 0x7F || b === 0) && a.some(b => b >= 0x30) ? String.fromCharCode(...a.filter(b => b)) : '';
+
+const SVC = {0x10:'Session',0x11:'ECUReset',0x14:'ClearDTC',0x19:'ReadDTC',0x22:'ReadDID',0x23:'ReadMem',0x27:'SecurityAccess',
+  0x28:'CommControl',0x2C:'DefineDID',0x2E:'WriteDID',0x2F:'IOControl',0x31:'Routine',0x34:'RequestDownload',0x35:'RequestUpload',
+  0x36:'TransferData',0x37:'TransferExit',0x3D:'WriteMem',0x3E:'TesterPresent',0x85:'DTCSetting',0x1A:'KWP ReadEcuId',
+  0x21:'KWP ReadLocalId',0x3B:'KWP WriteLocalId'};
+const WRITES = new Set([0x11,0x14,0x27,0x28,0x2C,0x2E,0x2F,0x31,0x34,0x35,0x36,0x37,0x3B,0x3D,0x85]);
+const NRC = {0x10:'generalReject',0x11:'serviceNotSupported',0x12:'subFunctionNotSupported',0x13:'incorrectLength',
+  0x14:'responseTooLong',0x21:'busyRepeatRequest',0x22:'conditionsNotCorrect',0x24:'requestSequenceError',0x31:'requestOutOfRange',
+  0x33:'securityAccessDenied',0x35:'invalidKey',0x36:'exceededAttempts',0x37:'timeDelayNotExpired',0x70:'uploadDownloadNotAccepted',
+  0x72:'generalProgrammingFailure',0x78:'responsePending',0x7E:'subFunctionNotInSession',0x7F:'serviceNotInSession'};
+const DIDN = {0xF186:'aktive Session',0xF187:'Teilenummer',0xF189:'SW-Version',0xF18C:'Seriennummer',0xF190:'FIN',
+  0xF191:'HW-Nummer',0xF197:'Systemname',0xF19E:'ODX-Datei',0xF1A2:'ODX-Version',0xF1A3:'HW-Version',0xF17C:'FAZIT',0x0600:'Codierung'};
+/* ECUs known from the jolt MEB profile (components/core/profile_meb.c), by request identifier */
+const ECUN = {0x17FC007B:'BMS',0x746:'CLIMATE',0x710:'AKKU11',0x17FC0076:'VEHICLE',0x17FC00B9:'DCDC',0x744:'CHARGER'};
+
+/* Where the answer to a request is expected to come from, where the rule is known. Everything else is learnt. */
+function expectedResp(req) {
+  if (req >>> 16 === 0x17FC) return (0x17FE0000 | req & 0xFFFF) >>> 0;
+  if (req >>> 16 === 0x18DA) return (0x18DA0000 | (req & 0xFF) << 8 | req >> 8 & 0xFF) >>> 0;
+  if (req >= 0x7E0 && req <= 0x7E7) return req + 8;
+  return null;
+}
+
+function describe(d) {
+  const s = d[0], name = SVC[s] || 'SID ' + hex2(s);
+  const w2 = i => d.length > i + 1 ? hex2(d[i]) + hex2(d[i + 1]) : '';
+  let det = '';
+  if (s === 0x22) for (let i = 1; i + 1 < d.length; i += 2) det += ' ' + w2(i);
+  else if (s === 0x2E || s === 0x2F) det = ' ' + w2(1);
+  else if (s === 0x31) det = ' ' + ({1:'start',2:'stop',3:'ergebnis'}[d[1]] || hex2(d[1] ?? 0)) + ' ' + w2(2);
+  else if (s === 0x27) det = d[1] & 1 ? ' Seed Stufe ' + d[1] : ' Key Stufe ' + (d[1] - 1);
+  else if (s === 0x10) det = ' ' + ({1:'default',2:'programming',3:'extended'}[d[1]] || hex2(d[1] ?? 0));
+  else if (d.length > 1 && [0x11,0x19,0x28,0x3E,0x85].includes(s)) det = ' ' + hex2(d[1]);
+  const w = WRITES.has(s) || s === 0x10 && d[1] !== 1;
+  return {text: name + det, w};
+}
+
+/* Passive decoder: frames in, transactions (request + answer), notes and DID values out.
+ * Pure, so the same code runs live on the phone, offline on the PC and in test/host/sniff_test.cjs. */
+class Dec {
+  constructor(h) { this.h = h; this.asm = new Map(); this.open = new Map(); this.pair = new Map(); this.dids = new Map(); this.rows = []; this.clock = null; }
+  line(s) {
+    const m = /^\((\d+)\.(\d+)\) (\S+) ?(.*)$/.exec(s.trim());
+    if (!m) return;
+    const t = +m[1] + +m[2] / 1e6;
+    if (m[3] === 'note') return this.note(t, m[4]);
+    const f = /^([0-9A-Fa-f]+)#([0-9A-Fa-f]*)$/.exec(m[4]);
+    if (!f || f[2].length % 2 || f[2].length > 16) return;         /* classic CAN only */
+    const b = []; for (let i = 0; i + 1 < f[2].length; i += 2) b.push(parseInt(f[2].substr(i, 2), 16));
+    this.frame(t, parseInt(f[1], 16), f[1].length > 3, b);
+  }
+  note(t, text) {
+    if (text.startsWith('#clock ')) { const ms = Date.parse(text.slice(7)); if (ms) this.clock = {t, ms}; return; }
+    const r = {kind: 'note', t, text}; this.rows.push(r); this.h.row?.(r, true);
+  }
+  frame(t, id, ext, b) {
+    this.h.raw?.(t, id, ext, b);
+    const pci = b[0] >> 4;
+    if (pci === 0) { const n = b[0] & 15; if (n && n < b.length) this.msg(t, id, ext, b.slice(1, 1 + n)); }
+    else if (pci === 1 && b.length === 8) this.asm.set(id, {t, len: (b[0] & 15) << 8 | b[1], buf: b.slice(2), sn: 1});
+    else if (pci === 2) {
+      const a = this.asm.get(id);
+      if (!a) return;
+      if ((b[0] & 15) !== (a.sn & 15)) { this.asm.delete(id); return; }    /* lost a frame: drop the message */
+      a.sn++; a.buf.push(...b.slice(1));
+      if (a.buf.length >= a.len) { this.asm.delete(id); this.msg(a.t, id, ext, a.buf.slice(0, a.len)); }
+    }
+  }
+  msg(t, id, ext, d) {
+    if (!d.length) return;
+    if (!(d[0] & 0x40)) {                                               /* request */
+      const r = {kind: 'tx', t, req: id, ext, q: d, ...describe(d)};
+      this.open.set(id, r); this.rows.push(r); this.h.row?.(r, true);
+      return;
+    }
+    const sid = d[0] === 0x7F ? d[1] : d[0] - 0x40;
+    const o = this.open.get(this.pair.get(id));
+    let r = o && o.q[0] === sid ? o : null;
+    if (!r) {                                                           /* not learnt yet, or learnt wrong */
+      for (const c of this.open.values()) {
+        if (c.q[0] !== sid || t - (c.rt ?? c.t) > 10) continue;
+        if (expectedResp(c.req) === id) { r = c; break; }
+        if (!r || c.t > r.t) r = c;
+      }
+      if (r) this.pair.set(id, r.req);
+    }
+    if (!r) { r = {kind: 'tx', t, req: null, ext, q: [], text: '(ohne Anfrage) ' + (SVC[sid] || hex2(sid)), w: false};
+              this.rows.push(r); this.h.row?.(r, true); }
+    else if (r.a && !r.pending) {                                       /* a second answer to one request (functional) */
+      r = {...r, a: undefined, el: undefined}; this.rows.push(r); this.h.row?.(r, true);
+    }
+    r.rid = id; r.rt = t;
+    if (d[0] === 0x7F && d[2] === 0x78) { r.pending = (r.pending || 0) + 1; this.h.row?.(r, false); return; }
+    r.pending = 0; r.a = d;
+    if (r.req !== null && r.req !== 0x7DF && r.req !== 0x18DB33F1) this.open.delete(r.req);
+    this.h.row?.(r, false);
+    this.did(r);
+  }
+  did(r) {
+    const q = r.q, a = r.a;
+    let did, val, wr = false;
+    if (q[0] === 0x22 && q.length === 3 && a[0] === 0x62 && a[1] === q[1] && a[2] === q[2]) { did = q[1] << 8 | q[2]; val = a.slice(3); }
+    else if (q[0] === 0x2E && a[0] === 0x6E && q.length > 3) { did = q[1] << 8 | q[2]; val = q.slice(3); wr = true; }
+    else return;
+    const key = r.req + ':' + did;
+    let e = this.dids.get(key), isNew = !e;
+    if (!e) { e = {key, req: r.req, ext: r.ext, did, val, n: 0, chg: 0}; this.dids.set(key, e); }
+    else if (hexs(e.val) !== hexs(val)) { e.prev = e.val; e.val = val; e.chg++; e.changedNow = true; }
+    e.n++; e.t = r.t; e.written = e.written || wr;
+    this.h.did?.(e, isNew);
+    e.changedNow = false;
+  }
+}
+if (typeof module !== 'undefined') module.exports = {Dec, describe, expectedResp, ascii};
+
+/* ---------------- UI ---------------- */
+if (typeof document !== 'undefined') {
+const $ = s => document.querySelector(s);
+const store = {get(k) { try { return JSON.parse(localStorage.getItem(k)) || {}; } catch { return {}; } },
+               set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }};
+const names = store.get('sniff-names');             /* "ecu:<reqid>" and "did:<reqid>:<did>" -> label */
+const ecuName = (id, ext) => id === null ? '?' : names['ecu:' + id] || ECUN[id] || hexId(id, ext);
+const didName = (req, did) => names['did:' + req + ':' + did] || DIDN[did] || '';
+const MAXROWS = 3000;
+let dec, live = true, boot = null, f = 0, n = 0, rawLines = [], status = {}, rate = [0, 0], mark = 0, clockSent = false, fresh = false, capture = [];
+
+function fmtT(t) {
+  if (!dec.clock) return t.toFixed(3);
+  const d = new Date(dec.clock.ms + (t - dec.clock.t) * 1000);
+  return d.toLocaleTimeString('de-DE') + '.' + String(d.getMilliseconds()).padStart(3, '0');
+}
+function td(tr, cls, text, title) { const c = tr.insertCell(); if (cls) c.className = cls; c.textContent = text; if (title) c.title = title; return c; }
+
+function drawRow(r) {
+  const tr = r.el || (r.el = document.createElement('tr'));
+  tr.textContent = ''; tr._r = r;
+  if (r.kind === 'note') { tr.className = 'note'; const c = td(tr, '', fmtT(r.t) + '  ' + r.text); c.colSpan = 6; }
+  else {
+    tr.className = (r.w ? 'w' : '') + (r.q[0] === 0x3E ? ' tp' : '') + (tr.classList.contains('open') ? ' open' : '');
+    td(tr, '', fmtT(r.t));
+    td(tr, 'ecu', ecuName(r.req ?? r.rid, r.ext), r.req === null ? '' : 'Anfrage ' + hexId(r.req, r.ext) + (r.rid ? ' / Antwort ' + hexId(r.rid, r.ext) : ''));
+    let txt = r.text;
+    if (r.q[0] === 0x22 && r.q.length === 3) { const nm = didName(r.req, r.q[1] << 8 | r.q[2]); if (nm) txt += ' ' + nm; }
+    td(tr, '', txt);
+    td(tr, 'hex', hexs(r.q), hexs(r.q));
+    if (!r.a) td(tr, 'mut', r.pending ? 'wartet (78) ×' + r.pending : '–');
+    else if (r.a[0] === 0x7F) td(tr, 'neg', 'NRC ' + hex2(r.a[2]) + ' ' + (NRC[r.a[2]] || ''));
+    else { const sh = r.q[0] === 0x22 && r.q.length === 3 ? r.a.slice(3) : r.a, as = ascii(sh); td(tr, 'hex', hexs(sh) + (as ? '  „' + as + '“' : ''), hexs(r.a)); }
+    td(tr, 'mut', r.a ? Math.round((r.rt - r.t) * 1000) : '');
+  }
+  filterOne(tr);
+  return tr;
+}
+let pendingRows = [];
+function onRow(r, isNew) { if (isNew) pendingRows.push(r); else if (r.el) drawRow(r); }
+function flushRows() {
+  if (!pendingRows.length) return;
+  const tb = $('#tx'), frag = document.createDocumentFragment();
+  for (const r of pendingRows.slice(-MAXROWS)) frag.appendChild(drawRow(r));
+  pendingRows = [];
+  tb.appendChild(frag);
+  while (tb.rows.length > MAXROWS) { tb.rows[0]._r.el = null; tb.deleteRow(0); }
+  if ($('#follow').checked) window.scrollTo(0, document.body.scrollHeight);
+}
+
+function drawDid(e, isNew) {
+  const tr = e.el || (e.el = $('#dids').insertRow());
+  tr.textContent = ''; tr._e = e;
+  tr.className = (e.chg ? 'changed' : '') + (e.written ? ' w' : '');
+  td(tr, 'ecu', ecuName(e.req, e.ext));
+  td(tr, '', hex2(e.did >> 8) + hex2(e.did & 255));
+  td(tr, 'lbl', didName(e.req, e.did) || '…');
+  td(tr, 'hex', hexs(e.val), e.prev ? 'vorher: ' + hexs(e.prev) : '');
+  td(tr, '', ascii(e.val));
+  td(tr, 'mut', e.n); td(tr, '', e.chg || ''); td(tr, 'mut', fmtT(e.t));
+  if (e.changedNow) { tr.classList.remove('flash'); void tr.offsetWidth; tr.classList.add('flash'); }
+  filterOne(tr);
+}
+
+function onRaw(t, id, ext, b) {
+  rawLines.push(t.toFixed(6) + '  ' + hexId(id, ext).padStart(8) + '  ' + hexs(b));
+  if (rawLines.length > 2000) rawLines.splice(0, 500);
+}
+
+function reset() {
+  dec = new Dec({row: onRow, did: drawDid, raw: onRaw});
+  $('#tx').textContent = ''; $('#dids').textContent = ''; rawLines = []; pendingRows = [];
+}
+
+/* ---- filters */
+function filterOne(tr) {
+  const q = $('#flt').value.trim().toLowerCase();
+  tr.classList.toggle('hid', !!q && !tr.classList.contains('note') && !tr.textContent.toLowerCase().includes(q));
+}
+function filterAll() { for (const tr of document.querySelectorAll('#tx tr, #dids tr')) filterOne(tr); }
+$('#flt').oninput = filterAll;
+const flag = (id, cls) => { const el = $(id); const f = () => document.body.classList.toggle(cls, el.checked); el.onchange = f; f(); };
+flag('#hidetp', 'hidetp'); flag('#wonly', 'wonly');
+
+/* ---- tabs */
+for (const b of document.querySelectorAll('.tab')) b.onclick = () => {
+  for (const x of document.querySelectorAll('.tab')) { x.setAttribute('aria-selected', x === b); $('#s-' + x.dataset.t).hidden = x !== b; }
+  if (b.dataset.t === 'raw') $('#raw').textContent = rawLines.slice(-500).join('\n');
+  if (b.dataset.t === 'files') loadFiles();
+};
+
+/* ---- notes and labels */
+async function sendNote(text) {
+  if (!live) { alert('Notizen gehen nur live an den Logger.'); return false; }
+  try { const r = await fetch('/note', {method: 'POST', body: text}); return r.ok; } catch { return false; }
+}
+$('#nf').onsubmit = async e => {
+  e.preventDefault();
+  const t = $('#nt').value.trim();
+  if (t && await sendNote(t)) $('#nt').value = '';
+};
+$('#mk').onclick = () => sendNote('— Marke ' + ++mark + ' —');
+$('#tx').onclick = e => {
+  const tr = e.target.closest('tr'), r = tr?._r;
+  if (!r || r.kind !== 'tx') return;
+  if (e.target.classList.contains('ecu') && r.req !== null) return rename('ecu:' + r.req, ecuName(r.req, r.ext));
+  tr.classList.toggle('open');
+  $('#nt').value = '[' + fmtT(r.t) + ' ' + ecuName(r.req ?? r.rid, r.ext) + ' ' + hexs(r.q.slice(0, 3)) + '] ';
+  $('#nt').focus();
+};
+$('#dids').onclick = e => {
+  const e2 = e.target.closest('tr')?._e;
+  if (!e2) return;
+  if (e.target.classList.contains('ecu')) rename('ecu:' + e2.req, ecuName(e2.req, e2.ext));
+  else if (e.target.classList.contains('lbl')) rename('did:' + e2.req + ':' + e2.did, didName(e2.req, e2.did));
+};
+function rename(key, cur) {
+  const v = prompt('Name', cur);
+  if (v === null) return;
+  if (v.trim()) names[key] = v.trim(); else delete names[key];
+  store.set('sniff-names', names);
+  redraw();
+}
+function redraw() {
+  for (const tr of $('#tx').rows) if (tr._r) drawRow(tr._r);
+  for (const tr of $('#dids').rows) if (tr._e) drawDid(tr._e);
+}
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+/* the one active test (charge level + car GPS): proves wiring and bus; the answer also lands as a note in the list */
+$('#soc').onclick = async () => {
+  if (!live) return;
+  const b = $('#soc'); b.disabled = true; b.textContent = 'frage …';
+  try { b.textContent = await (await fetch('/soc', {method: 'POST'})).text(); }
+  catch { b.textContent = 'keine Verbindung'; }
+  setTimeout(() => { b.textContent = 'Auto abfragen'; b.disabled = false; }, 8000);
+};
+/* everything received live, frames and notes in one file: the record when there is no card */
+$('#rec').onclick = () => download('sniff-' + new Date().toISOString().slice(0, 19).replace(/:/g, '') + '.log', capture.join('\n') + '\n', 'text/plain');
+$('#lblx').onclick = () => download('sniff-namen.json', JSON.stringify(names, null, 1), 'application/json');
+$('#exp').onclick = () => {
+  const out = [];
+  for (const r of dec.rows) {
+    if (r.kind === 'note') { out.push('\n### ' + fmtT(r.t) + '  ' + r.text); continue; }
+    if (r.q[0] === 0x3E && $('#hidetp').checked) continue;
+    const a = !r.a ? '–' : r.a[0] === 0x7F ? 'NRC ' + hex2(r.a[2]) + ' ' + (NRC[r.a[2]] || '') : hexs(r.a);
+    out.push([fmtT(r.t), ecuName(r.req ?? r.rid, r.ext), r.text, hexs(r.q), a].join('\t'));
+  }
+  download('transkript.txt', out.join('\n') + '\n', 'text/plain');
+};
+
+/* ---- offline: .LOG + .TXT from the card, .json names */
+$('#open').onchange = async e => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  if (!files.length) return;
+  const lines = [];
+  for (const fl of files) {
+    const text = await fl.text();
+    if (/\.json$/i.test(fl.name)) { Object.assign(names, JSON.parse(text)); store.set('sniff-names', names); continue; }
+    for (const l of text.split('\n')) { const m = /^\((\d+\.\d+)\)/.exec(l); if (m) lines.push([+m[1], l]); }
+  }
+  if (!lines.length) { redraw(); return; }
+  live = false; reset();
+  lines.sort((a, b) => a[0] - b[0]);
+  for (const [, l] of lines) dec.line(l);
+  flushRows();
+  $('#st').innerHTML = '<b>Datei</b> ' + files.map(x => x.name).join(', ') + ' · ' + lines.length + ' Zeilen · neu laden für live';
+};
+
+/* ---- files on the card */
+async function loadFiles() {
+  if (!live) return;
+  try {
+    const t = await (await fetch('/files')).text();
+    $('#files').innerHTML = t.trim().split('\n').filter(Boolean).sort().reverse().map(l => {
+      const [nm, sz] = l.split(' ');
+      return '<a href="/dl?f=' + encodeURIComponent(nm) + '" download="' + nm + '">' + nm + '  (' + Math.round(sz / 1024) + ' kB)</a>';
+    }).join('') || '<p class="mut">keine Dateien (keine Karte?)</p>';
+  } catch { $('#files').textContent = 'keine Verbindung'; }
+}
+$('#fr').onclick = loadFiles;
+
+/* ---- live */
+function showStatus(h) {
+  const now = Date.now(), fps = rate[1] && now > rate[1] ? Math.round((+h.f - rate[0]) * 1000 / (now - rate[1])) : 0;
+  rate = [+h.f, now];
+  const bad = (c, s) => c ? '<span class="bad">' + s + '</span>' : s;
+  $('#st').innerHTML = [
+    '<b>● live</b>', bad(h.can !== '1', 'CAN ' + (h.can === '1' ? 'hört mit' : 'läuft nicht')),
+    'Rahmen <b>' + h.f + '</b> (' + fps + '/s)', status.lost ? bad(1, 'live verpasst ' + status.lost + ' (Karte hat alles)') : '',
+    bad(+h.buserr, 'Busfehler ' + h.buserr), bad(h.file === '-', 'Karte ' + (h.file === '-' ? 'fehlt' : h.file)),
+    +h.vbat > 1 ? 'Pin 16 ' + (+h.vbat).toFixed(1) + ' V' : '', dec.clock ? '' : '<span class="mut">ohne Uhrzeit</span>'
+  ].filter(Boolean).join(' · ');
+}
+async function poll() {
+  if (!live) return;
+  let wait = 300;
+  try {
+    const lines = (await (await fetch('/poll?f=' + f + '&n=' + n, {cache: 'no-store'})).text()).split('\n');
+    const h = Object.fromEntries(lines[0].slice(3).split(' ').map(kv => kv.split('=')));
+    if (h.boot !== boot) {
+      if (boot !== null) { dec.note(dec.rows.at(-1)?.t ?? 0, 'Logger neu gestartet'); dec.asm.clear(); dec.open.clear(); }
+      boot = h.boot; f = 0; n = 0; clockSent = false; wait = 0; fresh = true;
+    } else {
+      f = +h.f; n = +h.n;
+      if (+h.lost && !fresh) status.lost = (status.lost || 0) + +h.lost;   /* on connecting the ring simply starts later */
+      fresh = false;
+      for (const l of lines.slice(1)) if (l) { capture.push(l); dec.line(l); }
+      flushRows(); showStatus(h);
+      if (+h.more) wait = 0;
+      if (!clockSent) { clockSent = true; sendNote('#clock ' + new Date().toISOString()); }
+    }
+  } catch { $('#st').innerHTML = '<span class="bad">keine Verbindung zum Logger</span> (WLAN „OBD2-Sniff“?)'; wait = 1500; }
+  setTimeout(poll, wait);
+}
+reset();
+poll();
+}
+</script>
+</html>

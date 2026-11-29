@@ -1,0 +1,82 @@
+# iOS app: every push that touches 7_ios_app builds it and runs the protocol tests (no Apple account needed).
+# "Run workflow" with testflight=true also signs it and uploads it to TestFlight; see 7_ios_app/TESTFLIGHT.md.
+name: iOS app
+
+on:
+  push:
+    paths: ["7_ios_app/**", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["7_ios_app/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+    inputs:
+      testflight:
+        description: "Sign and upload to TestFlight"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: 7_ios_app
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate the Xcode project
+        run: brew install xcodegen && xcodegen generate
+      - name: Build and test on a simulator
+        run: |
+          xcodebuild -version
+          sim=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone [0-9]+[^(]*' | sed 's/ *$//')
+          echo "simulator: $sim"
+          xcodebuild test -quiet -project OBD2Logger.xcodeproj -scheme OBD2Logger \
+            -destination "platform=iOS Simulator,name=$sim" CODE_SIGNING_ALLOWED=NO
+
+  testflight:
+    needs: test
+    if: github.event_name == 'workflow_dispatch' && inputs.testflight
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      BUNDLE_ID: ${{ vars.BUNDLE_ID || 'de.obd2logger.app' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the secrets
+        run: |
+          for v in TEAM_ID KEY_ID ISSUER_ID; do [ -n "${!v}" ] || { echo "secret for $v is missing - see 7_ios_app/TESTFLIGHT.md"; exit 1; }; done
+      - name: API key
+        env:
+          KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/keys"
+          printf '%s' "$KEY_P8" > "$RUNNER_TEMP/keys/AuthKey_$KEY_ID.p8"
+          echo "KEY_PATH=$RUNNER_TEMP/keys/AuthKey_$KEY_ID.p8" >> "$GITHUB_ENV"
+      - name: Generate the Xcode project
+        run: brew install xcodegen && xcodegen generate
+      - name: Archive (signing is managed by Xcode through the API key)
+        run: |
+          xcodebuild archive -quiet -project OBD2Logger.xcodeproj -scheme OBD2Logger \
+            -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/OBD2Logger.xcarchive" \
+            -allowProvisioningUpdates -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID" \
+            DEVELOPMENT_TEAM="$TEAM_ID" PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}"
+      - name: Upload to App Store Connect
+        run: |
+          /usr/libexec/PlistBuddy -c "Add :teamID string $TEAM_ID" ExportOptions.plist
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/OBD2Logger.xcarchive" \
+            -exportOptionsPlist ExportOptions.plist -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID"
+      - name: Remove the key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys"

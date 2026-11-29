@@ -1,0 +1,3 @@
+# Steckbrett mit MCP2515-Modul (siehe ../prototyp/README.md)
+CONFIG_LOGGER_CAN_MCP2515=y
+CONFIG_LOGGER_MCP2515_OSC_MHZ=8

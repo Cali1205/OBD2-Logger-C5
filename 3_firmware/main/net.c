@@ -1,0 +1,250 @@
+/* WLAN (home network or phone hotspot, whichever known one is in range) and the upload to InfluxDB 3.
+ * Real time comes from the Date header of the server's answers - no SNTP, the device clock is never set. */
+#include <stdio.h>
+#include <string.h>
+#include <strings.h>
+#include "esp_crt_bundle.h"
+#include "esp_event.h"
+#include "esp_http_client.h"
+#include "esp_log.h"
+#include "esp_netif.h"
+#include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/event_groups.h"
+#include "freertos/task.h"
+#include "logger.h"
+
+static const char *TAG = "net";
+#define BIT_IP BIT0
+#define BIT_DOWN BIT1
+
+static EventGroupHandle_t eg;
+static TaskHandle_t task;
+static const cfg_t *cfg;
+static uint32_t epoch;
+static volatile uint32_t req_gen, done_gen;
+static volatile bool stopping, wifi_up;
+static int64_t last_sync_dev = -1;
+static char cur_ssid[33];
+static int64_t last_ok_ms = -1;
+
+/* the newest point for jolt, handed over by the main task */
+typedef struct { bool fresh, has_speed, has_temp, charging; int64_t dev_ms; double lat, lon, soc, speed, temp; } report_t;
+static report_t rep;
+static portMUX_TYPE rep_mux = portMUX_INITIALIZER_UNLOCKED;
+static bool jolt_refused;
+static int64_t last_report_ms = -1;
+
+static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    (void)arg; (void)data;
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) { xEventGroupClearBits(eg, BIT_IP); xEventGroupSetBits(eg, BIT_DOWN); }
+    else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) { xEventGroupClearBits(eg, BIT_DOWN); xEventGroupSetBits(eg, BIT_IP); }
+}
+
+static void wifi_off(void)
+{
+    if (wifi_up) { esp_wifi_disconnect(); esp_wifi_stop(); wifi_up = false; }
+    cur_ssid[0] = 0;
+    xEventGroupClearBits(eg, BIT_IP);
+}
+
+static bool connect_known(void)
+{
+    if (xEventGroupGetBits(eg) & BIT_IP) return true;
+    if (!wifi_up) { if (esp_wifi_start() != ESP_OK) return false; wifi_up = true; }
+    if (esp_wifi_scan_start(NULL, true) != ESP_OK) { wifi_off(); return false; }
+    static wifi_ap_record_t recs[24];
+    uint16_t n = sizeof recs / sizeof recs[0];
+    if (esp_wifi_scan_get_ap_records(&n, recs) != ESP_OK) n = 0;
+    int pick = -1, best = -1000;
+    for (int r = 0; r < n; r++) {
+        for (int k = 0; k < CFG_WIFI_MAX; k++) {
+            if (cfg->wifi_ssid[k][0] && !strcmp((const char *)recs[r].ssid, cfg->wifi_ssid[k]) && recs[r].rssi > best) { best = recs[r].rssi; pick = k; }
+        }
+    }
+    if (pick < 0) { wifi_off(); return false; }
+    wifi_config_t wc = { 0 };
+    strlcpy((char *)wc.sta.ssid, cfg->wifi_ssid[pick], sizeof wc.sta.ssid);
+    strlcpy((char *)wc.sta.password, cfg->wifi_pass[pick], sizeof wc.sta.password);
+    esp_wifi_set_config(WIFI_IF_STA, &wc);
+    xEventGroupClearBits(eg, BIT_DOWN);
+    if (esp_wifi_connect() != ESP_OK) { wifi_off(); return false; }
+    EventBits_t b = xEventGroupWaitBits(eg, BIT_IP | BIT_DOWN, pdFALSE, pdFALSE, pdMS_TO_TICKS(15000));
+    if (!(b & BIT_IP)) { ESP_LOGW(TAG, "%s in range, but no connection", cfg->wifi_ssid[pick]); wifi_off(); return false; }
+    ESP_LOGI(TAG, "connected to %s", cfg->wifi_ssid[pick]);
+    strlcpy(cur_ssid, cfg->wifi_ssid[pick], sizeof cur_ssid);
+    return true;
+}
+
+typedef struct { char date[48]; } resp_t;
+
+static esp_err_t on_http(esp_http_client_event_t *e)
+{
+    if (e->event_id == HTTP_EVENT_ON_HEADER && e->user_data && !strcasecmp(e->header_key, "Date")) {
+        snprintf(((resp_t *)e->user_data)->date, sizeof ((resp_t *)0)->date, "%s", e->header_value);
+    }
+    return ESP_OK;
+}
+
+/* returns the HTTP status, or -1 if the exchange failed. Every answer with a Date header is a time reference. */
+/* auth: value of the Authorization header or NULL - each server gets only its own secret */
+static int http_do(const char *url, bool is_post, const char *body, size_t len, const char *auth, const char *ctype)
+{
+    resp_t resp = { 0 };
+    esp_http_client_config_t hc = { .url = url, .method = is_post ? HTTP_METHOD_POST : HTTP_METHOD_GET, .timeout_ms = 15000,
+                                    .event_handler = on_http, .user_data = &resp, .crt_bundle_attach = esp_crt_bundle_attach };
+    esp_http_client_handle_t h = esp_http_client_init(&hc);
+    if (!h) return -1;
+    if (auth) esp_http_client_set_header(h, "Authorization", auth);
+    if (is_post) {
+        esp_http_client_set_header(h, "Content-Type", ctype);
+        esp_http_client_set_post_field(h, body, (int)len);
+    }
+    esp_err_t err = esp_http_client_perform(h);
+    int64_t t1 = dev_ms();
+    int status = err == ESP_OK ? esp_http_client_get_status_code(h) : -1;
+    esp_http_client_cleanup(h);
+    int64_t utc = resp.date[0] ? http_date_parse(resp.date) : -1;
+    /* one reference per ten minutes is plenty; the header has a resolution of one second */
+    if (utc > 0 && (last_sync_dev < 0 || t1 - last_sync_dev > 600000)) {
+        storage_add_sync(epoch, t1, utc * 1000 + 500);
+        last_sync_dev = t1;
+    }
+    return status;
+}
+
+static const char *influx_auth(void)
+{
+    static char auth[200];
+    if (!cfg->influx_token[0]) return NULL;
+    snprintf(auth, sizeof auth, "Bearer %s", cfg->influx_token);
+    return auth;
+}
+
+static bool post_lp(const char *body, size_t len, void *ctx)
+{
+    (void)ctx;
+    static char url[320];
+    snprintf(url, sizeof url, "%s/api/v3/write_lp?db=%s&precision=millisecond", cfg->influx_url, cfg->influx_db);
+    int st = http_do(url, true, body, len, influx_auth(), "text/plain; charset=utf-8");
+    if (st >= 200 && st < 300) return true;
+    if (st == 400) {
+        /* InfluxDB writes the valid lines of a batch and reports the rest (accept_partial). Repeating
+         * the batch would change nothing, so move on - but say so. */
+        ESP_LOGW(TAG, "InfluxDB rejected part of a batch (400)");
+        return true;
+    }
+    ESP_LOGW(TAG, "upload failed, status %d", st);
+    return false;
+}
+
+static bool jolt_on(void) { return cfg->jolt_url[0] && cfg->jolt_token[0] && !jolt_refused; }
+
+static void run_once(void)
+{
+    if (!cfg->wifi_ssid[0][0] || (!cfg->influx_url[0] && !jolt_on())) return;
+    if (!connect_known() || !cfg->influx_url[0]) return;
+    static char url[200];
+    snprintf(url, sizeof url, "%s/health", cfg->influx_url);
+    if (last_sync_dev < 0 && http_do(url, false, NULL, 0, influx_auth(), NULL) < 0) { ESP_LOGW(TAG, "server not reachable"); return; }
+    if (last_sync_dev < 0) { ESP_LOGW(TAG, "server sends no Date header - cannot timestamp"); return; }
+    storage_rotate();
+    if (storage_upload(cfg, post_lp, NULL)) { ESP_LOGI(TAG, "upload complete"); last_ok_ms = dev_ms(); }
+}
+
+/* jolt's live report (backend/app/live/sources/jolt.py): only while the WLAN is up anyway, never a scan for it */
+static void report_once(void)
+{
+    if (!jolt_on() || !(xEventGroupGetBits(eg) & BIT_IP)) return;
+    report_t r;
+    portENTER_CRITICAL(&rep_mux); r = rep; rep.fresh = false; portEXIT_CRITICAL(&rep_mux);
+    if (!r.fresh || dev_ms() - r.dev_ms > 2000LL * cfg->jolt_every_s) return;
+    char body[400];
+    int n = snprintf(body, sizeof body, "{\"token\":\"%s\",\"format\":\"jolt\",\"lat\":%.6f,\"lon\":%.6f,\"soc\":%.1f",
+                     cfg->jolt_token, r.lat, r.lon, r.soc);
+    if (r.has_speed && r.speed >= 0 && r.speed <= 500) n += snprintf(body + n, sizeof body - n, ",\"speed_kmh\":%.1f", r.speed);
+    if (r.has_temp && r.temp >= -80 && r.temp <= 70) n += snprintf(body + n, sizeof body - n, ",\"outside_temp_c\":%.1f", r.temp);
+    n += snprintf(body + n, sizeof body - n, ",\"charges\":%s}", r.charging ? "true" : "false");
+    if (n <= 0 || n >= (int)sizeof body) return;
+    static char url[160];
+    snprintf(url, sizeof url, "%s/api/live/report", cfg->jolt_url);
+    int st = http_do(url, true, body, (size_t)n, NULL, "application/json");
+    if (st == 200) last_report_ms = dev_ms();
+    else if (st == 401) {
+        /* a wrong token stays wrong; jolt throttles repeated attempts, so stop until the next start */
+        jolt_refused = true;
+        ESP_LOGW(TAG, "jolt does not know this logger token - no more reports until restart");
+    }
+    else ESP_LOGW(TAG, "jolt report: status %d", st);
+}
+
+void net_report(const sample_t *x, bool charging)
+{
+    if (!cfg || !x->has_gps || !x->has_soc) return;      /* jolt needs both */
+    portENTER_CRITICAL(&rep_mux);
+    rep = (report_t){ .fresh = true, .has_speed = x->has_speed, .has_temp = x->has_temp, .charging = charging,
+                      .dev_ms = x->dev_ms, .lat = x->lat, .lon = x->lon, .soc = x->soc, .speed = x->speed, .temp = x->outside_c };
+    portEXIT_CRITICAL(&rep_mux);
+}
+
+static void net_task(void *arg)
+{
+    (void)arg;
+    int64_t next_upload = dev_ms() + cfg->upload_every_s * 1000LL;
+    while (!stopping) {
+        int64_t wait = next_upload - dev_ms();
+        if (jolt_on() && wait > cfg->jolt_every_s * 1000LL) wait = cfg->jolt_every_s * 1000LL;
+        bool asked = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait > 0 ? wait : 0)) > 0;
+        if (stopping) break;
+        if (asked || dev_ms() >= next_upload) {
+            uint32_t gen = req_gen;
+            run_once();
+            done_gen = gen;
+            next_upload = dev_ms() + cfg->upload_every_s * 1000LL;
+        }
+        report_once();
+    }
+    wifi_off();
+    task = NULL;
+    vTaskDelete(NULL);
+}
+
+void net_start(const cfg_t *c, uint32_t ep)
+{
+    cfg = c; epoch = ep;
+    eg = xEventGroupCreate();
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    esp_netif_create_default_wifi_sta();
+    wifi_init_config_t wic = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&wic));
+    esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL);
+    esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL);
+    esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    esp_wifi_set_mode(WIFI_MODE_STA);
+    xTaskCreate(net_task, "net", 8192, NULL, 4, &task);
+}
+
+void net_flush(int timeout_s)
+{
+    if (!task) return;
+    uint32_t want = ++req_gen;
+    xTaskNotifyGive(task);
+    for (int i = 0; i < timeout_s * 5 && (int32_t)(done_gen - want) < 0; i++) vTaskDelay(pdMS_TO_TICKS(200));
+}
+
+void net_stop(void)
+{
+    if (!task) return;
+    stopping = true;
+    xTaskNotifyGive(task);
+    for (int i = 0; i < 100 && task; i++) vTaskDelay(pdMS_TO_TICKS(100));
+}
+
+void net_status(char *ssid, size_t cap, int64_t *last_upload_ms, int64_t *last_jolt_ms)
+{
+    snprintf(ssid, cap, "%s", (eg && (xEventGroupGetBits(eg) & BIT_IP)) ? cur_ssid : "");
+    *last_upload_ms = last_ok_ms;
+    *last_jolt_ms = last_report_ms;
+}

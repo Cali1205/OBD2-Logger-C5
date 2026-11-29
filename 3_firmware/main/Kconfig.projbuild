@@ -1,0 +1,21 @@
+menu "OBD2 logger"
+    choice LOGGER_CAN_BACKEND
+        prompt "CAN controller"
+        default LOGGER_CAN_TWAI
+        config LOGGER_CAN_TWAI
+            bool "built-in TWAI + transceiver (carrier board, or a transceiver breakout on GP4/GP5)"
+        config LOGGER_CAN_MCP2515
+            bool "MCP2515 module on the SPI bus of the card (breadboard)"
+    endchoice
+    config LOGGER_MCP2515_OSC_MHZ
+        int "Crystal on the MCP2515 module in MHz (8 or 16, printed on the can)"
+        depends on LOGGER_CAN_MCP2515
+        default 8
+    config LOGGER_CAN_TEST
+        bool "Vehicle communication test: no card, no WLAN, no sleep, results on the console"
+        default n
+    config LOGGER_CAN_SNIFF
+        bool "CAN sniffer: listen-only on a Y-cable, own WLAN with a control panel, raw log on the card"
+        depends on !LOGGER_CAN_TEST
+        default n
+endmenu
