@@ -41,7 +41,8 @@ struct ConfigView: View {
                 }
             }
             .task(id: link.phase) {
-                if link.phase == .ready && link.config.isEmpty && !link.configLoading { link.loadConfig() }
+                // every (re)connect, so a restart after saving shows what the logger now runs with
+                if link.phase == .ready && draft.isEmpty && !link.configLoading { link.loadConfig() }
             }
             .sheet(isPresented: $showResult) { SaveResult(onDone: { draft = [:]; link.loadConfig() }) }
         }
@@ -105,8 +106,8 @@ struct ConfigRow: View {
                 .keyboardType(entry.meta.key == "ble_pin" ? .numberPad : .default)
         } else {
             switch entry.meta.type {
-            case .int: TextField("Zahl\(unit)", text: $text).keyboardType(entry.meta.key == "can_pad" ? .asciiCapable : .numberPad)
-            case .real: TextField("Zahl\(unit)", text: $text).keyboardType(.decimalPad)
+            case .int: TextField("number\(unit)", text: $text).keyboardType(entry.meta.key == "can_pad" ? .asciiCapable : .numberPad)
+            case .real: TextField("number\(unit)", text: $text).keyboardType(.decimalPad)
             case .str: TextField(entry.meta.key.contains("url") ? "https://…" : "", text: $text)
                 .keyboardType(entry.meta.key.contains("url") ? .URL : .default)
             }

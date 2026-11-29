@@ -41,6 +41,8 @@ typedef struct { char s[CMD_MAX]; } cmd_t;
 static cfg_t *active;                  /* the settings the logger runs with */
 static cfg_t staged;                   /* what the app has set since; saved with "save" */
 static bool staged_valid;
+static cfg_t saved;                    /* saved since boot, applies after the restart: the app shows this, not active */
+static bool saved_valid;
 static uint16_t conn = BLE_HS_CONN_HANDLE_NONE, tx_handle;
 static volatile bool subscribed, encrypted, running;
 static uint8_t own_addr_type;
@@ -129,7 +131,7 @@ static const char *type_name(cf_type_t t) { return t == CF_STR ? "str" : t == CF
 
 static void send_config(void)
 {
-    const cfg_t *c = staged_valid ? &staged : active;
+    const cfg_t *c = staged_valid ? &staged : saved_valid ? &saved : active;
     char v[200];
     for (size_t i = 0; i < cfg_nfields; i++) {
         const cfg_field_t *f = &cfg_fields[i];
@@ -162,7 +164,7 @@ static void run_cmd(char *s)
         *eq = 0;
         const char *key = s + 4, *val = eq + 1;
         const cfg_field_t *f = cfg_find(key);
-        if (!staged_valid) { staged = *active; staged_valid = true; }
+        if (!staged_valid) { staged = saved_valid ? saved : *active; staged_valid = true; }
         if (f && f->secret && !strcmp(val, "***")) { tx_line("ok set %s", key); return; }   /* unchanged secret */
         int r = cfg_set(&staged, key, val);
         if (r == CFG_OK) tx_line("ok set %s", key);
@@ -171,7 +173,7 @@ static void run_cmd(char *s)
     else if (!strcmp(s, "discard")) { staged_valid = false; tx_line("ok discard"); }
     else if (!strcmp(s, "save")) {
         if (!staged_valid) { tx_line("ok save nothing changed"); return; }
-        if (storage_save_config(&staged)) { staged_valid = false; tx_line("ok save restart to apply"); }
+        if (storage_save_config(&staged)) { saved = staged; saved_valid = true; staged_valid = false; tx_line("ok save restart to apply"); }
         else tx_line("err save card not writable");
     }
     else if (!strcmp(s, "upload")) {
