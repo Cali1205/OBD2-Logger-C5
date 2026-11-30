@@ -13,13 +13,17 @@ checked on the PC (`pc_check/`, 21 checks). The app has not run against a real l
   location. Each tile opens the history of the last 30 minutes.
 - **Values:** all values of the latest polling round, grouped by ECU, searchable. Names and
   units come from jolt's `meb.js` (English titles in `3_firmware/tools/signal_titles_en.json`). Each value has a history chart.
-- **Trips:** trips and charging sessions the logger finishes while the app is connected, with
-  distance, energy, consumption and start and destination on the map. The full history is in InfluxDB.
+  "Not answered" lists values the car did not deliver lately, and why (no answer, refused, given up on).
+- **Trips:** trips and charging sessions with distance, energy, consumption and start and destination on
+  the map. The logger keeps its last eight and hands them over on every connect, so they arrive without a
+  card and when the phone was gone as they ended. The app keeps them.
 - **Settings:** every line of `CONFIG.TXT`. Type and allowed range come from the logger, the app checks
   before sending. Passwords, tokens and the PIN are never shown, only "set". Saving writes the card
   (comments stay, old version as `CONFIG.BAK`; without a card the logger's flash), then the logger restarts.
 - **Logger:** state (reading, resting, bench mode …), WiFi, last upload, files waiting, "Upload now",
-  restart, **firmware update over Bluetooth** and the latest messages for troubleshooting.
+  restart, **firmware update over Bluetooth** and the latest messages for troubleshooting. **Recorded data:**
+  every line the logger sent while connected, one file per day for 60 days (Files app → OBD2 Logger → Logs),
+  for working on the app without the card's files. Settings lines are left out, they carry passwords.
 - **CAN sniffer** (in the Logger tab): with the logger and OBDeleven on an OBD Y-cable, the logger listens
   and the app shows what OBDeleven does. **Flow** pairs every request with its answer (ISO-TP reassembled,
   services and error codes named, writes in orange). **DIDs** collects every value read or written per
@@ -87,6 +91,7 @@ From then on it works over Bluetooth.
 | `OBD2Logger/Model/Signals.swift` | **generated** from jolt's `meb.js`: `node ../3_firmware/tools/gen_signals_swift.js <jolt>/frontend/platforms/meb.js > OBD2Logger/Model/Signals.swift` |
 | `OBD2Logger/Model/ConfigCatalog.swift` | labels and help texts of the settings |
 | `OBD2Logger/Model/SniffDecoder.swift` | the sniffer's UDS decoder, a port of the one in `3_firmware/main/sniff.html` |
+| `OBD2Logger/Link/DataLog.swift` | the day files in Documents/Logs and the kept trips and charges |
 | `OBD2Logger/Link/Sniffer.swift` | a sniffer session: decoding in batches, recording file, notes, names |
 | `OBD2Logger/Views/` | the five tabs and the sniffer |
 | `OBD2LoggerTests/` | XCTest for the protocol part (in Xcode: Cmd-U) |

@@ -1,7 +1,7 @@
 import MapKit
 import SwiftUI
 
-/// Trips and charges the logger closed while the app was connected. The full history is in InfluxDB.
+/// Trips and charges the logger closed, kept in the app. The logger hands over the last eight on every connect.
 struct TripsView: View {
     @Environment(LoggerLink.self) private var link
 
@@ -14,7 +14,7 @@ struct TripsView: View {
             .overlay {
                 if link.summaries.isEmpty {
                     ContentUnavailableView("Nothing finished yet", systemImage: "road.lanes",
-                                           description: Text("A trip ends after 5 minutes of standstill, a charging session 2 minutes after the charging current stops. All earlier ones are in InfluxDB."))
+                                           description: Text("A trip ends after 5 minutes of standstill, a charging session 2 minutes after the charging current stops. The logger keeps the last eight and hands them over when the app connects."))
                 }
             }
         }
@@ -35,7 +35,7 @@ struct SummaryRow: View {
                 Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
-            Text(summary.received.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+            Text(summary.received.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
         }
     }
 

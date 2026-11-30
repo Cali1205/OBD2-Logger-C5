@@ -128,5 +128,32 @@ if let file = live.recording {
     if !folderExisted { try? FileManager.default.removeItem(at: Sniffer.folder) }
 } else { check(false, "recording file") }
 
+// why values are missing
+check(LoggerMessage.parse("miss 5000 outside_temp_c=none-dropped,vin=refused") == .miss(["outside_temp_c": "none-dropped", "vin": "refused"]), "miss line")
+
+// a trip seen as it ended, then replayed from the logger's memory: one trip, ended at the same time
+let ended = Date(timeIntervalSince1970: 1_000_000)
+let tripLive = Summary(line: "trip 120000 duration_s=600i,distance_km=12.5", now: ended)
+let tripReplay = Summary(line: "trip 120000 duration_s=600i,distance_km=12.5,ago_s=4200", now: ended.addingTimeInterval(3600))
+check(tripLive != nil && tripReplay != nil && tripLive!.same(as: tripReplay!), "replay is the same trip")
+check(tripReplay?.received == ended && tripReplay?.reading["ago_s"] == nil, "replay dated by ago_s: \(String(describing: tripReplay?.received))")
+check(Summary(line: "live 1 a=1", now: ended) == nil, "only trips and charges")
+
+// the day's file and the kept trips, in a scratch folder
+let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("obd2logger_datalog_\(UUID().uuidString)")
+let log = DataLog(folder: scratch, now: ended)
+log.record("live 1 soc_pct=50", at: ended)
+log.record("cfg wifi1_pass=secret", at: ended)
+let day = (try? String(contentsOf: log.files.first ?? scratch, encoding: .utf8)) ?? ""
+check(log.files.count == 1 && day.contains("live 1 soc_pct=50") && !day.contains("secret"), "day file without settings: \(day)")
+_ = DataLog(folder: scratch, now: ended.addingTimeInterval(Double(DataLog.keepDays + 1) * 86400))
+check(!FileManager.default.fileExists(atPath: log.files.first?.path ?? scratch.appendingPathComponent("x").path), "old days removed")
+let kept = scratch.appendingPathComponent("summaries.txt")
+DataLog.keep("trip 120000 duration_s=600i,distance_km=12.5,ago_s=4200", arrived: ended.addingTimeInterval(3600), in: kept)
+DataLog.keep("charge 9000 duration_s=60i,energy_kwh=3", arrived: ended.addingTimeInterval(7200), in: kept)
+let back = DataLog.loadSummaries(from: kept)
+check(back.count == 2 && back[0].kind == .charge && back[1].received == ended, "kept summaries read back")
+try? FileManager.default.removeItem(at: scratch)
+
 print("\(checks) checks, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

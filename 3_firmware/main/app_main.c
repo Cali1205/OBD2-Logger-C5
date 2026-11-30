@@ -112,6 +112,7 @@ static int read_round(uint32_t round, uint8_t *fail, bool *dropped, sample_t *x)
     const pf_profile_t *p = &profile_meb;
     size_t n = 0; int answered = 0;
     double soc_raw = -1;
+    static char miss[700]; size_t mn = 0;   /* why values are missing: for the app, not the card */
     memset(x, 0, sizeof *x);
     line[0] = 0;
     x->dev_ms = dev_ms();
@@ -126,6 +127,9 @@ static int read_round(uint32_t round, uint8_t *fail, bool *dropped, sample_t *x)
              * bus is not there: do not fire the other eighty at it. */
             if (q->required) return answered;
             if (++fail[qi] >= 3) { dropped[qi] = true; ESP_LOGW(TAG, "%s: no answer three times - left out until the next start", q->vals[0].name); }
+            if (mn < sizeof miss - 64)
+                mn += snprintf(miss + mn, sizeof miss - mn, "%s%s=%s%s", mn ? "," : "", q->vals[0].name,
+                               r == Q_NEGATIVE ? "refused" : r == Q_TX_FAILED ? "txfail" : "none", dropped[qi] ? "-dropped" : "");
             continue;
         }
         answered++; fail[qi] = 0;
@@ -146,6 +150,7 @@ static int read_round(uint32_t round, uint8_t *fail, bool *dropped, sample_t *x)
             else if (!strcmp(nm, "gps_lon")) { x->lon = v; x->has_gps = true; }   /* pf_decode gives both or neither */
         }
     }
+    if (mn) ble_say("miss %lld %s", (long long)x->dev_ms, miss);
     if (soc_raw < 0) return answered;
     double bms = meb_soc_bms(soc_raw);
     x->soc = meb_soc_hmi(bms); x->has_soc = true;
@@ -337,7 +342,7 @@ void app_main(void)
     net_start(&cfg, rtc.epoch);
     if (cfg.ble) {
         /* a new phone can pair on the bench, or within five minutes of plugging the logger in */
-        ble_start(&cfg, v < 6.0 ? -1 : cold ? 300 : 0);
+        ble_start(&cfg, v < 6.0 ? -1 : cold ? 300 : 0, rtc.epoch);
         ble_state("boot", v);
         if (cold) app_window_s = 120;
     }

@@ -51,12 +51,12 @@ void net_report(const sample_t *x, bool charging);
 
 /* ---- ble.c: the app's link, text lines both ways (protocol: ../7_ios_app/PROTOCOL.md) */
 /* pair_window_s: how long a new phone may pair from now; -1 = always (bench), 0 = bonded phones only */
-void ble_start(cfg_t *c, int pair_window_s);
+void ble_start(cfg_t *c, int pair_window_s, uint32_t epoch);   /* epoch: power-on counter, see app_main.c */
 void ble_stop(void);
 bool ble_connected(void);
 bool ble_reboot_pending(void);                   /* the app asked for a restart: close what is open, then restart */
 void ble_state(const char *state, double vbat);   /* what the logger does now: boot setup active quiet sleep bench */
-void ble_send_round(const char *stored);          /* a stored line "S|T|C <dev_ms> <fields>" goes to the app too */
+void ble_send_round(const char *stored);          /* a stored line "S|T|C <dev_ms> <fields>" goes to the app too; T and C are kept for later */
 void ble_say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   /* one message line to the app */
 void ble_state_name(char *out, size_t cap);      /* the state last set with ble_state() */
 bool ble_sniff_wanted(void);                     /* the app wants the CAN traffic of another tester */

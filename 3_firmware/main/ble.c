@@ -26,6 +26,7 @@
 #include "nimble/nimble_port_freertos.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
+#include "nvs.h"
 #include "logger.h"
 
 static const char *TAG = "ble";
@@ -58,6 +59,7 @@ static volatile int64_t reboot_at_us;  /* the app asked for a restart; the main 
 static volatile bool sniff_wanted;     /* the app asked to listen to another tester (sniff_ble.c) */
 static volatile uint32_t sniff_test;   /* made-up frames asked for, to measure the Bluetooth path on the bench */
 static TaskHandle_t main_task;         /* woken when the app wants something of the main loop */
+static uint32_t boot_epoch;            /* the device clock restarts with every power-on: kept summaries name theirs */
 
 static void advertise(void);
 
@@ -151,6 +153,49 @@ static void send_config(void)
     tx_line("cfg-end %s", staged_valid ? "unsaved" : "saved");
 }
 
+/* ------------------------------------------------------------------ kept summaries */
+
+/* The last trips and charges stay in NVS, so the app gets them on its next connect even without a
+ * card and with the phone out of range when they ended. Slot "sN" holds "<epoch> T|C <start_ms> <fields>". */
+#define KEPT 8
+
+static void keep_summary(const char *stored)
+{
+    nvs_handle_t h; uint8_t next = 0; char key[4];
+    if (nvs_open("sums", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_get_u8(h, "next", &next);
+    snprintf(key, sizeof key, "s%u", (unsigned)(next % KEPT));
+    char *v = malloc(strlen(stored) + 8);
+    if (v) {
+        sprintf(v, "%03X %s", (unsigned)boot_epoch, stored);
+        if (nvs_set_str(h, key, v) == ESP_OK) nvs_set_u8(h, "next", (uint8_t)((next + 1) % KEPT));
+        nvs_commit(h);
+        free(v);
+    }
+    nvs_close(h);
+}
+
+/* oldest first; "ago_s" tells the app when it began, which only this power-on's clock can say */
+static void replay_summaries(void)
+{
+    static char v[640];
+    nvs_handle_t h; uint8_t next = 0; char key[4];
+    if (nvs_open("sums", NVS_READONLY, &h) != ESP_OK) return;
+    nvs_get_u8(h, "next", &next);
+    for (unsigned i = 0; i < KEPT; i++) {
+        size_t len = sizeof v;
+        snprintf(key, sizeof key, "s%u", (next + i) % KEPT);
+        if (nvs_get_str(h, key, v, &len) != ESP_OK || len < 7 || v[3] != ' ' || v[5] != ' ') continue;
+        const char *word = v[4] == 'T' ? "trip" : v[4] == 'C' ? "charge" : NULL;
+        if (!word) continue;
+        unsigned epoch = (unsigned)strtoul(v, NULL, 16);
+        long long start = strtoll(v + 6, NULL, 10);
+        if (epoch == boot_epoch && start <= dev_ms()) tx_line("%s %s,ago_s=%lld", word, v + 6, (dev_ms() - start) / 1000);
+        else tx_line("%s %s", word, v + 6);
+    }
+    nvs_close(h);
+}
+
 /* ------------------------------------------------------------------ commands */
 
 static void run_cmd(char *s)
@@ -163,6 +208,7 @@ static void run_cmd(char *s)
         tx_line("hello %s %s", esp_app_get_description()->version, active->ble_name);
         send_status();
         if (last_round[0]) tx_line("%s", last_round);
+        replay_summaries();
     }
     else if (!strcmp(s, "status")) send_status();
     else if (!strcmp(s, "config")) send_config();
@@ -367,10 +413,11 @@ static void host_task(void *arg)
 
 /* ------------------------------------------------------------------ API */
 
-void ble_start(cfg_t *c, int pair_window_s)
+void ble_start(cfg_t *c, int pair_window_s, uint32_t epoch)
 {
     if (running) return;
     active = c;
+    boot_epoch = epoch;
     main_task = xTaskGetCurrentTaskHandle();
     pair_until_us = pair_window_s < 0 ? INT64_MAX : esp_timer_get_time() + (int64_t)pair_window_s * 1000000;
     if (!tx_mtx) tx_mtx = xSemaphoreCreateMutex();
@@ -448,9 +495,11 @@ void ble_state(const char *state, double vbat)
 
 void ble_send_round(const char *stored)
 {
-    if (!running || !stored[0] || stored[1] != ' ') return;
+    if (!stored[0] || stored[1] != ' ') return;
     const char *word = stored[0] == 'S' ? "live" : stored[0] == 'T' ? "trip" : stored[0] == 'C' ? "charge" : NULL;
     if (!word) return;
+    if (stored[0] != 'S') keep_summary(stored);
+    if (!running) return;
     if (stored[0] == 'S') {
         rounds++;
         xSemaphoreTake(tx_mtx, portMAX_DELAY);
