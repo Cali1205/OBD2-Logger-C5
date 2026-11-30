@@ -1,5 +1,5 @@
 # Logger firmware: every push to main that touches 3_firmware builds it, and the release "firmware-latest"
-# then carries obd2logger.bin for the Bluetooth update in the app (download it on the iPhone into Files).
+# then carries obd2logger.bin. Its title is the firmware version; the app compares it with the logger's.
 name: Firmware
 
 on:
@@ -24,12 +24,14 @@ jobs:
         working-directory: 3_firmware
         run: |
           . "$IDF_PATH/export.sh"
+          # the commit in the version, so the app can tell this build from the one on the logger
+          echo "$(tr -d '[:space:]' < version.txt)+${GITHUB_SHA::7}" > version.txt
           idf.py -B build-logger -D SDKCONFIG=build-logger/sdkconfig set-target esp32c5 build
-          grep -h "warning:" build-logger/log/*.txt 2>/dev/null | sort -u || true
+          mkdir -p ../out && cp build-logger/obd2logger.bin version.txt ../out/
       - uses: actions/upload-artifact@v4
         with:
           name: obd2logger
-          path: 3_firmware/build-logger/obd2logger.bin
+          path: out
 
   release:
     needs: build
@@ -46,5 +48,5 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release delete firmware-latest --cleanup-tag -y || true
-          gh release create firmware-latest obd2logger.bin --target "$GITHUB_SHA" --title "Firmware (latest from main)" \
-            --notes "Built from ${GITHUB_SHA::7}. In the app: Logger tab → firmware update → pick obd2logger.bin from Files."
+          gh release create firmware-latest obd2logger.bin --target "$GITHUB_SHA" --title "$(cat version.txt)" \
+            --notes "Logger firmware built from ${GITHUB_SHA::7}. The app finds it itself: Logger tab → Check GitHub for a newer version."

@@ -6,6 +6,11 @@ struct DeviceView: View {
     @State private var confirmReboot = false
     @State private var pickFirmware = false
     @State private var fileError: String?
+    @State private var github: GitHubFirmware.Release?
+    @State private var githubError: String?
+    @State private var checking = false
+    @State private var askToken = false
+    @State private var tokenText = ""
 
     var body: some View {
         NavigationStack {
@@ -79,6 +84,24 @@ struct DeviceView: View {
                     } else {
                         Button { pickFirmware = true } label: { Label("Install update …", systemImage: "arrow.down.doc") }
                             .disabled(link.phase != .ready)
+                        if let g = github {
+                            if g.version != link.firmware {
+                                Button { Task { await install(g) } } label: {
+                                    Label("Install \(g.version) from GitHub", systemImage: "icloud.and.arrow.down")
+                                }
+                                .disabled(link.phase != .ready || checking)
+                            } else {
+                                Label("Same as the newest on GitHub", systemImage: "checkmark.circle").foregroundStyle(.secondary)
+                            }
+                        }
+                        Button {
+                            if GitHubFirmware.token == nil { askToken = true } else { Task { await check() } }
+                        } label: {
+                            Label(checking ? "Asking GitHub …" : "Check GitHub for a newer version", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                        .disabled(checking)
+                        .contextMenu { Button("Change GitHub token") { askToken = true } }
+                        if let githubError { Text(githubError).font(.footnote).foregroundStyle(.red) }
                         if let m = link.otaMessage { Text(m).font(.footnote).foregroundStyle(.secondary) }
                         if link.otaProgress == 1 { Button("Restart with the new version") { link.reboot() } }
                     }
@@ -105,10 +128,38 @@ struct DeviceView: View {
             } message: {
                 Text("A running recording is closed and then continued.")
             }
+            .task { if GitHubFirmware.token != nil { await check() } }
+            .alert("GitHub token", isPresented: $askToken) {
+                SecureField("github_pat_…", text: $tokenText)
+                Button("Save") { GitHubFirmware.token = tokenText; tokenText = ""; Task { await check() } }
+                Button("Cancel", role: .cancel) { tokenText = "" }
+            } message: {
+                Text("A fine-grained token with read-only access to the contents of \(GitHubFirmware.repo). It stays in this iPhone's keychain.")
+            }
             .fileImporter(isPresented: $pickFirmware, allowedContentTypes: [UTType(filenameExtension: "bin") ?? .data, .data]) { result in
                 load(result)
             }
         }
+    }
+
+    private func check() async {
+        guard let token = GitHubFirmware.token else { return }
+        checking = true; githubError = nil
+        do { github = try await GitHubFirmware.latest(token: token) } catch { githubError = error.localizedDescription }
+        checking = false
+    }
+
+    private func install(_ r: GitHubFirmware.Release) async {
+        guard let token = GitHubFirmware.token else { askToken = true; return }
+        checking = true; githubError = nil
+        do {
+            let data = try await GitHubFirmware.download(r, token: token)
+            if data.count > 1024, data.first == 0xE9 { link.startUpdate(image: data) }
+            else { githubError = "GitHub sent something that is not a firmware image." }
+        } catch {
+            githubError = error.localizedDescription
+        }
+        checking = false
     }
 
     private func load(_ result: Result<URL, Error>) {
