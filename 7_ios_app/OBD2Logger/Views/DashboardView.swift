@@ -37,7 +37,7 @@ struct DashboardView: View {
             .navigationTitle(link.deviceName ?? "Car")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    if let s = link.status {
+                    if let s = link.status, link.phase == .ready {
                         let st = Format.state(s.state)
                         Label(st.0, systemImage: st.2).labelStyle(.iconOnly).foregroundStyle(st.1)
                             .accessibilityLabel(st.0)
