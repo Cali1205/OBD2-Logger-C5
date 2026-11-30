@@ -57,6 +57,8 @@ status {"state":"active","vbat":14.21,"pending":true,"wifi":"","upload_s":-1,"jo
 live 5321000 gps_lat=48.776,gps_lon=9.180611,soc_raw=180,voltage_v=398.5,current_a=-12.31,…,soc_pct=73.426,power_kw=-4.905,vbat_v=14.21
 trip 4120000 duration_s=1200i,soc_start=80,soc_end=75,…,lat_start=48.01,lon_start=9.12,lat_end=48.24,lon_end=9.12
 charge 6100000 duration_s=1800i,…,dc=1i,lat=48.24,lon=9.12
+trip 4120000 duration_s=1200i,…,lon_end=9.12,ago_s=5400
+miss 5321000 outside_temp_c=none-dropped,vin=refused
 meta interval_s int 1 3600 0
 cfg interval_s=5
 cfg-end saved
@@ -72,6 +74,12 @@ sniff off car asleep
 
 - `live`, `trip`, `charge`: device clock in ms, then the field list as in InfluxDB (names from jolt's `meb.js`).
   Integers carry a trailing `i`. `live` comes after every polling round, so about every 5 s.
+- The logger keeps its last 8 `trip` and `charge` lines in flash and sends them again after every `hello`,
+  oldest first, card or not. Replayed lines that began since the last power-on end with `ago_s`, the seconds
+  since they began; the app recognises one it already has by the fields without `ago_s`.
+- `miss <dev_ms> <value>=<why>,…`: before a `live`, the values of that round that came without an answer:
+  `none` (no answer in time), `refused` (negative response), `txfail` (could not send). `-dropped` means the
+  logger stopped asking after three misses in a row, until its next start. Only over Bluetooth, not on the card.
 - `status.state`: `boot`, `setup` (after plugging in, car off, waiting for the app), `active` (polling),
   `quiet` (leaving the bus alone), `sleep` (about to fall asleep), `bench` (on USB without 12 V, no car on the bus),
   `usb` (on USB without 12 V, reading a car through a separately powered transceiver; never sleeps),

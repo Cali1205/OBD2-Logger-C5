@@ -59,6 +59,18 @@ struct DeviceView: View {
                 } footer: {
                     Text("Needs an OBD Y-cable. The logger only listens while the other tester works.")
                 }
+                Section {
+                    let files = link.dataLog.files
+                    ShareLink(items: files) {
+                        Label(files.isEmpty ? "Nothing recorded yet" : "Share recorded data (\(files.count) \(files.count == 1 ? "day" : "days"))",
+                              systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(files.isEmpty)
+                } header: {
+                    Text("Recorded data")
+                } footer: {
+                    Text("Everything the logger sent while the app was connected, one file per day, kept \(DataLog.keepDays) days. Also in the Files app under OBD2 Logger › Logs.")
+                }
                 Section("Firmware") {
                     LabeledContent("Version", value: link.firmware ?? "–")
                     if let p = link.otaProgress, p < 1 {

@@ -30,14 +30,6 @@ struct HistoryPoint: Identifiable {
     var id: Date { date }
 }
 
-struct Summary: Identifiable {
-    enum Kind { case trip, charge }
-    let id = UUID()
-    let kind: Kind
-    let received: Date
-    let reading: Reading
-}
-
 @Observable
 final class LoggerLink: NSObject {
     enum Phase: Equatable {
@@ -55,7 +47,8 @@ final class LoggerLink: NSObject {
     private(set) var latest: Reading?
     private(set) var latestAt: Date?
     private(set) var history: [String: [HistoryPoint]] = [:]
-    private(set) var summaries: [Summary] = []
+    private(set) var summaries: [Summary] = DataLog.loadSummaries()
+    private(set) var missing: [String: String] = [:]   // value → why the logger got no answer for it lately
     private(set) var config: [ConfigEntry] = []
     private(set) var configLoading = false
     private(set) var configUnsaved = false
@@ -80,6 +73,7 @@ final class LoggerLink: NSObject {
     @ObservationIgnored private var configDraft: [ConfigEntry] = []
     @ObservationIgnored private var pacer: OtaPacer?
     @ObservationIgnored private var userDisconnected = false
+    @ObservationIgnored let dataLog = DataLog()
     private let historySpan: TimeInterval = 30 * 60
 
     override init() {
@@ -119,7 +113,7 @@ final class LoggerLink: NSObject {
         knownDevice = nil
         peripheral = nil
         deviceName = nil; firmware = nil; status = nil; latest = nil
-        config = []; history = [:]; summaries = []
+        config = []; history = [:]; missing = [:]   // the trips belong to the car, they stay
         phase = .idle
     }
 
@@ -193,6 +187,7 @@ final class LoggerLink: NSObject {
 
     private func handle(_ line: String) {
         if line.hasPrefix("c ") { sniffer.ingest(line); return }     // a sniffed frame: hundreds a second, not for the log
+        dataLog.record(line)
         let msg = LoggerMessage.parse(line)
         switch msg {
         case .live: break
@@ -208,10 +203,17 @@ final class LoggerLink: NSObject {
         case .live(let r):
             latest = r; latestAt = Date()
             remember(r)
-        case .trip(let r):
-            summaries.insert(Summary(kind: .trip, received: Date(), reading: r), at: 0)
-        case .charge(let r):
-            summaries.insert(Summary(kind: .charge, received: Date(), reading: r), at: 0)
+            for f in r.fields { missing[f.name] = nil }
+        case .trip, .charge:
+            // sent when it ends, and again on every connect from the logger's memory
+            let now = Date()
+            if let s = Summary(line: line, now: now), !summaries.contains(where: { $0.same(as: s) }) {
+                summaries.append(s)
+                summaries.sort { $0.received > $1.received }
+                DataLog.keep(line, arrived: now)
+            }
+        case .miss(let m):
+            missing.merge(m) { $1 }
         case .meta(let m):
             pendingMeta[m.key] = m
         case .cfg(let key, let value):

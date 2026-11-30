@@ -7,7 +7,7 @@ out=${TMPDIR:-/tmp}/obd2logger_check
 mkdir -p "$out"
 sed -e '/^import CoreBluetooth$/d' -e '/^import CryptoKit$/d' ../OBD2Logger/Link/LoggerLink.swift > "$out/LoggerLink.swift"
 swiftc -typecheck ../OBD2Logger/Model/LoggerProtocol.swift ../OBD2Logger/Model/Signals.swift ../OBD2Logger/Model/ConfigCatalog.swift \
-    ../OBD2Logger/Model/SniffDecoder.swift ../OBD2Logger/Link/Sniffer.swift CoreBluetoothStub.swift "$out/LoggerLink.swift"
+    ../OBD2Logger/Model/SniffDecoder.swift ../OBD2Logger/Link/Sniffer.swift ../OBD2Logger/Link/DataLog.swift CoreBluetoothStub.swift "$out/LoggerLink.swift"
 echo "LoggerLink type-checks"
-swiftc ../OBD2Logger/Model/LoggerProtocol.swift ../OBD2Logger/Model/Signals.swift ../OBD2Logger/Model/SniffDecoder.swift ../OBD2Logger/Link/Sniffer.swift main.swift -o "$out/pc_check"
+swiftc ../OBD2Logger/Model/LoggerProtocol.swift ../OBD2Logger/Model/Signals.swift ../OBD2Logger/Model/SniffDecoder.swift ../OBD2Logger/Link/Sniffer.swift ../OBD2Logger/Link/DataLog.swift main.swift -o "$out/pc_check"
 "$out/pc_check"

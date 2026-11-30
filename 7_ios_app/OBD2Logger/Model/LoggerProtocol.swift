@@ -39,6 +39,28 @@ struct LoggerStatus: Codable, Equatable {
     var card: Bool?           // false: no microSD, nothing is stored and settings live in NVS; older firmware leaves it out
 }
 
+/// A trip or a charge the logger closed.
+struct Summary: Identifiable {
+    enum Kind: String { case trip, charge }
+    let id = UUID()
+    let kind: Kind
+    let received: Date       // when it ended
+    let reading: Reading
+
+    /// "trip|charge <start_ms> <fields>": sent as it ends (now), or replayed later with "ago_s" = seconds since its start.
+    init?(line: String, now: Date) {
+        guard let sp = line.firstIndex(of: " "), let kind = Kind(rawValue: String(line[..<sp])),
+              var r = LoggerMessage.reading(String(line[line.index(after: sp)...])) else { return nil }
+        let ago = r["ago_s"]
+        r.fields.removeAll { $0.name == "ago_s" }
+        self.kind = kind
+        reading = r
+        received = ago.map { now.addingTimeInterval(-$0 + (r["duration_s"] ?? 0)) } ?? now
+    }
+
+    func same(as other: Summary) -> Bool { kind == other.kind && reading == other.reading }
+}
+
 /// One read round, or the summary of a trip or a charge.
 struct Reading: Equatable {
     var deviceMs: Int64
@@ -98,6 +120,7 @@ enum LoggerMessage: Equatable {
     case ok(String)
     case err(String)
     case otaAt(Int)
+    case miss([String: String])  // value → none | refused | txfail, "-dropped" once the logger stops asking
     case sniffLost(Int)          // frames the logger could not pass on so far
     case sniffOff(String)        // sniffing ended without the app asking; the reason
     case unknown(String)
@@ -133,6 +156,12 @@ enum LoggerMessage: Equatable {
             if sub == "lost", let n = Int(arg) { return .sniffLost(n) }
             if sub == "off" { return .sniffOff(arg) }
             return .unknown(line)
+        case "miss":
+            var m: [String: String] = [:]
+            for part in split(rest).1.split(separator: ",") {
+                if let eq = part.firstIndex(of: "=") { m[String(part[..<eq])] = String(part[part.index(after: eq)...]) }
+            }
+            return .miss(m)
         case "ok": return .ok(rest)
         case "err": return .err(rest)
         default: return .unknown(line)

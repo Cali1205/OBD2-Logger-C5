@@ -28,6 +28,22 @@ struct ValuesView: View {
                         }
                     }
                 }
+                if !missing.isEmpty {
+                    Section {
+                        ForEach(missing, id: \.key) { m in
+                            LabeledContent {
+                                Text(m.value)
+                            } label: {
+                                Text(Signals.info(m.key).title)
+                                Text(m.key).font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                    } header: {
+                        Text("Not answered")
+                    } footer: {
+                        Text("none: no answer in time · refused: the control unit does not know this value · dropped: left out after three misses until the logger restarts")
+                    }
+                }
             }
             .searchable(text: $query, prompt: "Search values")
             .navigationTitle("All values")
@@ -35,6 +51,11 @@ struct ValuesView: View {
                 if link.latest == nil { ContentUnavailableView("No values yet", systemImage: "car", description: Text("They arrive about every 5 seconds while the car is on.")) }
             }
         }
+    }
+
+    private var missing: [(key: String, value: String)] {
+        link.missing.filter { query.isEmpty || $0.key.localizedCaseInsensitiveContains(query) || Signals.info($0.key).title.localizedCaseInsensitiveContains(query) }
+            .sorted { $0.key < $1.key }
     }
 
     private var groups: [(String, [(name: String, value: Double)])] {
