@@ -1,0 +1,50 @@
+# "Run workflow" fetches the TestFlight feedback (comments, screenshots, crash logs) with the App Store Connect key
+# and attaches it to the run as the artifact "feedback". Tester e-mail addresses are left out.
+name: TestFlight feedback
+
+on: workflow_dispatch
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      BUNDLE_ID: ${{ vars.BUNDLE_ID || 'de.obd2logger.app' }}
+    steps:
+      - run: pip install -q pyjwt cryptography requests
+      - name: Fetch
+        shell: python
+        run: |
+          import os, time, json, jwt, requests
+          key = jwt.encode({"iss": os.environ["ISSUER_ID"], "iat": int(time.time()), "exp": int(time.time()) + 1200,
+                            "aud": "appstoreconnect-v1"}, os.environ["KEY_P8"], algorithm="ES256",
+                           headers={"kid": os.environ["KEY_ID"]})
+          s = requests.Session(); s.headers["Authorization"] = "Bearer " + key
+          api = "https://api.appstoreconnect.apple.com/v1"
+          def get(url, **p):
+              r = s.get(url if url.startswith("http") else api + url, params=p); r.raise_for_status(); return r.json()
+          app = get("/apps", **{"filter[bundleId]": os.environ["BUNDLE_ID"]})["data"][0]["id"]
+          os.makedirs("feedback", exist_ok=True)
+          for kind in ("betaFeedbackScreenshotSubmissions", "betaFeedbackCrashSubmissions"):
+              items = get(f"/apps/{app}/{kind}", limit=200, include="build")
+              builds = {b["id"]: b["attributes"].get("version") for b in items.get("included", []) if b["type"] == "builds"}
+              print(f"== {kind}: {len(items['data'])}")
+              for n, it in enumerate(items["data"]):
+                  a = it["attributes"]; a.pop("email", None)
+                  bid = (it["relationships"].get("build", {}).get("data") or {}).get("id")
+                  a["build"] = builds.get(bid)
+                  base = f"feedback/{kind[12:-11]}_{a.get('createdDate', n)}".replace(":", "-")
+                  for i, shot in enumerate(a.get("screenshots") or []):
+                      open(f"{base}_{i}.png", "wb").write(requests.get(shot["url"]).content)
+                  if "Crash" in kind:
+                      try: open(base + "_crash.txt", "w").write(get(f"/betaFeedbackCrashSubmissions/{it['id']}/crashLog")["data"]["attributes"]["logText"])
+                      except Exception as e: print("crash log:", e)
+                  json.dump(a, open(base + ".json", "w"), indent=1)
+                  print(a.get("createdDate"), "build", a["build"], a.get("deviceModel"), a.get("osVersion"), "|", a.get("comment"))
+      - uses: actions/upload-artifact@v4
+        with:
+          name: feedback
+          path: feedback
