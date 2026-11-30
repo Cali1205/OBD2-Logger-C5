@@ -23,9 +23,7 @@ checked on the PC (`pc_check/`, 21 checks). The app has not run against a real l
 - **Logger:** state (reading, resting, bench mode …), WiFi, last upload, files waiting, "Upload now",
   restart, **firmware update over Bluetooth** and the latest messages for troubleshooting. "Check GitHub for a
   newer version" reads the release `firmware-latest` (built by `.github/workflows/firmware.yml`, its title is
-  the version) and installs it straight away. The repository is private, so the app asks once for a
-  fine-grained token (GitHub → Settings → Developer settings → Fine-grained tokens, only this repository,
-  *Contents: read-only*); it stays in the iPhone's keychain. Long-press the button to change it. **Recorded data:**
+  the version) and installs it straight away. It asks each time the Logger tab opens; no GitHub account needed. **Recorded data:**
   every line the logger sent while connected, one file per day for 60 days (Files app → OBD2 Logger → Logs),
   for working on the app without the card's files. Settings lines are left out, they carry passwords.
 - **CAN sniffer** (in the Logger tab): with the logger and OBDeleven on an OBD Y-cable, the logger listens
@@ -95,7 +93,7 @@ From then on it works over Bluetooth.
 | `OBD2Logger/Model/Signals.swift` | **generated** from jolt's `meb.js`: `node ../3_firmware/tools/gen_signals_swift.js <jolt>/frontend/platforms/meb.js > OBD2Logger/Model/Signals.swift` |
 | `OBD2Logger/Model/ConfigCatalog.swift` | labels and help texts of the settings |
 | `OBD2Logger/Model/SniffDecoder.swift` | the sniffer's UDS decoder, a port of the one in `3_firmware/main/sniff.html` |
-| `OBD2Logger/Link/GitHubFirmware.swift` | newest firmware release on GitHub, download, token in the keychain |
+| `OBD2Logger/Link/GitHubFirmware.swift` | newest firmware release on GitHub and its download |
 | `OBD2Logger/Link/DataLog.swift` | the day files in Documents/Logs and the kept trips and charges |
 | `OBD2Logger/Link/Sniffer.swift` | a sniffer session: decoding in batches, recording file, notes, names |
 | `OBD2Logger/Views/` | the five tabs and the sniffer |
