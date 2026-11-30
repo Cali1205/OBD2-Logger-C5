@@ -47,10 +47,10 @@ final class ProtocolTests: XCTestCase {
     }
 
     func testGitHubReleaseParsing() {
-        let json = #"{"name":"1.2.0+def5678","published_at":"2026-11-30T09:20:00Z","assets":[{"name":"notes.txt","url":"https://api.github.com/a/1"},{"name":"obd2logger.bin","url":"https://api.github.com/a/2"}]}"#
+        let json = #"{"name":"1.2.0+def5678","published_at":"2026-11-30T09:20:00Z","assets":[{"name":"notes.txt","browser_download_url":"https://github.com/d/1"},{"name":"obd2logger.bin","browser_download_url":"https://github.com/d/2"}]}"#
         let r = GitHubFirmware.parse(Data(json.utf8))
         XCTAssertEqual(r?.version, "1.2.0+def5678")
-        XCTAssertEqual(r?.asset.absoluteString, "https://api.github.com/a/2")
+        XCTAssertEqual(r?.asset.absoluteString, "https://github.com/d/2")
         XCTAssertNotNil(r?.published)
         XCTAssertNil(GitHubFirmware.parse(Data(#"{"name":"x","assets":[]}"#.utf8)))
     }
