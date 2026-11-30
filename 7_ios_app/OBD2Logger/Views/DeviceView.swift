@@ -12,8 +12,9 @@ struct DeviceView: View {
             List {
                 ConnectionBanner().listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                 if let s = link.status {
-                    let st = Format.state(s.state)
-                    Section("State") {
+                    let live = link.phase == .ready
+                    let st = live ? Format.state(s.state) : ("Not reachable – logger off or out of range", Color.secondary, "antenna.radiowaves.left.and.right.slash")
+                    Section(live ? "State" : "Last known state, \(link.statusAt?.formatted(date: .omitted, time: .shortened) ?? "")") {
                         Label(st.0, systemImage: st.2).foregroundStyle(st.1)
                         LabeledContent("Voltage pin 16", value: "\(Format.value(s.vbat, decimals: 2)) V")
                         LabeledContent("WiFi", value: s.wifi.isEmpty ? "not connected" : s.wifi)
