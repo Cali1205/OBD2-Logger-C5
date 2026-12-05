@@ -37,6 +37,8 @@ struct LoggerStatus: Codable, Equatable {
     var pairing: Bool
     var vehicle: String
     var card: Bool?           // false: no microSD, nothing is stored and settings live in NVS; older firmware leaves it out
+    var trip_s: Int?          // seconds the running trip has lasted, -1: none; older firmware leaves it out
+    var charge_s: Int?        // the same for a charge
 }
 
 /// A trip or a charge the logger closed.

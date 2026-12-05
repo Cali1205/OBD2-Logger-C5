@@ -8,7 +8,8 @@ checked on the PC (`pc_check/`, 21 checks). The app has not run against a real l
 
 ## What the app does
 
-- **Car:** state of charge as a ring with power (charging or using), range, speed, HV voltage and current,
+- **Car:** state of charge as a ring with power (charging or using), a line saying whether a trip or charge is
+  being recorded right now (and since when), range, speed, HV voltage and current,
   battery and outside temperature, 12 V, odometer. If the car reports its GPS position, a map shows the
   location. Each tile opens the history of the last 30 minutes.
 - **Values:** all values of the latest polling round, grouped by ECU, searchable. Names and

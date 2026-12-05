@@ -120,6 +120,8 @@ static void json_str(char *out, size_t cap, const char *in)
     out[o] = 0;
 }
 
+static int64_t trip_ms = -1, charge_ms = -1;     /* start of the running trip/charge, -1: none */
+
 static void send_status(void)
 {
     char ssid[33], ssid_j[80];
@@ -128,13 +130,15 @@ static void send_status(void)
     json_str(ssid_j, sizeof ssid_j, ssid);
     int64_t now = dev_ms();
     tx_line("status {\"state\":\"%s\",\"vbat\":%.2f,\"pending\":%s,\"wifi\":\"%s\",\"upload_s\":%lld,\"jolt_s\":%lld,"
-            "\"uptime_s\":%lld,\"rounds\":%lu,\"fw\":\"%s\",\"heap\":%lu,\"pairing\":%s,\"vehicle\":\"%s\",\"card\":%s}",
+            "\"uptime_s\":%lld,\"rounds\":%lu,\"fw\":\"%s\",\"heap\":%lu,\"pairing\":%s,\"vehicle\":\"%s\",\"card\":%s,"
+            "\"trip_s\":%lld,\"charge_s\":%lld}",
             state_name, vbat_last, storage_pending() ? "true" : "false", ssid_j,
             up_ms < 0 ? -1LL : (long long)((now - up_ms) / 1000), jolt_ms < 0 ? -1LL : (long long)((now - jolt_ms) / 1000),
             (long long)(now / 1000), (unsigned long)rounds,
             esp_app_get_description()->version, (unsigned long)esp_get_free_heap_size(),
             esp_timer_get_time() < pair_until_us ? "true" : "false", active->vehicle,
-            storage_has_card() ? "true" : "false");
+            storage_has_card() ? "true" : "false",
+            trip_ms < 0 ? -1LL : (long long)((now - trip_ms) / 1000), charge_ms < 0 ? -1LL : (long long)((now - charge_ms) / 1000));
 }
 
 static const char *type_name(cf_type_t t) { return t == CF_STR ? "str" : t == CF_INT ? "int" : "real"; }
@@ -490,6 +494,13 @@ void ble_state(const char *state, double vbat)
     vbat_last = vbat;
     bool changed = strcmp(state, state_name) != 0;
     strlcpy(state_name, state, sizeof state_name);
+    if (changed && running) send_status();
+}
+
+void ble_session(int64_t trip_start_ms, int64_t charge_start_ms)
+{
+    bool changed = trip_start_ms != trip_ms || charge_start_ms != charge_ms;
+    trip_ms = trip_start_ms; charge_ms = charge_start_ms;
     if (changed && running) send_status();
 }
 

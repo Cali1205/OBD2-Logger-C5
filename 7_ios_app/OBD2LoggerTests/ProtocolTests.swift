@@ -21,10 +21,12 @@ final class ProtocolTests: XCTestCase {
     }
 
     func testStatus() {
-        let line = #"status {"state":"quiet","vbat":13.1,"pending":false,"wifi":"","upload_s":-1,"uptime_s":5,"rounds":1,"fw":"1.2.0","heap":1,"pairing":true,"vehicle":"idbuzz"}"#
+        let line = #"status {"state":"quiet","vbat":13.1,"pending":false,"wifi":"","upload_s":-1,"uptime_s":5,"rounds":1,"fw":"1.2.0","heap":1,"pairing":true,"vehicle":"idbuzz","trip_s":125,"charge_s":-1}"#
         guard case .status(let s) = LoggerMessage.parse(line) else { return XCTFail() }
         XCTAssertEqual(s.state, "quiet")
         XCTAssertTrue(s.pairing)
+        XCTAssertEqual(s.trip_s, 125)
+        XCTAssertEqual(s.charge_s, -1)
     }
 
     func testConfigLinesAndValidation() {

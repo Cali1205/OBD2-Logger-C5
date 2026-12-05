@@ -55,6 +55,7 @@ static void close_sessions(sess_t *s)
 {
     if (!s) return;
     while (sess_flush(s, sline, sizeof sline)) { storage_append(sline); ble_send_round(sline); }
+    ble_session(-1, -1);
 }
 
 /* The app asked for a restart (new settings, new firmware): close a running trip or charge first. */
@@ -71,19 +72,24 @@ static void restart_if_asked(sess_t *s)
 /* A wait the app can cut short (ble.c wakes the main task when it wants the sniffer). */
 static void nap(int64_t ms) { if (ms > 0) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(ms)); }
 
-/* The app is connected, or the logger was just plugged in: stay up for it, at most ten minutes. */
-static void hold_for_app(void)
+/* The app is connected, or the logger was just plugged in: stay up for it, at most ten minutes.
+ * True when the car came back on meanwhile: then reading it again matters more than the app. */
+static bool hold_for_app(void)
 {
-    if (!cfg.ble) return;
+    if (!cfg.ble) return false;
     int64_t t0 = dev_ms();
+    bool low = false;
     while (ble_connected() || dev_ms() - t0 < (int64_t)app_window_s * 1000) {
         if (dev_ms() - t0 > 600000) break;
+        if (vbat_read() < cfg.v_awake) low = true;
+        else if (low) { app_window_s = 0; return true; }
         led_rgb(0, 4, 4); vTaskDelay(pdMS_TO_TICKS(100)); led_rgb(0, 0, 0);
         nap(1900);
         restart_if_asked(NULL);
         if (ble_sniff_wanted()) sniff_ble(cfg.v_awake);
     }
     app_window_s = 0;
+    return false;
 }
 
 static void go_to_sleep(sess_t *s)
@@ -92,9 +98,9 @@ static void go_to_sleep(sess_t *s)
     can_stop();
     close_sessions(s);
     ble_state(app_window_s ? "setup" : "sleep", vbat_read());
-    hold_for_app();
+    bool back = hold_for_app();
     storage_rotate();
-    net_flush(45);                               /* arrived at home: the files go out before the car is locked */
+    if (!back) net_flush(45);                    /* arrived at home: the files go out before the car is locked */
     rtc.pending = storage_pending();
     rtc.last_try_ms = dev_ms();
     net_stop();
@@ -102,7 +108,7 @@ static void go_to_sleep(sess_t *s)
     storage_unmount();
     led_rgb(0, 0, 0);
     ESP_LOGI(TAG, "sleeping (%s)", rtc.pending ? "files left on the card" : "card empty");
-    deep_sleep_s(rtc.sleep_check_s);
+    deep_sleep_s(back ? 1 : rtc.sleep_check_s);  /* car back on: wake at once, the usual start reads it again */
 }
 
 /* One round: every query that is due, answers decoded into one stored line. Returns how many
@@ -206,6 +212,7 @@ static void active(bool usb)
             net_report(&x, sess.charge.active);
             size_t n;
             while ((n = sess_feed(&sess, &x, sline, sizeof sline))) { storage_append(sline); ble_send_round(sline); ESP_LOGI(TAG, "%s", sline); }
+            ble_session(sess.trip.active ? sess.trip.start_ms : -1, sess.charge.active ? sess.charge.start_ms : -1);
         }
         silent = answered ? 0 : silent + 1;
         if (sess_busy(&sess, dev_ms())) last_busy = dev_ms();

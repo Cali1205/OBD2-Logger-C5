@@ -93,6 +93,8 @@ sniff off car asleep
   logger's flash (NVS) instead of `CONFIG.TXT`.
 - `status.upload_s`: seconds since the last complete upload, `-1` = none since the start.
   `status.jolt_s` likewise for the last live report jolt accepted.
+- `status.trip_s` / `status.charge_s`: seconds the running trip or charge has lasted, `-1` = none. The
+  status is sent again whenever one starts or ends.
 - `meta <key> <str|int|real> <min> <max> <secret 0|1>`: for `str`, `max` is the maximum length and `min 1`
   means "must not be empty".
 

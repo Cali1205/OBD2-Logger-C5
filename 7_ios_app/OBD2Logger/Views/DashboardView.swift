@@ -14,6 +14,7 @@ struct DashboardView: View {
                     SocRing(soc: r?["soc_pct"], power: r?["power_kw"])
                         .frame(height: 220)
                         .padding(.top, 8)
+                    SessionLine()
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
                         Tile(name: "range_km", title: "Range", symbol: "road.lanes")
                         Tile(name: "speed_kmh", title: "Speed", symbol: "speedometer")
@@ -44,6 +45,34 @@ struct DashboardView: View {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Is a trip or charge being recorded right now? Trips are the logger's business, the app only watches.
+struct SessionLine: View {
+    @Environment(LoggerLink.self) private var link
+
+    var body: some View {
+        let (text, symbol, color) = describe()
+        Label(text, systemImage: symbol)
+            .font(.subheadline.weight(.medium)).foregroundStyle(color)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(.background.secondary, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func describe() -> (String, String, Color) {
+        guard link.phase == .ready, let s = link.status, let at = link.statusAt else {
+            return ("Not connected. The logger records trips on its own; they show up here on the next connect.", "car.side", .secondary)
+        }
+        func since(_ secs: Int) -> String { at.addingTimeInterval(-Double(secs)).formatted(date: .omitted, time: .shortened) }
+        if let c = s.charge_s, c >= 0 { return ("Charge being recorded since \(since(c))", "bolt.car", .green) }
+        if let t = s.trip_s, t >= 0 { return ("Trip being recorded since \(since(t))", "car.side.fill", .green) }
+        switch s.state {
+        case "active", "usb": return ("No trip running. One starts as soon as the car moves.", "car.side", .secondary)
+        case "sleep", "setup": return ("Car off: the trip is closed. Switching on starts reading again.", "moon.zzz", .indigo)
+        default: let st = Format.state(s.state); return (st.0, st.2, st.1)
         }
     }
 }
