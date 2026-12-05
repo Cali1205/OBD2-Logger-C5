@@ -77,6 +77,8 @@ sniff off car asleep
 - The logger keeps its last 8 `trip` and `charge` lines in flash and sends them again after every `hello`,
   oldest first, card or not. Replayed lines that began since the last power-on end with `ago_s`, the seconds
   since they began; the app recognises one it already has by the fields without `ago_s`.
+  A trip or charge cut short by a power loss (logger on a USB socket the car switches off) is kept every
+  30 s while it runs and closed at the next start; it then comes as one of these replayed lines.
 - `miss <dev_ms> <value>=<why>,…`: before a `live`, the values of that round that came without an answer:
   `none` (no answer in time), `refused` (negative response), `txfail` (could not send). `-dropped` means the
   logger stopped asking after three misses in a row, until its next start. Only over Bluetooth, not on the card.

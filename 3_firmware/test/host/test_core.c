@@ -210,8 +210,11 @@ static void test_sessions(void)
     CHECK(!sess_busy(&s, t), "idle after the charge");
     /* a drive cut off by sleep is closed by flush */
     for (int i = 0; i < 30; i++, t += 5000) FEED(smp(t, 30, -20, 99, 1020 + i * 0.05, 104 + i * 0.01, 70.5));
+    char peek[640];
+    CHECK(sess_peek(&s, peek, sizeof peek) && peek[0] == 'T', "peek sees the running trip");
     n = sess_flush(&s, o, sizeof o);
-    CHECK(n && o[0] == 'T' && sess_flush(&s, o, sizeof o) == 0, "flush");
+    CHECK(n && o[0] == 'T' && !strcmp(o, peek) && sess_flush(&s, o, sizeof o) == 0, "flush (same line as peek)");
+    CHECK(sess_peek(&s, peek, sizeof peek) == 0, "nothing to peek after the flush");
 }
 
 int main(void)

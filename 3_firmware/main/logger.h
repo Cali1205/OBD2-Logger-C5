@@ -57,6 +57,7 @@ bool ble_connected(void);
 bool ble_reboot_pending(void);                   /* the app asked for a restart: close what is open, then restart */
 void ble_state(const char *state, double vbat);   /* what the logger does now: boot setup active quiet sleep bench */
 void ble_session(int64_t trip_start_ms, int64_t charge_start_ms);   /* running trip/charge (dev_ms), -1: none; the status shows it */
+void ble_keep(uint32_t epoch, const char *stored);   /* a summary from an earlier power-on, for the app's next connect */
 void ble_send_round(const char *stored);          /* a stored line "S|T|C <dev_ms> <fields>" goes to the app too; T and C are kept for later */
 void ble_say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   /* one message line to the app */
 void ble_state_name(char *out, size_t cap);      /* the state last set with ble_state() */
