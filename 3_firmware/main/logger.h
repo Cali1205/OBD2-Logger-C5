@@ -44,6 +44,8 @@ void net_start(const cfg_t *c, uint32_t epoch);
 /* Ask for an upload attempt now and wait for it to finish (or for the timeout). */
 void net_flush(int timeout_s);
 void net_stop(void);
+void net_scan(void);                             /* the networks in sight go to the app ("wifi ..." lines) */
+const char *net_problem(void);                   /* why the last WiFi attempt failed, "" after a success */
 /* connected network ("" if none), device time of the last complete upload and of the last report jolt took (-1: none yet) */
 void net_status(char *ssid, size_t cap, int64_t *last_upload_ms, int64_t *last_jolt_ms);
 /* the newest point for jolt's live view; sent by the network task while a WLAN is up */

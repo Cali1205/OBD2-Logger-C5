@@ -21,6 +21,9 @@ struct DeviceView: View {
                         Label(st.0, systemImage: st.2).foregroundStyle(st.1)
                         LabeledContent("Voltage pin 16", value: "\(Format.value(s.vbat, decimals: 2)) V")
                         LabeledContent("WiFi", value: s.wifi.isEmpty ? "not connected" : s.wifi)
+                        if s.wifi.isEmpty, let e = s.wifi_err, !e.isEmpty {
+                            Label("Last try: \(e)", systemImage: "wifi.exclamationmark").font(.footnote).foregroundStyle(.orange)
+                        }
                         LabeledContent("Last upload", value: s.upload_s < 0 ? "none since start" : "\(Format.duration(s.upload_s)) ago")
                         if let j = s.jolt_s, j >= 0 { LabeledContent("Last report to jolt", value: "\(Format.duration(j)) ago") }
                         if s.card == false {
