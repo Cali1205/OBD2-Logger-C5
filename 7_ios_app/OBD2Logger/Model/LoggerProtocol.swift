@@ -39,6 +39,7 @@ struct LoggerStatus: Codable, Equatable {
     var card: Bool?           // false: no microSD, nothing is stored and settings live in NVS; older firmware leaves it out
     var trip_s: Int?          // seconds the running trip has lasted, -1: none; older firmware leaves it out
     var charge_s: Int?        // the same for a charge
+    var wifi_err: String?     // why the last WiFi attempt failed, "" after a success
 }
 
 /// A trip or a charge the logger closed.
@@ -110,6 +111,15 @@ struct ConfigMeta: Equatable {
     private func fmt(_ d: Double) -> String { d == d.rounded() ? String(Int(d)) : String(d) }
 }
 
+/// A network the logger sees, from "wifi <rssi> <channel> <security> <ssid>".
+struct WifiNetwork: Identifiable, Equatable {
+    let ssid: String
+    var rssi: Int
+    var channel: Int
+    var security: String
+    var id: String { ssid }
+}
+
 enum LoggerMessage: Equatable {
     case hello(firmware: String, name: String)
     case status(LoggerStatus)
@@ -125,6 +135,8 @@ enum LoggerMessage: Equatable {
     case miss([String: String])  // value → none | refused | txfail, "-dropped" once the logger stops asking
     case sniffLost(Int)          // frames the logger could not pass on so far
     case sniffOff(String)        // sniffing ended without the app asking; the reason
+    case wifi(WifiNetwork)
+    case wifiEnd
     case unknown(String)
 
     static func parse(_ line: String) -> LoggerMessage {
@@ -164,6 +176,11 @@ enum LoggerMessage: Equatable {
                 if let eq = part.firstIndex(of: "=") { m[String(part[..<eq])] = String(part[part.index(after: eq)...]) }
             }
             return .miss(m)
+        case "wifi":
+            let p = rest.split(separator: " ", maxSplits: 3).map(String.init)   // the name may contain spaces
+            guard p.count == 4, let rssi = Int(p[0]), let ch = Int(p[1]) else { return .unknown(line) }
+            return .wifi(WifiNetwork(ssid: p[3], rssi: rssi, channel: ch, security: p[2]))
+        case "wifi-end": return .wifiEnd
         case "ok": return .ok(rest)
         case "err": return .err(rest)
         default: return .unknown(line)

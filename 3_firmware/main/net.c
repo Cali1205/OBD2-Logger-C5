@@ -1,6 +1,7 @@
 /* WLAN (home network or phone hotspot, whichever known one is in range) and the upload to InfluxDB 3.
  * Real time comes from the Date header of the server's answers - no SNTP, the device clock is never set. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include "esp_crt_bundle.h"
@@ -27,6 +28,9 @@ static volatile bool stopping, wifi_up;
 static int64_t last_sync_dev = -1;
 static char cur_ssid[33];
 static int64_t last_ok_ms = -1;
+static volatile bool scan_asked;
+static volatile uint8_t last_reason;          /* why the last connection dropped or failed */
+static char problem[80];                       /* the last failed attempt, for the app; empty after a success */
 
 /* the newest point for jolt, handed over by the main task */
 typedef struct { bool fresh, has_speed, has_temp, charging; int64_t dev_ms; double lat, lon, soc, speed, temp; } report_t;
@@ -37,8 +41,11 @@ static int64_t last_report_ms = -1;
 
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
-    (void)arg; (void)data;
-    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) { xEventGroupClearBits(eg, BIT_IP); xEventGroupSetBits(eg, BIT_DOWN); }
+    (void)arg;
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        last_reason = ((wifi_event_sta_disconnected_t *)data)->reason;
+        xEventGroupClearBits(eg, BIT_IP); xEventGroupSetBits(eg, BIT_DOWN);
+    }
     else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) { xEventGroupClearBits(eg, BIT_DOWN); xEventGroupSetBits(eg, BIT_IP); }
 }
 
@@ -49,29 +56,93 @@ static void wifi_off(void)
     xEventGroupClearBits(eg, BIT_IP);
 }
 
+/* every network in sight, both bands; the caller frees the list */
+static wifi_ap_record_t *scan(uint16_t *n)
+{
+    *n = 0;
+    if (!wifi_up) { if (esp_wifi_start() != ESP_OK) return NULL; wifi_up = true; }
+    if (esp_wifi_scan_start(NULL, true) != ESP_OK || esp_wifi_scan_get_ap_num(n) != ESP_OK || !*n) { *n = 0; return NULL; }
+    wifi_ap_record_t *recs = calloc(*n, sizeof *recs);
+    if (!recs) { esp_wifi_clear_ap_list(); *n = 0; return NULL; }
+    if (esp_wifi_scan_get_ap_records(n, recs) != ESP_OK) *n = 0;
+    return recs;
+}
+
+static const char *auth_name(wifi_auth_mode_t a)
+{
+    switch (a) {
+    case WIFI_AUTH_OPEN: return "open";
+    case WIFI_AUTH_WEP: return "wep";
+    case WIFI_AUTH_WPA3_PSK: return "wpa3";
+    case WIFI_AUTH_WPA2_WPA3_PSK: return "wpa2/3";
+    case WIFI_AUTH_WPA2_ENTERPRISE: case WIFI_AUTH_WPA3_ENTERPRISE: case WIFI_AUTH_WPA2_WPA3_ENTERPRISE: return "enterprise";
+    default: return "wpa2";
+    }
+}
+
+static const char *reason_text(uint8_t r)
+{
+    switch (r) {
+    case 0: return "no IP address from the network";
+    case WIFI_REASON_AUTH_EXPIRE: case WIFI_REASON_MIC_FAILURE: case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_AUTH_FAIL: case WIFI_REASON_HANDSHAKE_TIMEOUT: return "password wrong?";
+    case WIFI_REASON_NO_AP_FOUND: return "not found";
+    case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY: case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD: return "security type not supported";
+    case WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD: return "signal too weak";
+    default: return "refused";
+    }
+}
+
+/* the app asked which networks the logger sees: "wifi <rssi> <channel> <security> <ssid>" each, then "wifi-end <count>" */
+static void scan_report(void)
+{
+    uint16_t n;
+    wifi_ap_record_t *recs = scan(&n);
+    unsigned shown = 0;
+    for (uint16_t i = 0; i < n; i++) {
+        const char *ssid = (const char *)recs[i].ssid;
+        bool ok = ssid[0];
+        for (const char *c = ssid; *c; c++) if ((unsigned char)*c < 0x20) ok = false;   /* one line each */
+        if (!ok) continue;
+        ble_say("wifi %d %u %s %s", recs[i].rssi, recs[i].primary, auth_name(recs[i].authmode), ssid);
+        shown++;
+    }
+    free(recs);
+    ble_say("wifi-end %u", shown);
+    if (!(xEventGroupGetBits(eg) & BIT_IP)) wifi_off();
+}
+
 static bool connect_known(void)
 {
     if (xEventGroupGetBits(eg) & BIT_IP) return true;
-    if (!wifi_up) { if (esp_wifi_start() != ESP_OK) return false; wifi_up = true; }
-    if (esp_wifi_scan_start(NULL, true) != ESP_OK) { wifi_off(); return false; }
-    static wifi_ap_record_t recs[24];
-    uint16_t n = sizeof recs / sizeof recs[0];
-    if (esp_wifi_scan_get_ap_records(&n, recs) != ESP_OK) n = 0;
+    uint16_t n;
+    wifi_ap_record_t *recs = scan(&n);
+    if (!wifi_up) return false;
     int pick = -1, best = -1000;
     for (int r = 0; r < n; r++) {
         for (int k = 0; k < CFG_WIFI_MAX; k++) {
             if (cfg->wifi_ssid[k][0] && !strcmp((const char *)recs[r].ssid, cfg->wifi_ssid[k]) && recs[r].rssi > best) { best = recs[r].rssi; pick = k; }
         }
     }
-    if (pick < 0) { wifi_off(); return false; }
+    free(recs);
+    if (pick < 0) {
+        snprintf(problem, sizeof problem, "none of the known WiFis in sight (%u networks seen)", (unsigned)n);
+        wifi_off(); return false;
+    }
     wifi_config_t wc = { 0 };
     strlcpy((char *)wc.sta.ssid, cfg->wifi_ssid[pick], sizeof wc.sta.ssid);
     strlcpy((char *)wc.sta.password, cfg->wifi_pass[pick], sizeof wc.sta.password);
     esp_wifi_set_config(WIFI_IF_STA, &wc);
     xEventGroupClearBits(eg, BIT_DOWN);
+    last_reason = 0;
     if (esp_wifi_connect() != ESP_OK) { wifi_off(); return false; }
     EventBits_t b = xEventGroupWaitBits(eg, BIT_IP | BIT_DOWN, pdFALSE, pdFALSE, pdMS_TO_TICKS(15000));
-    if (!(b & BIT_IP)) { ESP_LOGW(TAG, "%s in range, but no connection", cfg->wifi_ssid[pick]); wifi_off(); return false; }
+    if (!(b & BIT_IP)) {
+        ESP_LOGW(TAG, "%s in range, but no connection (reason %u)", cfg->wifi_ssid[pick], last_reason);
+        snprintf(problem, sizeof problem, "%s: %s", cfg->wifi_ssid[pick], reason_text(last_reason));
+        wifi_off(); return false;
+    }
+    problem[0] = 0;
     ESP_LOGI(TAG, "connected to %s", cfg->wifi_ssid[pick]);
     strlcpy(cur_ssid, cfg->wifi_ssid[pick], sizeof cur_ssid);
     return true;
@@ -202,9 +273,10 @@ static void net_task(void *arg)
     while (!stopping) {
         int64_t wait = next_upload - dev_ms();
         if (jolt_on() && wait > cfg->jolt_every_s * 1000LL) wait = cfg->jolt_every_s * 1000LL;
-        bool asked = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait > 0 ? wait : 0)) > 0;
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait > 0 ? wait : 0));
         if (stopping) break;
-        if (asked || dev_ms() >= next_upload) {
+        if (scan_asked) { scan_asked = false; scan_report(); }
+        if (req_gen != done_gen || dev_ms() >= next_upload) {
             uint32_t gen = req_gen;
             run_once();
             done_gen = gen;
@@ -230,6 +302,9 @@ void net_start(const cfg_t *c, uint32_t ep)
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL);
     esp_wifi_set_storage(WIFI_STORAGE_RAM);
     esp_wifi_set_mode(WIFI_MODE_STA);
+#if CONFIG_SOC_WIFI_SUPPORT_5G
+    esp_wifi_set_band_mode(WIFI_BAND_MODE_AUTO);          /* phone hotspots often send on 5 GHz only */
+#endif
     xTaskCreate(net_task, "net", 8192, NULL, 4, &task);
 }
 
@@ -248,6 +323,15 @@ void net_stop(void)
     xTaskNotifyGive(task);
     for (int i = 0; i < 100 && task; i++) vTaskDelay(pdMS_TO_TICKS(100));
 }
+
+void net_scan(void)
+{
+    if (!task) { ble_say("wifi-end 0"); return; }
+    scan_asked = true;
+    xTaskNotifyGive(task);
+}
+
+const char *net_problem(void) { return problem; }
 
 void net_status(char *ssid, size_t cap, int64_t *last_upload_ms, int64_t *last_jolt_ms)
 {

@@ -53,6 +53,8 @@ final class LoggerLink: NSObject {
     private(set) var configLoading = false
     private(set) var configUnsaved = false
     private(set) var replies: [String] = []          // ok/err lines of the last config action
+    private(set) var networks: [WifiNetwork] = []    // what the logger saw on its last WiFi search, strongest first
+    private(set) var searchingWifi = false
     private(set) var otaProgress: Double?
     private(set) var otaMessage: String?
     private(set) var log: [String] = []
@@ -124,6 +126,12 @@ final class LoggerLink: NSObject {
     }
 
     func refreshStatus() { send("status") }
+
+    func searchWifi() {
+        guard phase == .ready else { return }
+        networks = []; searchingWifi = true
+        send("wifi scan")
+    }
     func uploadNow() { send("upload") }
     func reboot() { send("reboot") }
 
@@ -212,6 +220,13 @@ final class LoggerLink: NSObject {
                 summaries.sort { $0.received > $1.received }
                 DataLog.keep(line, arrived: now)
             }
+        case .wifi(let n):
+            // one name on 2.4 and 5 GHz or from several access points: keep the strongest
+            if let i = networks.firstIndex(where: { $0.ssid == n.ssid }) { if n.rssi > networks[i].rssi { networks[i] = n } }
+            else { networks.append(n) }
+            networks.sort { $0.rssi > $1.rssi }
+        case .wifiEnd:
+            searchingWifi = false
         case .miss(let m):
             missing.merge(m) { $1 }
         case .meta(let m):
@@ -247,6 +262,8 @@ final class LoggerLink: NSObject {
                 otaMessage = "Fehler: " + text.dropFirst(4)
             } else if text.hasPrefix("sniff") {
                 sniffer.end(reason: String(text.dropFirst(6)))
+            } else if text == "unknown command" && searchingWifi {
+                searchingWifi = false             // firmware without the WiFi search
             } else {
                 replies.append("err " + text)
             }

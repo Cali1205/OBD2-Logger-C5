@@ -21,6 +21,9 @@ checked on the PC (`pc_check/`, 21 checks). The app has not run against a real l
 - **Settings:** every line of `CONFIG.TXT`. Type and allowed range come from the logger, the app checks
   before sending. Passwords, tokens and the PIN are never shown, only "set". Saving writes the card
   (comments stay, old version as `CONFIG.BAK`; without a card the logger's flash), then the logger restarts.
+  The magnifier next to a WiFi name lets the logger search and lists the networks it sees; picking one copies
+  the name exactly (an iPhone hotspot only shows while Settings › Personal Hotspot is open). The Logger tab
+  says why the last WiFi attempt failed.
 - **Logger:** state (reading, resting, bench mode …), WiFi, last upload, files waiting, "Upload now",
   restart, **firmware update over Bluetooth** and the latest messages for troubleshooting. "Check GitHub for a
   newer version" reads the release `firmware-latest` (built by `.github/workflows/firmware.yml`, its title is

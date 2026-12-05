@@ -27,9 +27,9 @@ default: check(false, "live parsed")
 }
 check(LoggerMessage.parse("hello 1.2.0 My Logger") == .hello(firmware: "1.2.0", name: "My Logger"), "name with a space")
 
-let st = #"status {"state":"active","vbat":14.21,"pending":true,"wifi":"At \"Home\"","upload_s":-1,"uptime_s":5321,"rounds":118,"fw":"1.2.0","heap":81234,"pairing":false,"vehicle":"idbuzz","card":false,"trip_s":125,"charge_s":-1}"#
+let st = #"status {"state":"active","vbat":14.21,"pending":true,"wifi":"At \"Home\"","upload_s":-1,"uptime_s":5321,"rounds":118,"fw":"1.2.0","heap":81234,"pairing":false,"vehicle":"idbuzz","card":false,"trip_s":125,"charge_s":-1,"wifi_err":"Home: password wrong?"}"#
 if case .status(let s) = LoggerMessage.parse(st) {
-    check(s.state == "active" && s.wifi == "At \"Home\"" && s.upload_s == -1 && s.pending && s.card == false && s.trip_s == 125 && s.charge_s == -1, "status JSON")
+    check(s.state == "active" && s.wifi == "At \"Home\"" && s.upload_s == -1 && s.pending && s.card == false && s.trip_s == 125 && s.charge_s == -1 && s.wifi_err == "Home: password wrong?", "status JSON")
 } else { check(false, "status parsed") }
 
 let meta = LoggerMessage.parse("meta v_awake real 6 16 0")
@@ -38,6 +38,8 @@ check(LoggerMessage.parse("cfg wifi1_pass=a=b") == .cfg(key: "wifi1_pass", value
 check(LoggerMessage.parse("cfg-end unsaved") == .cfgEnd(saved: false) && LoggerMessage.parse("cfg-end saved") == .cfgEnd(saved: true), "cfg-end")
 check(LoggerMessage.parse("ota at 40960") == .otaAt(40960), "ota progress")
 check(LoggerMessage.parse("err set interval_s value not allowed") == .err("set interval_s value not allowed"), "err")
+check(LoggerMessage.parse("wifi -61 149 wpa2/3 Rainer’s iPhone") == .wifi(WifiNetwork(ssid: "Rainer’s iPhone", rssi: -61, channel: 149, security: "wpa2/3")), "wifi line, name with spaces")
+check(LoggerMessage.parse("wifi-end 7") == .wifiEnd && LoggerMessage.parse("wifi x") == .unknown("wifi x"), "wifi-end, broken wifi line")
 check(LoggerMessage.parse("status {broken") == .unknown("status {broken"), "broken JSON is unknown, not a crash")
 
 // validation mirrors core.c cfg_set

@@ -37,6 +37,12 @@ final class ProtocolTests: XCTestCase {
         XCTAssertNotNil(m.problem(with: "abc"))
     }
 
+    func testWifiSearchLines() {
+        XCTAssertEqual(LoggerMessage.parse("wifi -61 149 wpa2/3 Rainer’s iPhone"),
+                       .wifi(WifiNetwork(ssid: "Rainer’s iPhone", rssi: -61, channel: 149, security: "wpa2/3")))
+        XCTAssertEqual(LoggerMessage.parse("wifi-end 3"), .wifiEnd)
+    }
+
     func testOtaWindow() {
         var p = OtaPacer(image: Data(count: 20000), window: 8192)
         var sent = 0

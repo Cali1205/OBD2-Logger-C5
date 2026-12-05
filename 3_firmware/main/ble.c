@@ -124,21 +124,22 @@ static int64_t trip_ms = -1, charge_ms = -1;     /* start of the running trip/ch
 
 static void send_status(void)
 {
-    char ssid[33], ssid_j[80];
+    char ssid[33], ssid_j[80], problem_j[180];
     int64_t up_ms, jolt_ms;
     net_status(ssid, sizeof ssid, &up_ms, &jolt_ms);
     json_str(ssid_j, sizeof ssid_j, ssid);
+    json_str(problem_j, sizeof problem_j, net_problem());
     int64_t now = dev_ms();
     tx_line("status {\"state\":\"%s\",\"vbat\":%.2f,\"pending\":%s,\"wifi\":\"%s\",\"upload_s\":%lld,\"jolt_s\":%lld,"
             "\"uptime_s\":%lld,\"rounds\":%lu,\"fw\":\"%s\",\"heap\":%lu,\"pairing\":%s,\"vehicle\":\"%s\",\"card\":%s,"
-            "\"trip_s\":%lld,\"charge_s\":%lld}",
+            "\"trip_s\":%lld,\"charge_s\":%lld,\"wifi_err\":\"%s\"}",
             state_name, vbat_last, storage_pending() ? "true" : "false", ssid_j,
             up_ms < 0 ? -1LL : (long long)((now - up_ms) / 1000), jolt_ms < 0 ? -1LL : (long long)((now - jolt_ms) / 1000),
             (long long)(now / 1000), (unsigned long)rounds,
             esp_app_get_description()->version, (unsigned long)esp_get_free_heap_size(),
             esp_timer_get_time() < pair_until_us ? "true" : "false", active->vehicle,
             storage_has_card() ? "true" : "false",
-            trip_ms < 0 ? -1LL : (long long)((now - trip_ms) / 1000), charge_ms < 0 ? -1LL : (long long)((now - charge_ms) / 1000));
+            trip_ms < 0 ? -1LL : (long long)((now - trip_ms) / 1000), charge_ms < 0 ? -1LL : (long long)((now - charge_ms) / 1000), problem_j);
 }
 
 static const char *type_name(cf_type_t t) { return t == CF_STR ? "str" : t == CF_INT ? "int" : "real"; }
@@ -236,6 +237,7 @@ static void run_cmd(char *s)
         if (storage_save_config(&staged)) { saved = staged; saved_valid = true; staged_valid = false; tx_line("ok save restart to apply"); }
         else tx_line("err save card not writable");
     }
+    else if (!strcmp(s, "wifi scan")) net_scan();
     else if (!strcmp(s, "upload")) {
         tx_line("ok upload started");
         net_flush(60);

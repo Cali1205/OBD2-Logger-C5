@@ -83,6 +83,7 @@ struct ConfigView: View {
 struct ConfigRow: View {
     let entry: ConfigEntry
     @Binding var text: String
+    @State private var pickWifi = false
 
     var body: some View {
         let l = ConfigCatalog.label(entry.meta.key)
@@ -91,11 +92,19 @@ struct ConfigRow: View {
                 Toggle(l.title, isOn: Binding(get: { text == "1" }, set: { text = $0 ? "1" : "0" }))
             } else {
                 LabeledContent(l.title) {
-                    field(l)
-                        .multilineTextAlignment(.trailing)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
+                    HStack {
+                        field(l)
+                            .multilineTextAlignment(.trailing)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                        if entry.meta.key.hasSuffix("_ssid") {
+                            Button { pickWifi = true } label: { Image(systemName: "magnifyingglass") }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Search for networks")
+                        }
+                    }
                 }
+                .sheet(isPresented: $pickWifi) { WifiPicker { text = $0 } }
             }
             if let p = entry.meta.problem(with: text), !(entry.meta.secret && text.isEmpty) {
                 Text(p).font(.caption).foregroundStyle(.red)
@@ -118,6 +127,50 @@ struct ConfigRow: View {
                 .keyboardType(entry.meta.key.contains("url") ? .URL : .default)
             }
         }
+    }
+}
+
+/// The networks the logger itself sees; picking one takes its name exactly as it is sent.
+struct WifiPicker: View {
+    @Environment(LoggerLink.self) private var link
+    @Environment(\.dismiss) private var dismiss
+    let onPick: (String) -> Void
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(link.networks) { n in
+                        Button { onPick(n.ssid); dismiss() } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(n.ssid).foregroundStyle(.primary)
+                                    Text("\(n.channel > 14 ? "5 GHz" : "2.4 GHz") · \(n.security == "enterprise" ? "enterprise, not supported" : n.security)")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "wifi", variableValue: min(max(Double(n.rssi + 90) / 50, 0), 1))
+                                    .accessibilityLabel("Signal \(n.rssi) dBm")
+                            }
+                        }
+                    }
+                    if link.searchingWifi { HStack { ProgressView(); Text("The logger is searching …") } }
+                    else if link.networks.isEmpty { Text(link.phase == .ready ? "No networks found" : "Not connected to the logger") }
+                } footer: {
+                    Text("These are the networks the logger sees, not this iPhone. An iPhone hotspot only shows while Settings › Personal Hotspot is open on that iPhone, so keep it open and search again. Picking a network copies its name exactly, including a ’ that the keyboard would type as '.")
+                }
+            }
+            .navigationTitle("Networks in sight")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Search again") { link.searchWifi() }.disabled(link.searchingWifi || link.phase != .ready)
+                }
+            }
+            .task { link.searchWifi() }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 

@@ -37,6 +37,7 @@ to the end of the line. One write to RX may contain several commands, separated 
 | `discard` | `ok discard` (drop pending changes) |
 | `save` | `ok save restart to apply`, `ok save nothing changed` or `err save …` |
 | `upload` | `ok upload started`, after the attempt `status …` |
+| `wifi scan` | `wifi <rssi> <channel> <security> <ssid>` per network the logger sees (both bands), then `wifi-end <count>` |
 | `reboot` | `ok reboot`, then the logger disconnects |
 | `ota begin <bytes> <sha256>` | `ok ota ready <window>` or `err ota <reason>` |
 | `ota cancel` | `ok ota cancel` |
@@ -95,6 +96,8 @@ sniff off car asleep
   logger's flash (NVS) instead of `CONFIG.TXT`.
 - `status.upload_s`: seconds since the last complete upload, `-1` = none since the start.
   `status.jolt_s` likewise for the last live report jolt accepted.
+- `status.wifi_err`: why the last WiFi attempt failed (`<ssid>: password wrong?`, `none of the known WiFis
+  in sight …`), empty after a success.
 - `status.trip_s` / `status.charge_s`: seconds the running trip or charge has lasted, `-1` = none. The
   status is sent again whenever one starts or ends.
 - `meta <key> <str|int|real> <min> <max> <secret 0|1>`: for `str`, `max` is the maximum length and `min 1`
