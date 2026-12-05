@@ -9,6 +9,7 @@
  * Readings go to the card as text lines with the device clock; trips and charges are summarised
  * when they end. Whenever a known WLAN is in range the files are uploaded to InfluxDB 3. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "esp_attr.h"
 #include "esp_log.h"
@@ -50,11 +51,49 @@ static uint32_t next_epoch(void)
 
 static void go_to_sleep(sess_t *s) __attribute__((noreturn));
 
+/* A logger on a USB socket loses its supply with the car, before it can close a running trip. So the
+ * trip is copied to NVS every half minute ("<epoch> T|C <start_ms> <fields>"), and the next start closes it. */
+static void keep_open(const sess_t *s)
+{
+    static char v[sizeof sline + 8];
+    static int64_t last, kept_start; static bool kept;
+    size_t n = s ? sess_peek(s, v + 4, sizeof v - 4) : 0;
+    int64_t start = s && s->charge.active ? s->charge.start_ms : s ? s->trip.start_ms : -1;
+    if (!n && !kept) return;
+    if (n && kept && start == kept_start && dev_ms() - last < 30000) return;   /* a new trip is written at once */
+    nvs_handle_t h;
+    if (nvs_open("logger", NVS_READWRITE, &h) != ESP_OK) return;
+    if (n) { snprintf(v, 5, "%03X", (unsigned)rtc.epoch); v[3] = ' '; nvs_set_str(h, "open", v); }
+    else nvs_erase_key(h, "open");
+    nvs_commit(h); nvs_close(h);
+    kept = n; last = dev_ms(); kept_start = start;
+}
+
+static void close_left_open(void)
+{
+    static char v[sizeof sline + 8];
+    size_t len = sizeof v; nvs_handle_t h;
+    if (nvs_open("logger", NVS_READWRITE, &h) != ESP_OK) return;
+    if (nvs_get_str(h, "open", v, &len) == ESP_OK) {
+        uint32_t e = (uint32_t)strtoul(v, NULL, 16);
+        if (len > 7 && v[3] == ' ' && (v[4] == 'T' || v[4] == 'C') && v[5] == ' ') {
+            ESP_LOGW(TAG, "the supply went away during a %s - closed now", v[4] == 'T' ? "trip" : "charge");
+            storage_set_epoch(e);                /* into that power-on's file, whose clock it uses */
+            storage_append(v + 4);
+            storage_rotate();
+            ble_keep(e, v + 4);
+        }
+        nvs_erase_key(h, "open"); nvs_commit(h);
+    }
+    nvs_close(h);
+}
+
 /* a running trip or charge ends here: summary to the card and to the app */
 static void close_sessions(sess_t *s)
 {
     if (!s) return;
     while (sess_flush(s, sline, sizeof sline)) { storage_append(sline); ble_send_round(sline); }
+    keep_open(s);
     ble_session(-1, -1);
 }
 
@@ -213,6 +252,7 @@ static void active(bool usb)
             size_t n;
             while ((n = sess_feed(&sess, &x, sline, sizeof sline))) { storage_append(sline); ble_send_round(sline); ESP_LOGI(TAG, "%s", sline); }
             ble_session(sess.trip.active ? sess.trip.start_ms : -1, sess.charge.active ? sess.charge.start_ms : -1);
+            keep_open(&sess);
         }
         silent = answered ? 0 : silent + 1;
         if (sess_busy(&sess, dev_ms())) last_busy = dev_ms();
@@ -345,6 +385,7 @@ void app_main(void)
     }
     if (!storage_load_config(&cfg)) ESP_LOGW(TAG, "no settings yet - defaults, no upload");
     rtc.v_awake = (float)cfg.v_awake; rtc.sleep_check_s = cfg.sleep_check_s; rtc.pending_retry_s = cfg.pending_retry_s;
+    close_left_open();
     storage_set_epoch(rtc.epoch);
     net_start(&cfg, rtc.epoch);
     if (cfg.ble) {

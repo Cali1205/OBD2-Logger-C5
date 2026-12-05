@@ -457,6 +457,13 @@ size_t sess_flush(sess_t *s, char *out, size_t cap)
     return 0;
 }
 
+size_t sess_peek(const sess_t *s, char *out, size_t cap)
+{
+    if (s->charge.active && charge_worth(&s->charge)) return acc_line(&s->charge, 'C', out, cap);
+    if (s->trip.active && trip_worth(&s->trip)) return acc_line(&s->trip, 'T', out, cap);
+    return 0;
+}
+
 bool sess_busy(const sess_t *s, int64_t now)
 {
     if (s->charge.active && now - s->charge.last_active_ms <= CHARGE_END_MS) return true;

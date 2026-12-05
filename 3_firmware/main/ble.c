@@ -163,7 +163,7 @@ static void send_config(void)
  * card and with the phone out of range when they ended. Slot "sN" holds "<epoch> T|C <start_ms> <fields>". */
 #define KEPT 8
 
-static void keep_summary(const char *stored)
+static void keep_summary(uint32_t epoch, const char *stored)
 {
     nvs_handle_t h; uint8_t next = 0; char key[4];
     if (nvs_open("sums", NVS_READWRITE, &h) != ESP_OK) return;
@@ -171,13 +171,15 @@ static void keep_summary(const char *stored)
     snprintf(key, sizeof key, "s%u", (unsigned)(next % KEPT));
     char *v = malloc(strlen(stored) + 8);
     if (v) {
-        sprintf(v, "%03X %s", (unsigned)boot_epoch, stored);
+        sprintf(v, "%03X %s", (unsigned)(epoch & 0xFFF), stored);
         if (nvs_set_str(h, key, v) == ESP_OK) nvs_set_u8(h, "next", (uint8_t)((next + 1) % KEPT));
         nvs_commit(h);
         free(v);
     }
     nvs_close(h);
 }
+
+void ble_keep(uint32_t epoch, const char *stored) { keep_summary(epoch, stored); }
 
 /* oldest first; "ago_s" tells the app when it began, which only this power-on's clock can say */
 static void replay_summaries(void)
@@ -509,7 +511,7 @@ void ble_send_round(const char *stored)
     if (!stored[0] || stored[1] != ' ') return;
     const char *word = stored[0] == 'S' ? "live" : stored[0] == 'T' ? "trip" : stored[0] == 'C' ? "charge" : NULL;
     if (!word) return;
-    if (stored[0] != 'S') keep_summary(stored);
+    if (stored[0] != 'S') keep_summary(boot_epoch, stored);
     if (!running) return;
     if (stored[0] == 'S') {
         rounds++;

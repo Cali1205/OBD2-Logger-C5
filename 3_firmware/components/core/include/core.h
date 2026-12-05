@@ -126,6 +126,8 @@ void sess_init(sess_t *s, int trip_gap_s);
 size_t sess_feed(sess_t *s, const sample_t *x, char *out, size_t cap);
 /* The car goes to sleep: close whatever is open. Call until it returns 0. */
 size_t sess_flush(sess_t *s, char *out, size_t cap);
+/* The running trip or charge as sess_flush would close it now, without closing it; 0 if none. */
+size_t sess_peek(const sess_t *s, char *out, size_t cap);
 bool sess_busy(const sess_t *s, int64_t now_ms);   /* driving or charging right now */
 
 /* Stored line "S|T|C <dev_ms> <fields>" -> line protocol "<table>,vehicle=<v> <fields> <utc_ms>".
