@@ -13,6 +13,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
+#include "lwip/sockets.h"
 #include "logger.h"
 
 static const char *TAG = "net";
@@ -61,7 +62,9 @@ static wifi_ap_record_t *scan(uint16_t *n)
 {
     *n = 0;
     if (!wifi_up) { if (esp_wifi_start() != ESP_OK) return NULL; wifi_up = true; }
+    int64_t t0 = dev_ms();
     if (esp_wifi_scan_start(NULL, true) != ESP_OK || esp_wifi_scan_get_ap_num(n) != ESP_OK || !*n) { *n = 0; return NULL; }
+    ESP_LOGI(TAG, "scan: %u networks in %lld ms", (unsigned)*n, (long long)(dev_ms() - t0));
     wifi_ap_record_t *recs = calloc(*n, sizeof *recs);
     if (!recs) { esp_wifi_clear_ap_list(); *n = 0; return NULL; }
     if (esp_wifi_scan_get_ap_records(n, recs) != ESP_OK) *n = 0;
@@ -127,6 +130,7 @@ static bool connect_known(void)
     free(recs);
     if (pick < 0) {
         snprintf(problem, sizeof problem, "none of the known WiFis in sight (%u networks seen)", (unsigned)n);
+        ESP_LOGW(TAG, "%s", problem);
         wifi_off(); return false;
     }
     wifi_config_t wc = { 0 };
@@ -215,7 +219,9 @@ static bool jolt_on(void) { return cfg->jolt_url[0] && cfg->jolt_token[0] && !jo
 
 static void run_once(void)
 {
-    if (!cfg->wifi_ssid[0][0] || (!cfg->influx_url[0] && !jolt_on())) return;
+    bool any = false;                                   /* network 1 may be empty while 3 is set */
+    for (int k = 0; k < CFG_WIFI_MAX; k++) any = any || cfg->wifi_ssid[k][0];
+    if (!any || (!cfg->influx_url[0] && !jolt_on())) return;
     if (!connect_known() || !cfg->influx_url[0]) return;
     static char url[200];
     snprintf(url, sizeof url, "%s/health", cfg->influx_url);
@@ -266,6 +272,24 @@ void net_report(const sample_t *x, bool charging)
     portEXIT_CRITICAL(&rep_mux);
 }
 
+/* An iPhone hotspot lets a silent client go after about a minute (seen on the bench): one empty UDP
+ * packet to the gateway every 15 s keeps it in. */
+#define KEEPALIVE_MS 15000
+static void keepalive(void)
+{
+    static int64_t last;
+    if (!(xEventGroupGetBits(eg) & BIT_IP) || dev_ms() - last < KEEPALIVE_MS) return;
+    last = dev_ms();
+    esp_netif_ip_info_t ip;
+    esp_netif_t *nif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (!nif || esp_netif_get_ip_info(nif, &ip) != ESP_OK || !ip.gw.addr) return;
+    int s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s < 0) return;
+    struct sockaddr_in to = { .sin_family = AF_INET, .sin_port = htons(9), .sin_addr.s_addr = ip.gw.addr };   /* "discard" */
+    sendto(s, "", 0, 0, (struct sockaddr *)&to, sizeof to);
+    close(s);
+}
+
 static void net_task(void *arg)
 {
     (void)arg;
@@ -273,6 +297,7 @@ static void net_task(void *arg)
     while (!stopping) {
         int64_t wait = next_upload - dev_ms();
         if (jolt_on() && wait > cfg->jolt_every_s * 1000LL) wait = cfg->jolt_every_s * 1000LL;
+        if ((xEventGroupGetBits(eg) & BIT_IP) && wait > KEEPALIVE_MS) wait = KEEPALIVE_MS;
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait > 0 ? wait : 0));
         if (stopping) break;
         if (scan_asked) { scan_asked = false; scan_report(); }
@@ -283,6 +308,7 @@ static void net_task(void *arg)
             next_upload = dev_ms() + cfg->upload_every_s * 1000LL;
         }
         report_once();
+        keepalive();
     }
     wifi_off();
     task = NULL;

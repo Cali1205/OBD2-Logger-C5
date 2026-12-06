@@ -157,7 +157,7 @@ struct WifiPicker: View {
                     if link.searchingWifi { HStack { ProgressView(); Text("The logger is searching …") } }
                     else if link.networks.isEmpty { Text(link.phase == .ready ? "No networks found" : "Not connected to the logger") }
                 } footer: {
-                    Text("These are the networks the logger sees, not this iPhone. An iPhone hotspot only shows while Settings › Personal Hotspot is open on that iPhone, so keep it open and search again. Picking a network copies its name exactly, including a ’ that the keyboard would type as '.")
+                    Text("These are the networks the logger sees, not this iPhone. An iPhone hotspot only shows while Settings › Personal Hotspot is open on that iPhone, so keep it open and search again. Turn on Maximize Compatibility there: on 5 GHz the logger loses an iPhone hotspot seconds after joining. Picking a network copies its name exactly, including a ’ that the keyboard would type as '.")
                 }
             }
             .navigationTitle("Networks in sight")
