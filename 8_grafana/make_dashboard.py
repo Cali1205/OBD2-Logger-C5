@@ -1,0 +1,176 @@
+"""Writes obd2logger.json, the Grafana dashboard for the logger's InfluxDB 3 data (SQL data source).
+
+Tables the logger writes (see 3_firmware/components/core/core.c, line_to_lp):
+  signals  one row per read round, tag vehicle, fields as named in profile_meb.c plus soc_pct, power_kw, vbat_v
+  trips    one row per trip (time = start)
+  charges  one row per charge (time = start)
+Run: python make_dashboard.py
+"""
+import json
+import pathlib
+
+DS = {"type": "influxdb", "uid": "${ds}"}
+WHERE = "$__timeFilter(time) AND vehicle = '${vehicle}'"
+
+
+def target(sql, ref="A"):
+    return {"refId": ref, "datasource": DS, "rawQuery": True, "rawSql": sql, "format": "table"}
+
+
+def unit_override(field, unit, decimals=None, name=None):
+    props = [{"id": "unit", "value": unit}]
+    if decimals is not None:
+        props.append({"id": "decimals", "value": decimals})
+    if name:
+        props.append({"id": "displayName", "value": name})
+    return {"matcher": {"id": "byName", "options": field}, "properties": props}
+
+
+panels = []
+
+
+def add(panel, x, y, w, h):
+    panel.update(id=len(panels) + 1, gridPos={"x": x, "y": y, "w": w, "h": h}, datasource=DS)
+    panels.append(panel)
+
+
+def series(title, sql, unit, x, y, w=12, h=8, overrides=(), right=()):
+    ov = list(overrides)
+    for f in right:
+        ov.append({"matcher": {"id": "byName", "options": f},
+                   "properties": [{"id": "custom.axisPlacement", "value": "right"}]})
+    add({"type": "timeseries", "title": title, "targets": [target(sql)],
+         "fieldConfig": {"defaults": {"unit": unit, "custom": {"spanNulls": 600000, "lineWidth": 2, "fillOpacity": 8}},
+                         "overrides": ov},
+         "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}},
+        x, y, w, h)
+
+
+def stat(title, sql, overrides, x, y, w, h=4):
+    add({"type": "stat", "title": title, "targets": [target(sql)],
+         "fieldConfig": {"defaults": {"color": {"mode": "fixed", "fixedColor": "text"}}, "overrides": overrides},
+         "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False},
+                     "colorMode": "value", "graphMode": "none", "textMode": "value_and_name",
+                     "justifyMode": "center", "orientation": "vertical"}},
+        x, y, w, h)
+
+
+# ---- the car now: last round in the time range
+stat("Zuletzt gelesen",
+     f"SELECT time, soc_pct, range_km, odometer_km, outside_temp_c, vbat_v FROM signals "
+     f"WHERE {WHERE} AND soc_pct IS NOT NULL ORDER BY time DESC LIMIT 1",
+     [unit_override("soc_pct", "percent", 0, "Ladestand"),
+      unit_override("range_km", "lengthkm", 0, "Reichweite"),
+      unit_override("odometer_km", "lengthkm", 0, "Kilometerstand"),
+      unit_override("outside_temp_c", "celsius", 1, "Außen"),
+      unit_override("vbat_v", "volt", 2, "12 V"),
+      unit_override("time", "dateTimeFromNow", None, "Wann")],
+     0, 0, 14)
+
+# ---- totals over the time range
+stat("Im Zeitraum",
+     f"SELECT count(*) AS fahrten, sum(distance_km) AS km, sum(energy_kwh) AS kwh, "
+     f"sum(energy_kwh) / sum(distance_km) * 100 AS kwh_100 FROM trips WHERE {WHERE}",
+     [unit_override("fahrten", "none", 0, "Fahrten"),
+      unit_override("km", "lengthkm", 0, "Gefahren"),
+      unit_override("kwh", "kwatth", 1, "Verbraucht"),
+      unit_override("kwh_100", "none", 1, "kWh/100 km")],
+     14, 0, 10)
+
+series("Ladestand und Reichweite",
+       f"SELECT $__dateBin(time) AS time, avg(soc_pct) AS \"Ladestand\", avg(range_km) AS \"Reichweite\" "
+       f"FROM signals WHERE {WHERE} GROUP BY 1 ORDER BY 1",
+       "percent", 0, 4,
+       overrides=[unit_override("Reichweite", "lengthkm", 0)], right=["Reichweite"])
+
+series("Leistung und Geschwindigkeit",
+       f"SELECT $__dateBin(time) AS time, avg(power_kw) AS \"Leistung\", avg(speed_kmh) AS \"Geschwindigkeit\" "
+       f"FROM signals WHERE {WHERE} GROUP BY 1 ORDER BY 1",
+       "kwatt", 12, 4,
+       overrides=[unit_override("Geschwindigkeit", "velocitykmh", 0)], right=["Geschwindigkeit"])
+
+series("Temperaturen",
+       f"SELECT $__dateBin(time) AS time, min(batt_temp_min_c) AS \"Akku min\", max(batt_temp_max_c) AS \"Akku max\", "
+       f"avg(outside_temp_c) AS \"Außen\", avg(inside_temp_c) AS \"Innen\" "
+       f"FROM signals WHERE {WHERE} GROUP BY 1 ORDER BY 1",
+       "celsius", 0, 12)
+
+series("12-V-Batterie",
+       f"SELECT $__dateBin(time) AS time, avg(vbat_v) AS \"Spannung (Logger)\", avg(aux12_soc_pct) AS \"Ladestand\" "
+       f"FROM signals WHERE {WHERE} GROUP BY 1 ORDER BY 1",
+       "volt", 12, 12,
+       overrides=[unit_override("Ladestand", "percent", 0)], right=["Ladestand"])
+
+# ---- where the car went
+add({"type": "geomap", "title": "Strecke",
+     "targets": [target(f"SELECT time, gps_lat AS latitude, gps_lon AS longitude, speed_kmh FROM signals "
+                        f"WHERE {WHERE} AND gps_lat IS NOT NULL ORDER BY time LIMIT 20000")],
+     "fieldConfig": {"defaults": {"unit": "velocitykmh", "color": {"mode": "continuous-GrYlRd"}}, "overrides": []},
+     "options": {"view": {"id": "fit", "lat": 51, "lon": 10, "zoom": 6},
+                 "controls": {"showZoom": True, "mouseWheelZoom": True},
+                 "basemap": {"type": "osm-standard", "name": "Karte"},
+                 "layers": [{"type": "route", "name": "Fahrt", "config": {"style": {
+                     "size": {"fixed": 3}, "color": {"field": "speed_kmh", "fixed": "blue"}}},
+                     "location": {"mode": "coords", "latitude": "latitude", "longitude": "longitude"}}]}},
+    0, 20, 24, 12)
+
+
+def table(title, sql, overrides, x, y, w, h):
+    add({"type": "table", "title": title, "targets": [target(sql)],
+         "fieldConfig": {"defaults": {"decimals": 1}, "overrides": overrides},
+         "options": {"showHeader": True, "cellHeight": "sm"}},
+        x, y, w, h)
+
+
+table("Fahrten",
+      f"SELECT time, duration_s, distance_km, energy_kwh, kwh_per_100km, recup_kwh, soc_start, soc_end, "
+      f"CASE WHEN speed_max_kmh >= 255 THEN NULL ELSE speed_max_kmh END AS speed_max_kmh, outside_temp_c "
+      f"FROM trips WHERE {WHERE} ORDER BY time DESC",
+      [unit_override("time", "dateTimeAsLocal", None, "Start"),
+       unit_override("duration_s", "s", 0, "Dauer"),
+       unit_override("distance_km", "lengthkm", 1, "Strecke"),
+       unit_override("energy_kwh", "kwatth", 1, "Energie"),
+       unit_override("kwh_per_100km", "none", 1, "kWh/100 km"),
+       unit_override("recup_kwh", "kwatth", 1, "Rekuperiert"),
+       unit_override("soc_start", "percent", 0, "SoC Start"),
+       unit_override("soc_end", "percent", 0, "SoC Ende"),
+       unit_override("speed_max_kmh", "velocitykmh", 0, "v max"),
+       unit_override("outside_temp_c", "celsius", 1, "Außen")],
+      0, 32, 24, 10)
+
+table("Ladevorgänge",
+      f"SELECT time, duration_s, energy_kwh, soc_start, soc_end, power_max_kw, power_avg_kw, "
+      f"CASE WHEN dc = 1 THEN 'DC' ELSE 'AC' END AS art, outside_temp_c "
+      f"FROM charges WHERE {WHERE} ORDER BY time DESC",
+      [unit_override("time", "dateTimeAsLocal", None, "Start"),
+       unit_override("duration_s", "s", 0, "Dauer"),
+       unit_override("energy_kwh", "kwatth", 1, "Geladen"),
+       unit_override("soc_start", "percent", 0, "SoC Start"),
+       unit_override("soc_end", "percent", 0, "SoC Ende"),
+       unit_override("power_max_kw", "kwatt", 1, "Leistung max"),
+       unit_override("power_avg_kw", "kwatt", 1, "Leistung Ø"),
+       unit_override("art", "string", None, "Art"),
+       unit_override("outside_temp_c", "celsius", 1, "Außen")],
+      0, 42, 24, 8)
+
+dashboard = {
+    "uid": "obd2logger",
+    "title": "OBD2 Logger",
+    "tags": ["obd2logger"],
+    "timezone": "browser",
+    "schemaVersion": 41,
+    "time": {"from": "now-7d", "to": "now"},
+    "refresh": "",
+    "templating": {"list": [
+        {"name": "ds", "label": "Datenquelle", "type": "datasource", "query": "influxdb", "regex": ".*car.*|.*OBD2.*"},
+        {"name": "vehicle", "label": "Fahrzeug", "type": "query", "datasource": DS, "refresh": 2,
+         "query": {"refId": "V", "rawSql": "SELECT DISTINCT vehicle FROM signals WHERE time > now() - interval '90 days'",
+                   "rawQuery": True, "format": "table"},
+         "definition": "SELECT DISTINCT vehicle FROM signals"},
+    ]},
+    "panels": panels,
+}
+
+out = pathlib.Path(__file__).with_name("obd2logger.json")
+out.write_text(json.dumps(dashboard, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+print(f"{out.name}: {len(panels)} panels")
