@@ -5,7 +5,9 @@
  *   /sd/LOG/EEESSSSS.LOG    stored lines; EEE = epoch (hex), SSSSS = running number (hex)
  *   /sd/SYNC.CSV            epoch,device_ms,utc_ms - where the device clock met real time
  *   /sd/CURSOR.TXT          how far the oldest file has been uploaded
- * An epoch is one stretch of uninterrupted supply; the device clock restarts with each. */
+ * An epoch is one stretch of uninterrupted supply; the device clock restarts with each.
+ * Without a card the lines wait in RAM for the next upload (about 18 kB, a few minutes of driving);
+ * a sleep or power loss loses what has not gone out. */
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -167,7 +169,23 @@ done:
 
 bool storage_has_card(void) { return card != NULL; }
 
-void storage_set_epoch(uint32_t epoch) { cur_epoch = epoch & 0xFFF; seq_known = false; }
+/* The card is there for a whole power-on or not at all, so the file upload's buffers can hold the
+ * RAM lines when it is not: no memory to spare on this chip (no PSRAM, WLAN and Bluetooth running). */
+#define RAM_BATCH 6000
+static union {
+    struct { char line[LINE_MAX_LEN], batch[BATCH_BYTES + LINE_MAX_LEN + 128]; } f;
+    struct { char lines[LINE_MAX_LEN + BATCH_BYTES + 128], batch[RAM_BATCH]; } r;
+} mem;
+static ring_t ram = { mem.r.lines, sizeof mem.r.lines, 0, 0 };
+static sync_pt_t ram_sync;
+static bool ram_synced;
+
+void storage_set_epoch(uint32_t epoch)
+{
+    cur_epoch = epoch & 0xFFF; seq_known = false;
+    /* RAM lines of another power-on have no clock reference here: a recovered trip only reaches the app */
+    if (!card && mtx) { xSemaphoreTake(mtx, portMAX_DELAY); ring_drop(&ram, ram.gone + ram.len); ram_synced = false; xSemaphoreGive(mtx); }
+}
 
 static bool is_log(const char *n) { size_t l = strlen(n); return l == 12 && !strcasecmp(n + 8, ".LOG"); }
 
@@ -194,7 +212,13 @@ static void find_seq(void)
 
 bool storage_append(const char *line)
 {
-    if (!card) return false;
+    if (!card) {
+        if (!mtx) return false;
+        xSemaphoreTake(mtx, portMAX_DELAY);
+        bool kept = ring_put(&ram, line);
+        xSemaphoreGive(mtx);
+        return kept;
+    }
     bool ok = false;
     xSemaphoreTake(mtx, portMAX_DELAY);
     if (!logf) {
@@ -249,12 +273,18 @@ static int closed_files(char names[][16], int max)
 bool storage_pending(void)
 {
     char names[1][16];                           /* local: the app's status asks from another task */
-    return card && closed_files(names, 1) > 0;
+    return card ? closed_files(names, 1) > 0 : ram.len > 0;
 }
 
 void storage_add_sync(uint32_t epoch, int64_t dev, int64_t utc)
 {
-    if (!card) return;
+    if (!card) {
+        if ((epoch & 0xFFF) != cur_epoch || !mtx) return;
+        xSemaphoreTake(mtx, portMAX_DELAY);
+        ram_sync = (sync_pt_t){ dev, utc }; ram_synced = true;    /* the newest is enough for a few minutes */
+        xSemaphoreGive(mtx);
+        return;
+    }
     FILE *f = fopen(MNT "/SYNC.CSV", "a");
     if (!f) return;
     fprintf(f, "%03X,%lld,%lld\n", (unsigned)(epoch & 0xFFF), (long long)dev, (long long)utc);
@@ -287,14 +317,39 @@ static void rename_ext(const char *name, const char *ext)
     rename(from, to);
 }
 
+/* Sends the RAM lines oldest first. The lock is not held while posting: rounds keep arriving, and a
+ * full buffer may drop lines meanwhile, which ram.gone accounts for. */
+static bool ram_upload(const char *vtag, post_fn post, void *ctx)
+{
+    for (;;) {
+        xSemaphoreTake(mtx, portMAX_DELAY);
+        bool empty = ram.len == 0, synced = ram_synced;
+        uint64_t base = ram.gone;
+        size_t used = 0, bl = 0;
+        while (synced && used < ram.len) {
+            const char *l = ram.buf + used;
+            size_t ll = (size_t)((const char *)memchr(l, '\n', ram.len - used) - l);
+            if (bl && bl + ll + 128 > RAM_BATCH) break;         /* 128: table, vehicle tag, timestamp */
+            bl += line_to_lp(l, vtag, &ram_sync, 1, mem.r.batch + bl, RAM_BATCH - bl);
+            used += ll + 1;
+        }
+        xSemaphoreGive(mtx);
+        if (!used) return empty;                 /* not empty: no clock reference yet, try again later */
+        if (bl && !post(mem.r.batch, bl, ctx)) return false;
+        xSemaphoreTake(mtx, portMAX_DELAY);
+        ring_drop(&ram, base + used);
+        xSemaphoreGive(mtx);
+    }
+}
+
 bool storage_upload(const cfg_t *c, post_fn post, void *ctx)
 {
     static char names[MAX_FILES][16];
     static sync_pt_t pts[MAX_SYNC];
-    static char line[LINE_MAX_LEN], batch[BATCH_BYTES + LINE_MAX_LEN + 128];
+    char *line = mem.f.line, *batch = mem.f.batch;
     char vtag[80];
-    if (!card) return false;
     lp_escape_tag(vtag, sizeof vtag, c->vehicle);
+    if (!card) return mtx && ram_upload(vtag, post, ctx);
 
     char cur_name[16] = ""; long cur_off = 0;
     FILE *cf = fopen(MNT "/CURSOR.TXT", "r");
@@ -318,13 +373,13 @@ bool storage_upload(const cfg_t *c, post_fn post, void *ctx)
         if (!strcasecmp(cur_name, names[i]) && cur_off > 0) fseek(f, cur_off, SEEK_SET);
         size_t bl = 0; bool eof = false;
         while (!eof) {
-            if (!fgets(line, sizeof line, f)) eof = true;
+            if (!fgets(line, sizeof mem.f.line, f)) eof = true;
             else {
                 size_t ll = strlen(line);
                 if (ll && line[ll - 1] != '\n' && !feof(f)) {         /* over-long line: skip its rest */
                     int ch; while ((ch = fgetc(f)) != EOF && ch != '\n') { }
                 } else {
-                    bl += line_to_lp(line, vtag, pts, np, batch + bl, sizeof batch - bl);
+                    bl += line_to_lp(line, vtag, pts, np, batch + bl, sizeof mem.f.batch - bl);
                 }
             }
             if (bl >= BATCH_BYTES || (eof && bl)) {

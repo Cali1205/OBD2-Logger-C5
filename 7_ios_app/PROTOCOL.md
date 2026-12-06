@@ -92,8 +92,9 @@ sniff off car asleep
 - `sniff lost <n>`: frames so far that did not fit through Bluetooth (the logger's queue overflowed).
 - `sniff off <reason>`: sniffing ended without the app asking: `app gone` (no connection for 5 minutes),
   `car asleep` (pin 16 between 6 V and `v_awake` for 10 minutes), `CAN did not start`.
-- `status.card`: `false` without microSD. Then nothing is stored, and `save` writes the settings to the
-  logger's flash (NVS) instead of `CONFIG.TXT`.
+- `status.card`: `false` without microSD. Then the rounds wait in RAM (about 18 kB, a few minutes) for the
+  next upload, and `save` writes the settings to the logger's flash (NVS) instead of `CONFIG.TXT`.
+  `pending` is then `true` while lines in RAM have not gone out; a sleep or power loss loses them.
 - `status.upload_s`: seconds since the last complete upload, `-1` = none since the start.
   `status.jolt_s` likewise for the last live report jolt accepted.
 - `status.wifi_err`: why the last WiFi attempt failed (`<ssid>: password wrong?`, `none of the known WiFis

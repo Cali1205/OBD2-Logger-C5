@@ -36,6 +36,11 @@ typedef struct { int64_t dev_ms, utc_ms; } sync_pt_t;
 /* Device clock -> UTC from the sync points of one epoch (sorted by dev_ms); linear between two points,
  * constant offset outside. false if there is no point. */
 bool timefix_map(const sync_pt_t *pts, size_t n, int64_t dev_ms, int64_t *utc_ms);
+/* Lines waiting in RAM (no card): newline-terminated, oldest first. gone counts the bytes ever taken
+ * from the front, so an upload can tell what it sent even if a full buffer dropped lines meanwhile. */
+typedef struct { char *buf; size_t cap, len; uint64_t gone; } ring_t;
+bool ring_put(ring_t *r, const char *line);       /* drops the oldest lines for room; false if line > cap */
+void ring_drop(ring_t *r, uint64_t upto);         /* forgets everything before stream offset upto */
 /* "Wed, 11 Nov 2026 13:14:15 GMT" -> seconds since 1970; -1 if unreadable */
 int64_t http_date_parse(const char *s);
 

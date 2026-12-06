@@ -130,6 +130,28 @@ bool pf_decode(const pf_val_t *v, const uint8_t *b, size_t n, double *out)
     return true;
 }
 
+/* ================================================================ RAM buffer */
+bool ring_put(ring_t *r, const char *line)
+{
+    size_t n = strlen(line) + 1;
+    if (n > r->cap) return false;
+    size_t cut = 0;
+    while (r->len - cut + n > r->cap) cut = (size_t)((const char *)memchr(r->buf + cut, '\n', r->len - cut) - r->buf) + 1;
+    ring_drop(r, r->gone + cut);
+    memcpy(r->buf + r->len, line, n - 1);
+    r->buf[r->len + n - 1] = '\n';
+    r->len += n;
+    return true;
+}
+
+void ring_drop(ring_t *r, uint64_t upto)
+{
+    if (upto <= r->gone) return;
+    size_t k = upto - r->gone > r->len ? r->len : (size_t)(upto - r->gone);
+    memmove(r->buf, r->buf + k, r->len - k);
+    r->len -= k; r->gone += k;
+}
+
 /* ================================================================ time */
 bool timefix_map(const sync_pt_t *p, size_t n, int64_t dev, int64_t *utc)
 {
