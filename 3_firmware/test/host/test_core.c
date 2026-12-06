@@ -217,8 +217,24 @@ static void test_sessions(void)
     CHECK(sess_peek(&s, peek, sizeof peek) == 0, "nothing to peek after the flush");
 }
 
+static void test_ring(void)
+{
+    char buf[16]; ring_t r = { buf, sizeof buf, 0, 0 };
+    CHECK(ring_put(&r, "aaaa") && ring_put(&r, "bbbb") && ring_put(&r, "cccc") && r.len == 15, "three lines fit");
+    CHECK(ring_put(&r, "dd") && r.len == 13 && !memcmp(buf, "bbbb\ncccc\ndd\n", 13) && r.gone == 5, "full: the oldest line goes");
+    uint64_t sent = r.gone + 10;                     /* an upload took bbbb and cccc ... */
+    CHECK(ring_put(&r, "eeeeeeee") && !memcmp(buf, "dd\neeeeeeee\n", 12) && r.gone == 15, "... while two more lines arrived");
+    ring_drop(&r, sent);
+    CHECK(r.len == 12 && r.gone == 15, "what was sent is already gone: nothing else dropped");
+    ring_drop(&r, r.gone + 3);
+    CHECK(r.len == 9 && !memcmp(buf, "eeeeeeee\n", 9), "drop after an upload");
+    CHECK(!ring_put(&r, "0123456789abcdef") && r.len == 9, "a line larger than the buffer is refused");
+    CHECK(ring_put(&r, "0123456789abcde") && r.len == 16 && r.gone == 27, "a line of exactly cap empties the rest");
+}
+
 int main(void)
 {
+    test_ring();
     test_fixture(); test_gps(); test_isotp(); test_time(); test_text(); test_cfg(); test_sessions();
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

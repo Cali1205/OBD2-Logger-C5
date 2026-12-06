@@ -140,7 +140,8 @@ static void go_to_sleep(sess_t *s)
     bool back = hold_for_app();
     storage_rotate();
     if (!back) net_flush(45);                    /* arrived at home: the files go out before the car is locked */
-    rtc.pending = storage_pending();
+    rtc.pending = storage_pending() && storage_has_card();
+    if (storage_pending() && !storage_has_card()) ESP_LOGW(TAG, "no card: what has not been uploaded is lost with the sleep");
     rtc.last_try_ms = dev_ms();
     net_stop();
     ble_stop();
@@ -378,10 +379,10 @@ void app_main(void)
         ESP_LOGI(TAG, "power-on, epoch %03X", (unsigned)rtc.epoch);
     }
     if (!storage_mount()) {
-        /* Without a card nothing is stored, but the app, the live report and a test set-up still work.
-         * The settings then come from NVS, where the app saves them. Red three times. */
+        /* Without a card only the last minutes wait in RAM for an upload; the app, the live report and a
+         * test set-up still work. The settings then come from NVS, where the app saves them. Red three times. */
         for (int i = 0; i < 3; i++) { led_rgb(12, 0, 0); vTaskDelay(pdMS_TO_TICKS(150)); led_rgb(0, 0, 0); vTaskDelay(pdMS_TO_TICKS(350)); }
-        ESP_LOGE(TAG, "no microSD card - nothing is stored, settings from NVS");
+        ESP_LOGE(TAG, "no microSD card - rounds wait in RAM only, settings from NVS");
     }
     if (!storage_load_config(&cfg)) ESP_LOGW(TAG, "no settings yet - defaults, no upload");
     rtc.v_awake = (float)cfg.v_awake; rtc.sleep_check_s = cfg.sleep_check_s; rtc.pending_retry_s = cfg.pending_retry_s;
