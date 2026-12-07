@@ -29,6 +29,7 @@ bool storage_mount(void);
 void storage_unmount(void);
 bool storage_load_config(cfg_t *c);
 bool storage_has_card(void);
+bool storage_durable(void);                  /* card or flash buffer: waiting lines survive a sleep */
 bool storage_save_config(const cfg_t *c);    /* CONFIG.TXT rewritten, comments kept */
 void storage_set_epoch(uint32_t epoch);
 bool storage_append(const char *line);        /* one stored line, without newline */

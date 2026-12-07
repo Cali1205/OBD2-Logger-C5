@@ -18,6 +18,7 @@
 #include "driver/sdspi_host.h"
 #include "driver/spi_common.h"
 #include "esp_log.h"
+#include "esp_partition.h"
 #include "esp_vfs_fat.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -43,6 +44,7 @@ static char open_name[16];
 static uint32_t cur_epoch, next_seq;
 static bool seq_known;
 static size_t log_size;
+static void nocard_init(void);
 
 bool storage_mount(void)
 {
@@ -69,6 +71,7 @@ bool storage_mount(void)
         card = NULL;
         spi_bus_free(SPI2_HOST);
         gpio_set_level(PIN_SD_EN, 1);
+        nocard_init();
         return false;
     }
     mkdir(LOGDIR, 0775);
@@ -169,23 +172,134 @@ done:
 
 bool storage_has_card(void) { return card != NULL; }
 
-/* The card is there for a whole power-on or not at all, so the file upload's buffers can hold the
- * RAM lines when it is not: no memory to spare on this chip (no PSRAM, WLAN and Bluetooth running). */
+/* ------------------------------------------------------------------ without a card
+ * The lines go packed into the flash partition "buf" (flog_t, store.c) and survive sleep and power loss.
+ * A logger whose partition table predates "buf" (updated over the air only) keeps them in RAM instead.
+ * The card is there for a whole power-on or not at all, so the file upload's buffers hold all of this
+ * when it is not: no memory to spare on this chip (no PSRAM, WLAN and Bluetooth running). */
 #define RAM_BATCH 6000
+#define REC_MAX 3000                            /* a stored line; a full round is about 2 kB */
+#define NSYNC 24
+typedef struct { uint16_t epoch; int64_t dev, utc; } nsync_t;
+
+/* One sector of the flash buffer on its way out: every record is unpacked (the next may refer to its
+ * values), the waiting ones go into the batch, and are marked once the batch is through. */
+typedef struct {
+    const char *vtag; post_fn post; void *pctx;
+    const sync_pt_t *pts; size_t np;
+    int s; uint32_t seq;
+    size_t bl, n;
+    uint16_t offs[256];                         /* a record is at least 16 bytes */
+    bool drop, failed;
+} up_t;
+
+/* Clock references of the card-less modes, the same first member of r and x so both see them */
+typedef struct {
+    nsync_t syncs[NSYNC];                       /* also in NVS: lines may wait across power-ons */
+    size_t nsyncs;
+    sync_pt_t pts[NSYNC];
+} clk_t;
+
 static union {
     struct { char line[LINE_MAX_LEN], batch[BATCH_BYTES + LINE_MAX_LEN + 128]; } f;
-    struct { char lines[LINE_MAX_LEN + BATCH_BYTES + 128], batch[RAM_BATCH]; } r;
+    struct { clk_t clk; char lines[LINE_MAX_LEN + BATCH_BYTES + 128 - sizeof(clk_t)], batch[RAM_BATCH]; } r;
+    struct {
+        clk_t clk;
+        flog_t flog;
+        up_t up;
+        pk_state_t wr, rd;
+        uint8_t rec[REC_MAX], sector[FLOG_SECT];
+        char line[REC_MAX], batch[RAM_BATCH];
+    } x;
 } mem;
+_Static_assert(sizeof mem.x <= sizeof mem.f && sizeof mem.r <= sizeof mem.f, "no more RAM than the card upload");
+#define flog mem.x.flog
+#define syncs mem.x.clk.syncs
+#define nsyncs mem.x.clk.nsyncs
 static ring_t ram = { mem.r.lines, sizeof mem.r.lines, 0, 0 };
-static sync_pt_t ram_sync;
-static bool ram_synced;
+static const esp_partition_t *buf_part;
+static uint32_t dict_id;
+
+static void sync_load(void)
+{
+    nvs_handle_t h;
+    size_t len = sizeof syncs;
+    nsyncs = 0;
+    if (nvs_open("logger", NVS_READONLY, &h) != ESP_OK) return;
+    if (nvs_get_blob(h, "sync", syncs, &len) == ESP_OK) nsyncs = len / sizeof syncs[0];
+    nvs_close(h);
+}
+
+static void sync_add(uint16_t epoch, int64_t dev, int64_t utc)
+{
+    if (nsyncs && syncs[nsyncs - 1].epoch == epoch && dev <= syncs[nsyncs - 1].dev) return;
+    if (nsyncs == NSYNC) {
+        /* the epoch with the most points gives up its second one: its first and newest stay */
+        size_t first = 0, most = 0, drop = 0;
+        for (size_t i = 0; i < nsyncs; i++) {
+            size_t c = 0;
+            for (size_t j = 0; j < nsyncs; j++) c += syncs[j].epoch == syncs[i].epoch;
+            if (c > most) { most = c; first = i; }
+        }
+        for (size_t j = first + 1; most > 1 && j < nsyncs; j++) if (syncs[j].epoch == syncs[first].epoch) { drop = j; break; }
+        memmove(syncs + drop, syncs + drop + 1, (nsyncs - drop - 1) * sizeof syncs[0]);
+        nsyncs--;
+    }
+    syncs[nsyncs++] = (nsync_t){ epoch, dev, utc };
+    nvs_handle_t h;
+    if (nvs_open("logger", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_blob(h, "sync", syncs, nsyncs * sizeof syncs[0]);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+static size_t sync_points(uint16_t epoch, sync_pt_t *p, size_t max)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < nsyncs && n < max; i++)
+        if (syncs[i].epoch == epoch && (!n || syncs[i].dev > p[n - 1].dev_ms)) p[n++] = (sync_pt_t){ syncs[i].dev, syncs[i].utc };
+    return n;
+}
+
+static bool part_read(void *c, uint32_t off, void *b, size_t n) { return esp_partition_read(c, off, b, n) == ESP_OK; }
+static bool part_write(void *c, uint32_t off, const void *b, size_t n) { return esp_partition_write(c, off, b, n) == ESP_OK; }
+static bool part_erase(void *c, uint32_t off) { return esp_partition_erase_range(c, off, FLOG_SECT) == ESP_OK; }
+
+static void nocard_init(void)
+{
+    sync_load();
+    dict_id = pk_dict_id();                      /* builds the field list before two tasks use it */
+    buf_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, (esp_partition_subtype_t)0x40, "buf");
+    if (!buf_part) { ESP_LOGW(TAG, "no flash buffer in the partition table (flash once over USB): the last minutes wait in RAM"); return; }
+    flog = (flog_t){ .read = part_read, .write = part_write, .erase = part_erase, .ctx = (void *)buf_part,
+                     .nsect = buf_part->size / FLOG_SECT };
+    flog_scan(&flog);
+    ESP_LOGI(TAG, "flash buffer: %u kB, %u lines waiting", (unsigned)(buf_part->size / 1024), (unsigned)flog_waiting(&flog));
+}
+
+static bool flash_put(const char *line)
+{
+    if (strlen(line) + 1 > sizeof mem.x.rec) return false;
+    size_t n = pk_pack(&mem.x.wr, line, mem.x.rec, sizeof mem.x.rec);
+    if (n && n > flog_room(&flog, cur_epoch)) {
+        uint32_t dropped;
+        if (!flog_open(&flog, cur_epoch, dict_id, &dropped)) { ESP_LOGE(TAG, "flash buffer: no sector to write"); return false; }
+        if (dropped) ESP_LOGW(TAG, "flash buffer full: %u oldest lines dropped", (unsigned)dropped);
+        pk_reset(&mem.x.wr);                     /* a sector is read on its own: start without values before */
+        n = pk_pack(&mem.x.wr, line, mem.x.rec, sizeof mem.x.rec);
+    }
+    if (!n) { ESP_LOGW(TAG, "line not stored: %.40s", line); return false; }
+    return flog_append(&flog, mem.x.rec, n);
+}
 
 void storage_set_epoch(uint32_t epoch)
 {
     cur_epoch = epoch & 0xFFF; seq_known = false;
     /* RAM lines of another power-on have no clock reference here: a recovered trip only reaches the app */
-    if (!card && mtx) { xSemaphoreTake(mtx, portMAX_DELAY); ring_drop(&ram, ram.gone + ram.len); ram_synced = false; xSemaphoreGive(mtx); }
+    if (!card && !buf_part && mtx) { xSemaphoreTake(mtx, portMAX_DELAY); ring_drop(&ram, ram.gone + ram.len); xSemaphoreGive(mtx); }
 }
+
+bool storage_durable(void) { return card || buf_part; }
 
 static bool is_log(const char *n) { size_t l = strlen(n); return l == 12 && !strcasecmp(n + 8, ".LOG"); }
 
@@ -215,7 +329,7 @@ bool storage_append(const char *line)
     if (!card) {
         if (!mtx) return false;
         xSemaphoreTake(mtx, portMAX_DELAY);
-        bool kept = ring_put(&ram, line);
+        bool kept = buf_part ? flash_put(line) : ring_put(&ram, line);
         xSemaphoreGive(mtx);
         return kept;
     }
@@ -273,15 +387,15 @@ static int closed_files(char names[][16], int max)
 bool storage_pending(void)
 {
     char names[1][16];                           /* local: the app's status asks from another task */
-    return card ? closed_files(names, 1) > 0 : ram.len > 0;
+    return card ? closed_files(names, 1) > 0 : buf_part ? flog_waiting(&flog) > 0 : ram.len > 0;
 }
 
 void storage_add_sync(uint32_t epoch, int64_t dev, int64_t utc)
 {
     if (!card) {
-        if ((epoch & 0xFFF) != cur_epoch || !mtx) return;
+        if (!mtx) return;
         xSemaphoreTake(mtx, portMAX_DELAY);
-        ram_sync = (sync_pt_t){ dev, utc }; ram_synced = true;    /* the newest is enough for a few minutes */
+        sync_add(epoch & 0xFFF, dev, utc);
         xSemaphoreGive(mtx);
         return;
     }
@@ -321,16 +435,18 @@ static void rename_ext(const char *name, const char *ext)
  * full buffer may drop lines meanwhile, which ram.gone accounts for. */
 static bool ram_upload(const char *vtag, post_fn post, void *ctx)
 {
+    sync_pt_t *pts = mem.r.clk.pts;
     for (;;) {
         xSemaphoreTake(mtx, portMAX_DELAY);
-        bool empty = ram.len == 0, synced = ram_synced;
+        bool empty = ram.len == 0;
+        size_t np = sync_points(cur_epoch, pts, NSYNC);
         uint64_t base = ram.gone;
         size_t used = 0, bl = 0;
-        while (synced && used < ram.len) {
+        while (np && used < ram.len) {
             const char *l = ram.buf + used;
             size_t ll = (size_t)((const char *)memchr(l, '\n', ram.len - used) - l);
             if (bl && bl + ll + 128 > RAM_BATCH) break;         /* 128: table, vehicle tag, timestamp */
-            bl += line_to_lp(l, vtag, &ram_sync, 1, mem.r.batch + bl, RAM_BATCH - bl);
+            bl += line_to_lp(l, vtag, pts, np, mem.r.batch + bl, RAM_BATCH - bl);
             used += ll + 1;
         }
         xSemaphoreGive(mtx);
@@ -342,6 +458,68 @@ static bool ram_upload(const char *vtag, post_fn post, void *ctx)
     }
 }
 
+static bool up_flush(up_t *u)
+{
+    if (u->bl && !u->post(mem.x.batch, u->bl, u->pctx)) return false;
+    xSemaphoreTake(mtx, portMAX_DELAY);
+    for (size_t i = 0; i < u->n; i++) flog_mark(&flog, u->s, u->seq, u->offs[i]);
+    xSemaphoreGive(mtx);
+    u->bl = 0; u->n = 0;
+    return true;
+}
+
+static void up_rec(void *ctx, uint32_t off, bool waiting, const uint8_t *rec, size_t n)
+{
+    up_t *u = ctx;
+    if (u->failed) return;
+    size_t l = u->drop ? 0 : pk_unpack(&mem.x.rd, rec, n, mem.x.line, sizeof mem.x.line);
+    if (!u->drop && !l) {
+        /* the values of everything behind it are unsure now */
+        ESP_LOGW(TAG, "flash buffer: unreadable record - rest of the sector dropped");
+        u->drop = true;
+    }
+    if (!waiting) return;
+    if ((u->bl && u->bl + l + 128 > RAM_BATCH) || u->n == sizeof u->offs / sizeof u->offs[0]) {
+        if (!up_flush(u)) { u->failed = true; return; }
+    }
+    if (l) u->bl += line_to_lp(mem.x.line, u->vtag, u->pts, u->np, mem.x.batch + u->bl, RAM_BATCH - u->bl);
+    u->offs[u->n++] = (uint16_t)off;
+}
+
+static bool flash_upload(const char *vtag, post_fn post, void *ctx)
+{
+    sync_pt_t *pts = mem.x.clk.pts;
+    up_t *u = &mem.x.up;
+    uint32_t after = 0;
+    for (;;) {
+        xSemaphoreTake(mtx, portMAX_DELAY);
+        int s = flog_next(&flog, after);
+        uint32_t seq = s >= 0 ? flog.seq[s] : 0;
+        uint16_t epoch = s >= 0 ? flog.epoch[s] : 0;
+        bool read = s >= 0 && esp_partition_read(buf_part, (size_t)s * FLOG_SECT, mem.x.sector, FLOG_SECT) == ESP_OK;
+        size_t np = s >= 0 ? sync_points(epoch, pts, NSYNC) : 0;
+        xSemaphoreGive(mtx);
+        if (s < 0) return true;
+        if (!read) return false;
+        after = seq;
+        *u = (up_t){ .vtag = vtag, .post = post, .pctx = ctx, .pts = pts, .np = np, .s = s, .seq = seq };
+        uint32_t dict;
+        memcpy(&dict, mem.x.sector + 12, sizeof dict);
+        if (!np) {
+            if (epoch == cur_epoch) return false;            /* not synchronised yet: wait */
+            ESP_LOGW(TAG, "flash buffer: power-on %03X never learned the time - its lines are dropped", (unsigned)epoch);
+            u->drop = true;
+        } else if (dict != dict_id) {
+            ESP_LOGW(TAG, "flash buffer: written by firmware with other fields - dropped");
+            u->drop = true;
+        }
+        pk_reset(&mem.x.rd);
+        uint32_t hseq; uint16_t hep; uint32_t hdict;
+        flog_walk(mem.x.sector, &hseq, &hep, &hdict, up_rec, u);
+        if (u->failed || !up_flush(u)) return false;
+    }
+}
+
 bool storage_upload(const cfg_t *c, post_fn post, void *ctx)
 {
     static char names[MAX_FILES][16];
@@ -349,7 +527,7 @@ bool storage_upload(const cfg_t *c, post_fn post, void *ctx)
     char *line = mem.f.line, *batch = mem.f.batch;
     char vtag[80];
     lp_escape_tag(vtag, sizeof vtag, c->vehicle);
-    if (!card) return mtx && ram_upload(vtag, post, ctx);
+    if (!card) return mtx && (buf_part ? flash_upload(vtag, post, ctx) : ram_upload(vtag, post, ctx));
 
     char cur_name[16] = ""; long cur_off = 0;
     FILE *cf = fopen(MNT "/CURSOR.TXT", "r");

@@ -21,14 +21,16 @@ main/
   can_bus.c             request/response (ISO-TP flow, timeouts)
   can_twai.c            CAN through the built-in TWAI controller (board or transceiver board)
   can_mcp2515.c         CAN through an MCP2515 module on the SPI bus (breadboard; selected by sdkconfig.mcp2515)
-  storage.c             microSD: power switching, log files, upload pointer, settings
+  storage.c             microSD: power switching, log files, upload pointer, settings;
+                        without a card the flash buffer (or RAM) and the clock references in NVS
   net.c                 WiFi, HTTP upload, time reference
   power.c, led.c        voltage measurement, deep sleep, status LED
   ble.c                 Bluetooth LE for the app: values, state, configuration (protocol: ../7_ios_app/PROTOCOL.md)
   ota.c                 firmware update over Bluetooth, with fallback to the old version
   sniff_ble.c           sniffer in the logger: listen only, every frame to the app over Bluetooth
   sniff.c, sniff.html   separate sniffer build: listen only (Y-cable), its own WiFi with a web page
-partitions.csv          4 MB: two app slots of 1.9 MB each (update), NVS
+components/core/store.c  packed lines and the flash ring for a logger without card (tested on the PC)
+partitions.csv          4 MB: two app slots of 1.69 MB each (update), NVS, 512 kB flash buffer "buf"
 tools/gen_profile.js    jolt profile → C
 tools/gen_signals_swift.js  jolt profile → names/units for the app
 tools/ble_check.py      Bluetooth test from a PC: pair with PIN, status, config, update
@@ -57,8 +59,11 @@ idf.py -B build-logger -p <port> flash monitor        # the Zero's USB-C, no ada
 ```
 
 **Flash once over USB.** This version has a new flash layout (`partitions.csv`: two app slots
-for updates). `flash` rewrites bootloader, partition table and app. The settings live on the card (or in NVS)
-and stay. From then on updates also work over Bluetooth from the app.
+for updates and the 512 kB flash buffer `buf`). `flash` rewrites bootloader, partition table and app. The settings
+live on the card (or in NVS) and stay. From then on updates also work over Bluetooth from the app. A logger that
+only gets updates over the air keeps its old table: it runs, but without a card it buffers only a few minutes in
+RAM until it is flashed over USB once. The app slots are 1.69 MB; the firmware is about 1.6 MB, so the build fails
+when it grows past that (`check_sizes.py`).
 
 `sdkconfig.defaults` sets 4 MB flash – adjust in `menuconfig` if you have more.
 
@@ -136,9 +141,13 @@ The decoder is tested with `node test/host/sniff_test.cjs`.
 - The transceiver is powered from the 3V3 pin. The logger detects it by the idle level of RXD and asks every 30 s
   whether a car answers. If it does, it runs as in the car (state `usb` in the app) but never sleeps. If the car
   stops answering for three rounds, it waits again.
-- Without microSD nothing is stored and nothing uploaded. Live values, trips and charging in the app as well as the
-  live report to jolt still work. The app then saves the settings in the ESP's flash (NVS); if a card is inserted
-  later, its `CONFIG.TXT` applies again.
+- Without microSD the rounds wait packed in the flash buffer (512 kB; a round shrinks about 4x: names become
+  one byte, values that did not change are left out), roughly 5 hours of driving at a round every 5 s. They survive
+  sleep and power loss and go out with the next upload; when the buffer is full, the oldest go first. To be timed
+  they need a clock reference from the same power-on: a WiFi upload attempt or the app (it sends the phone's time
+  when it connects). Rounds of a power-on that got neither are dropped. Live values, trips and charging in the app
+  and the live report to jolt work as with a card. The app saves the settings in the ESP's flash (NVS); if a card
+  is inserted later, its `CONFIG.TXT` applies again.
 - Without 12 V pairing is always open.
 - Do not leave it plugged into the car: without the voltage measurement it keeps asking and keeps the bus awake.
 

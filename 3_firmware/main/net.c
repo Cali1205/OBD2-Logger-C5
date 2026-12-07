@@ -122,9 +122,12 @@ static bool connect_known(void)
     wifi_ap_record_t *recs = scan(&n);
     if (!wifi_up) return false;
     int pick = -1, best = -1000;
+    uint8_t bssid[6]; uint8_t chan = 0;
     for (int r = 0; r < n; r++) {
         for (int k = 0; k < CFG_WIFI_MAX; k++) {
-            if (cfg->wifi_ssid[k][0] && !strcmp((const char *)recs[r].ssid, cfg->wifi_ssid[k]) && recs[r].rssi > best) { best = recs[r].rssi; pick = k; }
+            if (cfg->wifi_ssid[k][0] && !strcmp((const char *)recs[r].ssid, cfg->wifi_ssid[k]) && recs[r].rssi > best) {
+                best = recs[r].rssi; pick = k; memcpy(bssid, recs[r].bssid, 6); chan = recs[r].primary;
+            }
         }
     }
     free(recs);
@@ -136,6 +139,8 @@ static bool connect_known(void)
     wifi_config_t wc = { 0 };
     strlcpy((char *)wc.sta.ssid, cfg->wifi_ssid[pick], sizeof wc.sta.ssid);
     strlcpy((char *)wc.sta.password, cfg->wifi_pass[pick], sizeof wc.sta.password);
+    /* that access point: left to itself the driver takes the first one with the name, in a mesh often the weakest */
+    wc.sta.bssid_set = true; memcpy(wc.sta.bssid, bssid, 6); wc.sta.channel = chan;
     esp_wifi_set_config(WIFI_IF_STA, &wc);
     xEventGroupClearBits(eg, BIT_DOWN);
     last_reason = 0;
@@ -147,7 +152,7 @@ static bool connect_known(void)
         wifi_off(); return false;
     }
     problem[0] = 0;
-    ESP_LOGI(TAG, "connected to %s", cfg->wifi_ssid[pick]);
+    ESP_LOGI(TAG, "connected to %s (channel %u, %d dBm)", cfg->wifi_ssid[pick], chan, best);
     strlcpy(cur_ssid, cfg->wifi_ssid[pick], sizeof cur_ssid);
     return true;
 }

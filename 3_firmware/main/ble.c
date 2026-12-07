@@ -132,14 +132,15 @@ static void send_status(void)
     int64_t now = dev_ms();
     tx_line("status {\"state\":\"%s\",\"vbat\":%.2f,\"pending\":%s,\"wifi\":\"%s\",\"upload_s\":%lld,\"jolt_s\":%lld,"
             "\"uptime_s\":%lld,\"rounds\":%lu,\"fw\":\"%s\",\"heap\":%lu,\"pairing\":%s,\"vehicle\":\"%s\",\"card\":%s,"
-            "\"trip_s\":%lld,\"charge_s\":%lld,\"wifi_err\":\"%s\"}",
+            "\"trip_s\":%lld,\"charge_s\":%lld,\"wifi_err\":\"%s\",\"store\":\"%s\"}",
             state_name, vbat_last, storage_pending() ? "true" : "false", ssid_j,
             up_ms < 0 ? -1LL : (long long)((now - up_ms) / 1000), jolt_ms < 0 ? -1LL : (long long)((now - jolt_ms) / 1000),
             (long long)(now / 1000), (unsigned long)rounds,
             esp_app_get_description()->version, (unsigned long)esp_get_free_heap_size(),
             esp_timer_get_time() < pair_until_us ? "true" : "false", active->vehicle,
             storage_has_card() ? "true" : "false",
-            trip_ms < 0 ? -1LL : (long long)((now - trip_ms) / 1000), charge_ms < 0 ? -1LL : (long long)((now - charge_ms) / 1000), problem_j);
+            trip_ms < 0 ? -1LL : (long long)((now - trip_ms) / 1000), charge_ms < 0 ? -1LL : (long long)((now - charge_ms) / 1000), problem_j,
+            storage_has_card() ? "card" : storage_durable() ? "flash" : "ram");
 }
 
 static const char *type_name(cf_type_t t) { return t == CF_STR ? "str" : t == CF_INT ? "int" : "real"; }
@@ -238,6 +239,12 @@ static void run_cmd(char *s)
         else tx_line("err save card not writable");
     }
     else if (!strcmp(s, "wifi scan")) net_scan();
+    else if (!strncmp(s, "time ", 5)) {
+        /* the phone's clock: times the rounds of a drive without WLAN */
+        long long utc = atoll(s + 5);
+        if (utc < 1700000000000LL) tx_line("err time");
+        else { storage_add_sync(boot_epoch, dev_ms(), utc); tx_line("ok time"); }
+    }
     else if (!strcmp(s, "upload")) {
         tx_line("ok upload started");
         net_flush(60);

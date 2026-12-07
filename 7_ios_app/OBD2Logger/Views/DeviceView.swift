@@ -27,8 +27,12 @@ struct DeviceView: View {
                         LabeledContent("Last upload", value: s.upload_s < 0 ? "none since start" : "\(Format.duration(s.upload_s)) ago")
                         if let j = s.jolt_s, j >= 0 { LabeledContent("Last report to jolt", value: "\(Format.duration(j)) ago") }
                         if s.card == false {
-                            Label("No SD card: only the last few minutes wait in memory for an upload, settings are kept in the logger", systemImage: "sdcard").foregroundStyle(.orange)
-                            LabeledContent("Data in memory", value: s.pending ? "waiting for WiFi" : "all uploaded")
+                            if s.store == "flash" {
+                                Label("No SD card: rounds wait in the logger's flash (about 5 hours of driving), settings are kept in the logger", systemImage: "sdcard")
+                            } else {
+                                Label("No SD card: only the last few minutes wait in memory for an upload, settings are kept in the logger", systemImage: "sdcard").foregroundStyle(.orange)
+                            }
+                            LabeledContent("Data in the logger", value: s.pending ? "waiting for WiFi" : "all uploaded")
                         } else {
                             LabeledContent("Files on the card", value: s.pending ? "waiting for upload" : "all uploaded")
                         }

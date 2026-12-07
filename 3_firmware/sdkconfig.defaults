@@ -16,6 +16,9 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
 CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
 CONFIG_MBEDTLS_DYNAMIC_FREE_CONFIG_DATA=y
 CONFIG_MBEDTLS_DYNAMIC_FREE_CA_CERT=y
+# 6 instead of 10 preallocated WiFi receive buffers (1.6 kB each): the logger mostly sends, and the TLS
+# handshake needs the RAM (PK verify 0x4290 out of memory otherwise)
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6
 CONFIG_FREERTOS_HZ=1000
 # Bluetooth LE for the app (NimBLE, peripheral only, one phone, bonds kept in NVS)
 CONFIG_BT_ENABLED=y

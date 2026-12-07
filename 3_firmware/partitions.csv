@@ -1,7 +1,11 @@
-# 4 MB: two app slots for updates over Bluetooth, NVS for settings, bonds and calibration
+# 4 MB: two app slots for updates over Bluetooth, NVS for settings, bonds and calibration,
+# and "buf": the rounds of a logger without microSD, packed (subtype 0x40, see main/storage.c).
+# The table only changes over USB: a logger updated over the air keeps its old table (no "buf",
+# rounds wait in RAM) until it is flashed once with idf.py flash.
 # Name,   Type, SubType, Offset,   Size
 nvs,      data, nvs,     0x9000,   0x6000
 otadata,  data, ota,     0xf000,   0x2000
 phy_init, data, phy,     0x11000,  0x1000
-ota_0,    app,  ota_0,   0x20000,  0x1F0000
-ota_1,    app,  ota_1,   0x210000, 0x1F0000
+ota_0,    app,  ota_0,   0x20000,  0x1B0000
+ota_1,    app,  ota_1,   0x1D0000, 0x1B0000
+buf,      data, 0x40,    0x380000, 0x80000

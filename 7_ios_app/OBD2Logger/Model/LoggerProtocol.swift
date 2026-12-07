@@ -40,6 +40,7 @@ struct LoggerStatus: Codable, Equatable {
     var trip_s: Int?          // seconds the running trip has lasted, -1: none; older firmware leaves it out
     var charge_s: Int?        // the same for a charge
     var wifi_err: String?     // why the last WiFi attempt failed, "" after a success
+    var store: String?        // where rounds wait for the upload: "card", "flash" (packed, survives power loss), "ram" (minutes)
 }
 
 /// A trip or a charge the logger closed.
