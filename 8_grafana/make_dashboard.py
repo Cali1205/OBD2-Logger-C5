@@ -164,8 +164,8 @@ dashboard = {
     "templating": {"list": [
         {"name": "ds", "label": "Datenquelle", "type": "datasource", "query": "influxdb", "regex": ".*car.*|.*OBD2.*"},
         {"name": "vehicle", "label": "Fahrzeug", "type": "query", "datasource": DS, "refresh": 2,
-         "query": {"refId": "V", "rawSql": "SELECT DISTINCT vehicle FROM signals WHERE time > now() - interval '90 days'",
-                   "rawQuery": True, "format": "table"},
+         # Grafana's InfluxDB variable support reads `query`, not `rawSql` (that is for panels only)
+         "query": {"refId": "V", "query": "SELECT DISTINCT vehicle FROM signals WHERE time > now() - interval '90 days'"},
          "definition": "SELECT DISTINCT vehicle FROM signals"},
     ]},
     "panels": panels,

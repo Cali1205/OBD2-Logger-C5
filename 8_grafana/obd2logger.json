@@ -31,9 +31,7 @@
         "refresh": 2,
         "query": {
           "refId": "V",
-          "rawSql": "SELECT DISTINCT vehicle FROM signals WHERE time > now() - interval '90 days'",
-          "rawQuery": true,
-          "format": "table"
+          "query": "SELECT DISTINCT vehicle FROM signals WHERE time > now() - interval '90 days'"
         },
         "definition": "SELECT DISTINCT vehicle FROM signals"
       }
