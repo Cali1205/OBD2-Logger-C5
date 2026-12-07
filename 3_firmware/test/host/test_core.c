@@ -32,6 +32,10 @@ static void test_fixture(void)
             CHECK(!strcmp(t->e[k].name, q->vals[k].name), "vector %d name %s vs %s", i, t->e[k].name, q->vals[k].name);
             if (t->e[k].rounded == 2) continue;
             if (t->e[k].rounded == 1 && has) v = round(v * 1000) / 1000;
+            const pf_val_t *pv = &q->vals[k];
+            bool ff = ok && pv->decode == PF_LINEAR && !pv->sign && !pv->has_mask && pv->len && pn >= (size_t)pv->first + pv->len;
+            for (int j = 0; ff && j < pv->len; j++) ff = pl[pv->first + j] == 0xFF;
+            if (ff) { CHECK(!has, "vector %d %s: all FF must be no value, got %g", i, t->e[k].name, v); continue; }   /* jolt keeps them */
             if (t->e[k].isnull) CHECK(!has, "vector %d %s: expected null, got %g", i, t->e[k].name, v);
             else CHECK(has && fabs(v - t->e[k].v) <= 1e-9 * fmax(1, fabs(t->e[k].v)), "vector %d %s: expected %.10g, got %s %.10g", i, t->e[k].name, t->e[k].v, has ? "" : "null", v);
         }
@@ -95,6 +99,12 @@ static void test_isotp(void)
     const pf_query_t *sq = profile_meb.queries; while (!sq->required) sq++;
     double raw; CHECK(pf_decode(&sq->vals[0], p, n, &raw) && raw == 180, "soc raw");
     CHECK(fabs(meb_soc_bms(raw) - 72.0) < 1e-9 && fabs(meb_soc_hmi(72.0) - 73.426) < 1e-3, "soc conversion");
+    for (size_t k = 0; k < profile_meb.nqueries; k++) if (!strcmp(profile_meb.queries[k].vals[0].name, "odometer_km")) {
+        const uint8_t ff[3] = {0xFF, 0xFF, 0xFF}, km[3] = {0x00, 0xF7, 0x40};
+        double o;
+        CHECK(!pf_decode(&profile_meb.queries[k].vals[0], ff, 3, &o), "FF FF FF is no odometer reading");
+        CHECK(pf_decode(&profile_meb.queries[k].vals[0], km, 3, &o) && o == 63296, "odometer 63296 km");
+    }
 }
 
 static void test_time(void)
