@@ -19,6 +19,11 @@ CONFIG_MBEDTLS_DYNAMIC_FREE_CA_CERT=y
 # 6 instead of 10 preallocated WiFi receive buffers (1.6 kB each): the logger mostly sends, and the TLS
 # handshake needs the RAM (PK verify 0x4290 out of memory otherwise)
 CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6
+# An upload's TLS connection left only ~5 kB of heap and every few batches failed (esp-aes: failed to allocate
+# memory). Not keeping the server's certificate chain after the handshake and at most two segments in flight
+# (lwIP and the WiFi driver each hold a copy) leave 7-10 kB.
+CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE=n
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=2880
 CONFIG_FREERTOS_HZ=1000
 # Bluetooth LE for the app (NimBLE, peripheral only, one phone, bonds kept in NVS)
 CONFIG_BT_ENABLED=y

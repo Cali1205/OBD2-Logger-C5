@@ -115,7 +115,9 @@ bool pf_decode(const pf_val_t *v, const uint8_t *b, size_t n, double *out)
     }
     if (!b || v->len == 0 || v->len > 7 || n < (size_t)v->first + v->len) return false;
     int64_t raw = 0;
-    for (uint8_t i = 0; i < v->len; i++) raw = raw * 256 + b[v->first + i];
+    bool all_ff = true;
+    for (uint8_t i = 0; i < v->len; i++) { raw = raw * 256 + b[v->first + i]; all_ff = all_ff && b[v->first + i] == 0xFF; }
+    if (all_ff && !v->sign && !v->has_mask) return false;   /* the ECU's "no value": odometer 16777215, speed 255 */
     if (v->sign) {
         int64_t lim = (int64_t)1 << (v->len * 8 - 1);
         if (raw >= lim) raw -= lim * 2;
