@@ -37,6 +37,7 @@ to the end of the line. One write to RX may contain several commands, separated 
 | `discard` | `ok discard` (drop pending changes) |
 | `save` | `ok save restart to apply`, `ok save nothing changed` or `err save …` |
 | `upload` | `ok upload started`, after the attempt `status …` |
+| `time <unix_ms>` | `ok time` or `err time`: the phone's clock, sent after `hello`; times the rounds of a drive without WiFi |
 | `wifi scan` | `wifi <rssi> <channel> <security> <ssid>` per network the logger sees (both bands), then `wifi-end <count>` |
 | `reboot` | `ok reboot`, then the logger disconnects |
 | `ota begin <bytes> <sha256>` | `ok ota ready <window>` or `err ota <reason>` |
@@ -92,9 +93,11 @@ sniff off car asleep
 - `sniff lost <n>`: frames so far that did not fit through Bluetooth (the logger's queue overflowed).
 - `sniff off <reason>`: sniffing ended without the app asking: `app gone` (no connection for 5 minutes),
   `car asleep` (pin 16 between 6 V and `v_awake` for 10 minutes), `CAN did not start`.
-- `status.card`: `false` without microSD. Then the rounds wait in RAM (about 18 kB, a few minutes) for the
-  next upload, and `save` writes the settings to the logger's flash (NVS) instead of `CONFIG.TXT`.
-  `pending` is then `true` while lines in RAM have not gone out; a sleep or power loss loses them.
+- `status.card`: `false` without microSD. `save` then writes the settings to the logger's flash (NVS) instead
+  of `CONFIG.TXT`.
+- `status.store`: where rounds wait for the upload. `card`; `flash` (no card: packed in a 512 kB flash buffer,
+  about 5 hours of driving, survives power loss); `ram` (no card and a partition table from before the flash
+  buffer: a few minutes, lost on sleep). `pending` is `true` while anything there has not gone out.
 - `status.upload_s`: seconds since the last complete upload, `-1` = none since the start.
   `status.jolt_s` likewise for the last live report jolt accepted.
 - `status.wifi_err`: why the last WiFi attempt failed (`<ssid>: password wrong?`, `none of the known WiFis

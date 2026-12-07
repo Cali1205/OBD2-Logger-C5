@@ -41,6 +41,50 @@ bool timefix_map(const sync_pt_t *pts, size_t n, int64_t dev_ms, int64_t *utc_ms
 typedef struct { char *buf; size_t cap, len; uint64_t gone; } ring_t;
 bool ring_put(ring_t *r, const char *line);       /* drops the oldest lines for room; false if line > cap */
 void ring_drop(ring_t *r, uint64_t upto);         /* forgets everything before stream offset upto */
+/* ---------------------------------------------------------------- packed lines (store.c) */
+/* A stored line "S <dev_ms> name=value,..." made smaller for the flash buffer: the header stays text,
+ * a known field name becomes one byte (0x80 + its index), and a value equal to the one before in the
+ * same sector is left out. Unknown fields stay text behind a ','. State starts empty in every sector. */
+#define PK_MAX 127                   /* codes 0x80..0xFE */
+#define PK_VAL 16                    /* longer values are always written out */
+typedef struct { char prev[PK_MAX][PK_VAL]; } pk_state_t;
+void pk_reset(pk_state_t *s);
+uint32_t pk_dict_id(void);           /* changes when the field list does: older sectors cannot be read */
+size_t pk_pack(pk_state_t *s, const char *line, uint8_t *out, size_t cap);              /* 0: cannot */
+size_t pk_unpack(pk_state_t *s, const uint8_t *in, size_t n, char *out, size_t cap);    /* 0: corrupt */
+
+/* ---------------------------------------------------------------- flash buffer (store.c) */
+/* A ring of 4 kB sectors on NOR flash (writes only clear bits). Sector: 16-byte header (magic, sequence,
+ * epoch, dictionary), then records [state][length lo][length hi][packed line]. state 0xFF: written but
+ * not committed (power lost), 0xFE: waiting for upload, 0x00: uploaded. Each power-on starts a new
+ * sector; when all are used the oldest is erased, waiting or not. */
+#define FLOG_SECT 4096
+#define FLOG_HDR 16
+#define FLOG_MAXS 128
+typedef struct {
+    bool (*read)(void *ctx, uint32_t off, void *buf, size_t n);
+    bool (*write)(void *ctx, uint32_t off, const void *buf, size_t n);
+    bool (*erase)(void *ctx, uint32_t off);              /* one sector */
+    void *ctx;
+    uint32_t nsect;
+    uint32_t seq[FLOG_MAXS];         /* 0: empty */
+    uint16_t epoch[FLOG_MAXS];
+    uint16_t unsent[FLOG_MAXS];
+    int cur;                         /* sector being written, -1: none yet */
+    uint32_t off;                    /* write position in it */
+} flog_t;
+void flog_scan(flog_t *f);           /* after a start: what the sectors hold */
+size_t flog_room(const flog_t *f, uint16_t epoch);   /* largest record the open sector takes for this epoch */
+/* opens the next sector for this epoch; *dropped = records erased before they went out */
+bool flog_open(flog_t *f, uint16_t epoch, uint32_t dict, uint32_t *dropped);
+bool flog_append(flog_t *f, const uint8_t *rec, size_t n);         /* false: sector closed, open the next */
+int flog_next(const flog_t *f, uint32_t after_seq);  /* oldest sector after after_seq with waiting records */
+bool flog_mark(flog_t *f, int s, uint32_t seq, uint32_t off);      /* record at off uploaded */
+uint32_t flog_waiting(const flog_t *f);
+/* walks a sector read into buf: calls back for every committed record, in order */
+typedef void (*flog_rec_fn)(void *ctx, uint32_t off, bool waiting, const uint8_t *rec, size_t n);
+bool flog_walk(const uint8_t *buf, uint32_t *seq, uint16_t *epoch, uint32_t *dict, flog_rec_fn fn, void *ctx);
+
 /* "Wed, 11 Nov 2026 13:14:15 GMT" -> seconds since 1970; -1 if unreadable */
 int64_t http_date_parse(const char *s);
 

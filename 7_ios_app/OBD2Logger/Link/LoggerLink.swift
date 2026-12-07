@@ -55,6 +55,7 @@ final class LoggerLink: NSObject {
     private(set) var replies: [String] = []          // ok/err lines of the last config action
     private(set) var networks: [WifiNetwork] = []    // what the logger saw on its last WiFi search, strongest first
     private(set) var searchingWifi = false
+    @ObservationIgnored private var awaitingTime = false
     private(set) var otaProgress: Double?
     private(set) var otaMessage: String?
     private(set) var log: [String] = []
@@ -252,6 +253,8 @@ final class LoggerLink: NSObject {
             } else if text.hasPrefix("ota done") {
                 pacer = nil; otaProgress = 1
                 otaMessage = "Update sent (\(text.dropFirst(9))). Restarting starts the new version."
+            } else if text == "time" {
+                awaitingTime = false
             } else if text.hasPrefix("set ") || text.hasPrefix("save") {
                 replies.append("ok " + text)
                 if text.hasPrefix("save") { configUnsaved = false }
@@ -262,8 +265,9 @@ final class LoggerLink: NSObject {
                 otaMessage = "Fehler: " + text.dropFirst(4)
             } else if text.hasPrefix("sniff") {
                 sniffer.end(reason: String(text.dropFirst(6)))
-            } else if text == "unknown command" && searchingWifi {
-                searchingWifi = false             // firmware without the WiFi search
+            } else if text == "unknown command" && (searchingWifi || awaitingTime) {
+                searchingWifi = false             // firmware without the WiFi search or the clock
+                awaitingTime = false
             } else {
                 replies.append("err " + text)
             }
@@ -386,6 +390,9 @@ extension LoggerLink: CBPeripheralDelegate {
             phase = .ready
             knownDevice = p.identifier
             send("hello")
+            // the phone's clock times the rounds of a drive without WiFi
+            awaitingTime = true
+            send("time \(Int64(Date().timeIntervalSince1970 * 1000))")
         }
     }
 

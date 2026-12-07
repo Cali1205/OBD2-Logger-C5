@@ -232,9 +232,129 @@ static void test_ring(void)
     CHECK(ring_put(&r, "0123456789abcde") && r.len == 16 && r.gone == 27, "a line of exactly cap empties the rest");
 }
 
+/* a round as read_round stores it: every-round values change, the rest mostly stays */
+static size_t round_line(char *out, size_t cap, int r)
+{
+    const pf_profile_t *p = &profile_meb;
+    static char fl[4000];
+    size_t n = 0, f = 0;
+    for (size_t q = 0; q < p->nqueries; q++) {
+        if (p->queries[q].rarely && r % p->queries[q].rarely) continue;
+        for (size_t k = 0; k < p->queries[q].nvals; k++, f++) {
+            double v = p->queries[q].rarely ? 20.5 + (double)(q % 7) : 100.25 + r * 1.75 + (double)k;
+            n = lp_field(fl, sizeof fl, n, p->queries[q].vals[k].name, v);
+        }
+    }
+    n = lp_field(fl, sizeof fl, n, "soc_pct", 80 - r * 0.01);
+    n = lp_field(fl, sizeof fl, n, "vbat_v", 14.1);
+    n = lp_field(fl, sizeof fl, n, "unknown_x", 1);       /* not in the dictionary: stays text */
+    int w = snprintf(out, cap, "S %d %s", 1000 + 5000 * r, fl);
+    return f && w > 0 ? (size_t)w : 0;
+}
+
+static void test_pack(void)
+{
+    static pk_state_t wr, rd;
+    static char line[5000], back[5000];
+    uint8_t rec[5000];
+    CHECK(pk_dict_id() != 0 && pk_dict_id() == pk_dict_id(), "dictionary id");
+    pk_reset(&wr); pk_reset(&rd);
+    size_t text = 0, packed = 0;
+    for (int r = 0; r < 200; r++) {
+        size_t n = round_line(line, sizeof line, r);
+        size_t m = pk_pack(&wr, line, rec, n + 1);
+        size_t b = pk_unpack(&rd, rec, m, back, sizeof back);
+        CHECK(m > 0 && b == n && !strcmp(back, line), "round %d comes back unchanged (%u -> %u)", r, (unsigned)n, (unsigned)m);
+        if (r) { text += n; packed += m; }
+    }
+    printf("packed rounds: %u -> %u bytes, %.1fx\n", (unsigned)text, (unsigned)packed, (double)text / (double)packed);
+    CHECK(packed * 3 < text, "at least three times smaller");
+
+    pk_reset(&wr); pk_reset(&rd);
+    const char *t = "T 5000 duration_s=600i,distance_km=12.5,soc_start=80,soc_end=74";
+    size_t m = pk_pack(&wr, t, rec, sizeof rec);
+    CHECK(m && pk_unpack(&rd, rec, m, back, sizeof back) && !strcmp(back, t), "trip line: %s", back);
+    CHECK(pk_pack(&wr, "S 1 x=\xc3\xa4", rec, sizeof rec) == 0, "bytes above 0x7F are refused");
+    CHECK(pk_pack(&wr, "S1", rec, sizeof rec) == 0, "no header");
+    uint8_t bad[] = { 'S', ' ', '1', ' ', 0x80 };          /* "unchanged" with nothing before */
+    pk_reset(&rd);
+    CHECK(pk_unpack(&rd, bad, sizeof bad, back, sizeof back) == 0, "unchanged without a value before is corrupt");
+}
+
+/* NOR flash in RAM: writes only clear bits; a write can be cut short to play a power loss */
+static uint8_t nor[4 * FLOG_SECT];
+static int cut_after = -1;
+static bool nor_read(void *c, uint32_t off, void *b, size_t n) { (void)c; memcpy(b, nor + off, n); return true; }
+static bool nor_write(void *c, uint32_t off, const void *b, size_t n)
+{
+    (void)c;
+    for (size_t i = 0; i < n; i++) {
+        if (cut_after == 0) return false;
+        if (cut_after > 0) cut_after--;
+        nor[off + i] &= ((const uint8_t *)b)[i];
+    }
+    return true;
+}
+static bool nor_erase(void *c, uint32_t off) { (void)c; memset(nor + off, 0xFF, FLOG_SECT); return true; }
+
+typedef struct { int n, waiting; uint32_t offs[64]; char first[32]; } walk_t;
+static void walk_cb(void *ctx, uint32_t off, bool waiting, const uint8_t *rec, size_t n)
+{
+    walk_t *w = ctx;
+    if (!w->n) snprintf(w->first, sizeof w->first, "%.*s", (int)n, (const char *)rec);
+    if (waiting && w->waiting < 64) w->offs[w->waiting++] = off;
+    w->n++;
+}
+
+static void test_flog(void)
+{
+    static flog_t f;
+    memset(nor, 0xFF, sizeof nor);
+    f = (flog_t){ .read = nor_read, .write = nor_write, .erase = nor_erase, .nsect = 4 };
+    flog_scan(&f);
+    CHECK(flog_waiting(&f) == 0 && flog_next(&f, 0) < 0 && flog_room(&f, 1) == 0, "empty");
+    uint32_t dropped = 9;
+    CHECK(flog_open(&f, 1, 77, &dropped) && dropped == 0 && flog_room(&f, 1) == FLOG_SECT - FLOG_HDR - 3, "open");
+    CHECK(flog_room(&f, 2) == 0, "another epoch needs its own sector");
+    uint8_t rec[1000];
+    memset(rec, 'a', sizeof rec);
+    int n = 0;
+    while (flog_room(&f, 1) >= sizeof rec) { rec[0] = (uint8_t)('0' + n); CHECK(flog_append(&f, rec, sizeof rec), "append %d", n); n++; }
+    CHECK(n == 4 && flog_waiting(&f) == 4 && !flog_append(&f, rec, sizeof rec), "four 1000-byte records per sector");
+    CHECK(flog_open(&f, 1, 77, &dropped) && flog_append(&f, rec, 10), "second sector");
+
+    static uint8_t sec[FLOG_SECT];
+    walk_t w = {0};
+    uint32_t seq; uint16_t ep; uint32_t dict;
+    int s = flog_next(&f, 0);
+    memcpy(sec, nor + s * FLOG_SECT, FLOG_SECT);
+    CHECK(flog_walk(sec, &seq, &ep, &dict, walk_cb, &w) && seq == 1 && ep == 1 && dict == 77 && w.n == 4 && w.waiting == 4 && w.first[0] == '0', "walk the oldest");
+    CHECK(flog_mark(&f, s, seq, w.offs[0]) && flog_mark(&f, s, seq, w.offs[1]) && flog_waiting(&f) == 3, "two uploaded");
+    CHECK(!flog_mark(&f, s, seq + 5, w.offs[2]), "a sector that was erased meanwhile is left alone");
+
+    cut_after = 1;                                   /* power lost after the first byte of the length */
+    CHECK(!flog_append(&f, rec, 50) && f.cur < 0, "half record closes the sector");
+    cut_after = -1;
+    flog_scan(&f);                                   /* restart */
+    CHECK(flog_waiting(&f) == 3 && f.cur < 0, "after a restart: what waits is still known (%u)", (unsigned)flog_waiting(&f));
+    CHECK(flog_open(&f, 2, 77, &dropped) && dropped == 0 && f.cur == 2, "a start opens a fresh sector");
+    cut_after = 2 + 20;                              /* length and line written, state byte not */
+    CHECK(!flog_append(&f, rec, 20), "cut before the state byte");
+    cut_after = -1;
+    flog_scan(&f);
+    CHECK(flog_waiting(&f) == 3, "the uncommitted record is not counted");
+    memcpy(sec, nor + 2 * FLOG_SECT, FLOG_SECT);
+    w = (walk_t){0};
+    CHECK(flog_walk(sec, &seq, &ep, &dict, walk_cb, &w) && w.n == 0 && seq == 3 && ep == 2, "and not walked");
+
+    CHECK(flog_open(&f, 2, 77, &dropped) && dropped == 0 && f.cur == 3, "fourth sector");
+    CHECK(flog_open(&f, 2, 77, &dropped) && dropped == 2 && f.cur == 0 && flog_waiting(&f) == 1, "full: the oldest goes with its two waiting records");
+    CHECK(flog_next(&f, 0) == 1 && flog_next(&f, 2) < 0, "oldest waiting is the second sector");
+}
+
 int main(void)
 {
-    test_ring();
+    test_ring(); test_pack(); test_flog();
     test_fixture(); test_gps(); test_isotp(); test_time(); test_text(); test_cfg(); test_sessions();
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
