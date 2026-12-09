@@ -121,6 +121,10 @@ static void test_time(void)
     CHECK(http_date_parse("Wed, 11 Nov 2026 13:14:15 GMT") == 1794402855LL, "date %lld", (long long)http_date_parse("Wed, 11 Nov 2026 13:14:15 GMT"));
     CHECK(http_date_parse("Thu, 29 Feb 2024 00:00:00 GMT") == 1709164800LL, "leap day");
     CHECK(http_date_parse("garbage") == -1, "garbage date");
+    static const uint8_t car[] = { 0x01, 0x1A, 0x0C, 0x09, 0x06, 0x26, 0x35 };   /* sniffed: 2026-12-09 06:38:53 UTC */
+    CHECK(meb_car_utc_ms(car, sizeof car) == 1796798333500LL, "car time %lld", (long long)meb_car_utc_ms(car, sizeof car));
+    static const uint8_t unset[] = { 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00 };
+    CHECK(meb_car_utc_ms(unset, sizeof unset) == -1 && meb_car_utc_ms(car, 6) == -1, "car time unset or short");
     sync_pt_t p[2] = {{1000, 1700000000000LL}, {101000, 1700000101000LL}};   /* device clock 1 % slow */
     int64_t u;
     CHECK(!timefix_map(p, 0, 5, &u), "no points");

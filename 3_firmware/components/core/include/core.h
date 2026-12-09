@@ -89,6 +89,9 @@ bool flog_walk(const uint8_t *buf, uint32_t *seq, uint16_t *epoch, uint32_t *dic
 
 /* "Wed, 11 Nov 2026 13:14:15 GMT" -> seconds since 1970; -1 if unreadable */
 int64_t http_date_parse(const char *s);
+/* OCU answer to 22 22 B3 (behind 62 22 B3): ?? YY MM DD hh mm ss, binary, UTC (sniffed 2026-12-09)
+ * -> ms since 1970 in the middle of that second; -1 if implausible */
+int64_t meb_car_utc_ms(const uint8_t *pl, size_t pn);
 
 /* ---------------------------------------------------------------- text helpers */
 /* appends "name=value" (comma first if the buffer is not empty); value with up to 3 decimals, no trailing zeros */
