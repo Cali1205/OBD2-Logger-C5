@@ -14,6 +14,7 @@ static const pf_addr_t addrs[] = {
 static const pf_val_t v0[] = {
     { "gps_lat", 0, 1, false, false, false, false, false, 0u, 0, 1, 1, 0, 0, 0, PF_GPS_LAT, 6 },
     { "gps_lon", 0, 1, false, false, false, false, false, 0u, 0, 1, 1, 0, 0, 0, PF_GPS_LON, 6 },
+    { "gps_alt", 0, 1, false, false, false, false, false, 0u, 0, 1, 1, 0, 0, 0, PF_GPS_ALT, 0 },
 };
 static const pf_val_t v1[] = {
     { "soc_raw", 0, 1, false, false, false, false, false, 0u, 0, 1, 1, 0, 0, 0, PF_LINEAR, 0 },
@@ -302,7 +303,7 @@ static const pf_val_t v89[] = {
 };
 
 static const pf_query_t queries[] = {
-    { { 0x22, 0x24, 0x30 }, 6, 0, false, 2, v0 },   /* gps_lat */
+    { { 0x22, 0x24, 0x30 }, 6, 0, false, 3, v0 },   /* gps_lat */
     { { 0x22, 0x02, 0x8C }, 0, 0, true, 1, v1 },   /* soc_raw */
     { { 0x22, 0x1E, 0x3B }, 0, 0, false, 1, v2 },   /* voltage_v */
     { { 0x22, 0x1E, 0x3D }, 0, 0, false, 1, v3 },   /* current_a */

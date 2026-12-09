@@ -30,6 +30,8 @@ int uds_check(const uint8_t *resp, size_t n, const uint8_t req[3], const uint8_t
 /* ---------------------------------------------------------------- decoding */
 /* false = no usable value (too short, or outside the plausibility bounds) */
 bool pf_decode(const pf_val_t *v, const uint8_t *b, size_t n, double *out);
+/* EGM96 height of sea level above the WGS84 ellipsoid (geoid.c, generated) */
+double geoid_height_m(double lat, double lon);
 
 /* ---------------------------------------------------------------- time */
 typedef struct { int64_t dev_ms, utc_ms; } sync_pt_t;

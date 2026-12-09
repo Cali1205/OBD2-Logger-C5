@@ -110,7 +110,11 @@ bool pf_decode(const pf_val_t *v, const uint8_t *b, size_t n, double *out)
     if (v->decode != PF_LINEAR) {
         double lat = 0, lon = 0;
         if (!b || !gps_dms(b, n, &lat, &lon)) return false;
-        *out = v->decode == PF_GPS_LAT ? lat : lon;
+        if (v->decode != PF_GPS_ALT) { *out = v->decode == PF_GPS_LAT ? lat : lon; return true; }
+        /* bytes 28-29 after the two strings: height above the WGS84 ellipsoid + 501 m (evDash's ID.3
+         * decoder), 0 = none; minus the geoid gives sea level like a GPS chip's (checked against an iPhone) */
+        if (n < 30 || (b[28] | b[29]) == 0) return false;
+        *out = (b[28] << 8 | b[29]) - 501 - geoid_height_m(lat, lon);
         return true;
     }
     if (!b || v->len == 0 || v->len > 7 || n < (size_t)v->first + v->len) return false;
