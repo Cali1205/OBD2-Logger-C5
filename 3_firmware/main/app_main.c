@@ -212,6 +212,23 @@ static int read_round(uint32_t round, uint8_t *fail, bool *dropped, sample_t *x)
     return answered;
 }
 
+/* The car's own clock (OCU, 22 22 B3, UTC) as a time reference: drives without WLAN or app can be
+ * dated too. Like the server's Date header, one reference per ten minutes. */
+static void car_clock(void)
+{
+    static const pf_addr_t ocu = { "OCU", 0x17FC00BAu, 0x17FE00BAu, true };
+    static const uint8_t req[3] = { 0x22, 0x22, 0xB3 };
+    static int64_t last = -1;
+    if (last >= 0 && dev_ms() - last < 600000) return;
+    const uint8_t *pl; size_t pn;
+    int64_t t = dev_ms();
+    last = t;                                   /* also after a failure: no timeout in every round */
+    if (can_query(&ocu, req, (uint8_t)cfg.can_pad, &pl, &pn) != Q_OK) return;
+    int64_t utc = meb_car_utc_ms(pl, pn);
+    if (utc < 0) { ESP_LOGW(TAG, "car clock not set"); return; }
+    storage_add_sync(rtc.epoch, (t + dev_ms()) / 2, utc);    /* the answer took a while (response pending) */
+}
+
 /* usb: powered from USB with a working transceiver (test set-up, or the bench). There is no voltage
  * to go by, so it never sleeps; it returns once the bus stays silent. */
 static void active(bool usb)
@@ -249,6 +266,7 @@ static void active(bool usb)
             can_stop(); close_sessions(&sess); return;
         }
         if (x.has_soc) {
+            car_clock();
             net_report(&x, sess.charge.active);
             size_t n;
             while ((n = sess_feed(&sess, &x, sline, sizeof sline))) { storage_append(sline); ble_send_round(sline); ESP_LOGI(TAG, "%s", sline); }

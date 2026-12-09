@@ -175,6 +175,17 @@ bool timefix_map(const sync_pt_t *p, size_t n, int64_t dev, int64_t *utc)
     return false;
 }
 
+/* seconds since 1970-01-01 (days-from-civil, Howard Hinnant) */
+static int64_t utc_from_civil(int y, int mo, int d, int h, int mi, int se)
+{
+    int yy = y - (mo <= 2);
+    int64_t era = (yy >= 0 ? yy : yy - 399) / 400;
+    int yoe = yy - (int)era * 400;
+    int doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return (era * 146097 + doe - 719468) * 86400 + h * 3600 + mi * 60 + se;
+}
+
 int64_t http_date_parse(const char *s)
 {
     static const char mon[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
@@ -184,15 +195,15 @@ int64_t http_date_parse(const char *s)
     if (sscanf(c + 1, " %d %3s %d %d:%d:%d", &d, m, &y, &h, &mi, &se) != 6) return -1;
     const char *f = strstr(mon, m);
     if (!f || y < 2024 || d < 1 || d > 31) return -1;
-    int mo = (int)(f - mon) / 3 + 1;
-    /* days since 1970-01-01 (civil-from-days, Howard Hinnant) */
-    int yy = y - (mo <= 2);
-    int64_t era = (yy >= 0 ? yy : yy - 399) / 400;
-    int yoe = yy - (int)era * 400;
-    int doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    int64_t days = era * 146097 + doe - 719468;
-    return days * 86400 + h * 3600 + mi * 60 + se;
+    return utc_from_civil(y, (int)(f - mon) / 3 + 1, d, h, mi, se);
+}
+
+int64_t meb_car_utc_ms(const uint8_t *pl, size_t pn)
+{
+    if (pn < 7) return -1;
+    int y = 2000 + pl[1], mo = pl[2], d = pl[3], h = pl[4], mi = pl[5], se = pl[6];
+    if (y < 2024 || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || se > 59) return -1;
+    return utc_from_civil(y, mo, d, h, mi, se) * 1000 + 500;   /* whole seconds: the middle of one */
 }
 
 /* ================================================================ text */
