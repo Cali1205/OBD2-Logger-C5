@@ -48,7 +48,7 @@ static void test_gps(void)
 {
     const pf_query_t *q = NULL;
     for (size_t k = 0; k < profile_meb.nqueries; k++) if (!strcmp(profile_meb.queries[k].vals[0].name, "gps_lat")) q = &profile_meb.queries[k];
-    CHECK(q && q->nvals == 2 && q->req[1] == 0x24 && q->req[2] == 0x30 && !strcmp(profile_meb.addrs[q->addr].name, "OCU"), "GPS query from jolt's profile");
+    CHECK(q && q->nvals == 3 && q->req[1] == 0x24 && q->req[2] == 0x30 && !strcmp(profile_meb.addrs[q->addr].name, "OCU"), "GPS query from jolt's profile");
     if (!q) return;
     /* the OCU's answer as jolt documents it: two 14-byte NUL-padded strings and two trailing bytes */
     uint8_t pl[30] = { 0 };
@@ -67,6 +67,15 @@ static void test_gps(void)
     CHECK(!pf_decode(&q->vals[0], none, sizeof none, &lat), "0/0 is no fix");
     memcpy(pl, "9\xB0" "61'50.2\"E", 11);
     CHECK(!pf_decode(&q->vals[0], pl, sizeof pl, &lat), "minutes >= 60: no longitude, so no fix");
+    /* recorded at the car 2026-12-09 (sniff log 07:42): ellipsoid 961 - 501 = 460 m, iPhone said ~400 m */
+    static const uint8_t car[30] = { 0x39, 0xB0, 0x30, 0x38, 0x27, 0x33, 0x32, 0x2E, 0x30, 0x22, 0x45, 0, 0, 0,
+        0x34, 0x38, 0xB0, 0x32, 0x38, 0x27, 0x33, 0x34, 0x2E, 0x30, 0x22, 0x4E, 0, 0, 0x03, 0xC1 };
+    double alt = 0, geoid = geoid_height_m(48.476, 9.142);
+    CHECK(geoid > 46 && geoid < 50, "EGM96 geoid in Swabia is ~48 m: %.1f", geoid);
+    CHECK(pf_decode(&q->vals[2], car, sizeof car, &alt) && fabs(alt - (460 - geoid)) < 0.01, "altitude above sea level %.1f", alt);
+    CHECK(fabs(geoid_height_m(-90, -180)) < 40 && fabs(geoid_height_m(90, 359.9) - 14) < 1, "grid edges");
+    uint8_t nofix[30]; memcpy(nofix, car, 28); nofix[28] = nofix[29] = 0;
+    CHECK(!pf_decode(&q->vals[2], nofix, sizeof nofix, &alt) && !pf_decode(&q->vals[2], car, 29, &alt), "no altitude: 0 or short answer");
     char buf[64]; size_t n = lp_field_prec(buf, sizeof buf, 0, "gps_lat", 48.776, 6);
     CHECK(n && !strcmp(buf, "gps_lat=48.776"), "6 decimals, trailing zeros cut: %s", buf);
 }

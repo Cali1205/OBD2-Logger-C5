@@ -9,6 +9,7 @@ if (!file) { console.error("usage: gen_signals_swift.js <platform.js>"); process
 const sandbox = { window: {}, Math };
 vm.runInNewContext(fs.readFileSync(file, "utf8"), sandbox);
 const p = Object.values(sandbox.window.joltPlatforms)[0];
+require("./local_vals")(p);
 const q = (s) => JSON.stringify(s == null ? "" : String(s));
 const en = JSON.parse(fs.readFileSync(path.join(__dirname, "signal_titles_en.json"), "utf8"));
 const missing = [];

@@ -1,6 +1,7 @@
 {
   "gps_lat": "Latitude (car)",
   "gps_lon": "Longitude (car)",
+  "gps_alt": "Altitude (car)",
   "soc_raw": "SoC raw value",
   "voltage_v": "Voltage",
   "current_a": "Current",

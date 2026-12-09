@@ -23,7 +23,7 @@ typedef struct {
     uint8_t decode;      /* jolt: decode - PF_LINEAR (the fields above) or a named decoder */
     uint8_t put;         /* jolt: put - decimals worth keeping */
 } pf_val_t;
-enum { PF_LINEAR = 0, PF_GPS_LAT, PF_GPS_LON };
+enum { PF_LINEAR = 0, PF_GPS_LAT, PF_GPS_LON, PF_GPS_ALT };
 
 typedef struct {
     uint8_t req[3];      /* service + data identifier, e.g. 22 02 8C */

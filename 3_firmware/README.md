@@ -16,6 +16,7 @@ is listed under "Test status".
 components/core/        hardware-independent, tested on the PC
   core.c                ISO-TP, UDS checks, decoding, time mapping, trips/charging sessions, configuration
   profile_meb.c         GENERATED from jolt/frontend/platforms/meb.js (90 requests, 7 ECUs, with GPS)
+  geoid.c               GENERATED EGM96 sea level above the GPS ellipsoid, 2° grid (for the car's altitude)
 main/
   app_main.c            flow: sleep – check voltage – poll – let the car rest
   can_bus.c             request/response (ISO-TP flow, timeouts)
@@ -33,6 +34,8 @@ components/core/store.c  packed lines and the flash ring for a logger without ca
 partitions.csv          4 MB: two app slots of 1.69 MB each (update), NVS, 512 kB flash buffer "buf"
 tools/gen_profile.js    jolt profile → C
 tools/gen_signals_swift.js  jolt profile → names/units for the app
+tools/local_vals.js     readings added on top of jolt's profile (gps_alt), used by both generators
+tools/gen_geoid.py      EGM96 (GeographicLib egm96-15.pgm) → components/core/geoid.c
 tools/ble_check.py      Bluetooth test from a PC: pair with PIN, status, config, update
 test/host/              host tests against jolt's decoder baseline
 CONFIG.TXT.example      settings for the SD card
@@ -213,13 +216,17 @@ All tables carry the `vehicle` tag.
 
 | Table | Timestamp | Fields |
 |---|---|---|
-| `signals` | time of measurement | all values from the profile under their jolt names, plus `soc_bms_pct`, `soc_pct` (displayed state of charge, `bms·51/46−6.4`), `power_kw`, `vbat_v`. The car's GPS as `gps_lat`/`gps_lon` (6 decimals) |
+| `signals` | time of measurement | all values from the profile under their jolt names, plus `soc_bms_pct`, `soc_pct` (displayed state of charge, `bms·51/46−6.4`), `power_kw`, `vbat_v`. The car's GPS as `gps_lat`/`gps_lon` (6 decimals) and `gps_alt` (m above sea level) |
 | `trips` | start of trip | `duration_s`, `soc_start`, `soc_end`, `odo_start`, `odo_end`, `distance_km`, `energy_kwh` (net, from the energy counters), `recup_kwh`, `kwh_per_100km`, `speed_max_kmh`, `outside_temp_c`, with GPS `lat_start`, `lon_start`, `lat_end`, `lon_end` |
 | `charges` | start of charging | `duration_s`, `soc_start`, `soc_end`, `energy_kwh` (into the battery, from the charge counter), `power_max_kw`, `power_avg_kw`, `dc` (1 at > 12.5 kW), `outside_temp_c`, with GPS `lat`, `lon` (charging location) |
 
 **GPS** comes from the car itself: telematics ECU (OCU, `17FC00BA`), `22 24 30`, two strings like
 `48°46'33.6"N`. Request and conversion are taken from jolt's current `meb.js`. A failure does no harm:
 if the OCU does not answer three times, the request is dropped until the next start.
+The two bytes after the strings are the height above the WGS84 ellipsoid + 501 m (0 = none; as in evDash's ID.3
+decoder). `gps_alt` subtracts the EGM96 geoid (~48 m in southern Germany) from a 2° table, like a GPS chip does:
+error of the table ≤ 3 m in Germany, ≤ 9 m in Europe; the GPS height itself is good to about ±10 m.
+Checked twice at the car against an iPhone (~400 m → 412 m, ~380 m → 378–384 m).
 
 ```sql
 -- latest trips
@@ -241,7 +248,8 @@ starts when more than 1 A flows into the battery for two rounds while standing s
   `04 62 02 8C B4` confirmed on the car → 72.0 % gross / 73.4 % displayed.
 - Time mapping, `Date` parser, line protocol output, trip/charge detection with start, destination and charging location
   in a simulated sequence (drive → traffic light → charge → park). `make -C test/host JOLT=<path to jolt>`
-- GPS decoding like jolt's `gpsDms`: north/south/east/west, no fix (empty or 0/0), minutes ≥ 60.
+- GPS decoding like jolt's `gpsDms`: north/south/east/west, no fix (empty or 0/0), minutes ≥ 60. Altitude from a
+  recorded answer of the car, geoid table at its edges, no altitude (0 or answer too short).
 - Configuration: range checks, values too long, control characters, secrets masked, and rewriting `CONFIG.TXT`
   with comments, duplicate keys and reading back all fields.
 - Build of all variants (logger, sniffer TWAI/MCP2515, CAN test) with ESP-IDF v5.5.6, without warnings.

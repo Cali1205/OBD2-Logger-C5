@@ -12,6 +12,7 @@ enum Signals {
     static let all: [String: Signal] = [
         "gps_lat": Signal(title: "Latitude (car)", unit: "°", decimals: 6, group: "OCU"),
         "gps_lon": Signal(title: "Longitude (car)", unit: "°", decimals: 6, group: "OCU"),
+        "gps_alt": Signal(title: "Altitude (car)", unit: "m", decimals: 0, group: "OCU"),
         "soc_raw": Signal(title: "SoC raw value", unit: "", decimals: 0, group: "BMS"),
         "voltage_v": Signal(title: "Voltage", unit: "V", decimals: 1, group: "BMS"),
         "current_a": Signal(title: "Current", unit: "A", decimals: 1, group: "BMS"),
