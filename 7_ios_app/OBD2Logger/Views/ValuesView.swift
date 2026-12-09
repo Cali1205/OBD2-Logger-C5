@@ -1,7 +1,8 @@
 import Charts
 import SwiftUI
 
-/// Every value of the last round, grouped by control unit, searchable.
+/// Every value received in the last 30 minutes with its age, grouped by control unit, searchable.
+/// Rows stay put: a value the logger reads only every few rounds keeps its last reading.
 struct ValuesView: View {
     @Environment(LoggerLink.self) private var link
     @State private var query = ""
@@ -22,7 +23,10 @@ struct ValuesView: View {
                                         Text(row.name).font(.caption2).foregroundStyle(.secondary)
                                     }
                                     Spacer()
-                                    Text(Format.signal(row.name, row.value)).monospacedDigit()
+                                    VStack(alignment: .trailing) {
+                                        Text(Format.signal(row.name, row.value)).monospacedDigit()
+                                        Text(row.at, style: .relative).font(.caption2).monospacedDigit().foregroundStyle(.secondary)
+                                    }
                                 }
                             }
                         }
@@ -48,7 +52,7 @@ struct ValuesView: View {
             .searchable(text: $query, prompt: "Search values")
             .navigationTitle("All values")
             .overlay {
-                if link.latest == nil { ContentUnavailableView("No values yet", systemImage: "car", description: Text("They arrive about every 5 seconds while the car is on.")) }
+                if link.history.isEmpty { ContentUnavailableView("No values yet", systemImage: "car", description: Text("They arrive about every 5 seconds while the car is on.")) }
             }
         }
     }
@@ -58,13 +62,13 @@ struct ValuesView: View {
             .sorted { $0.key < $1.key }
     }
 
-    private var groups: [(String, [(name: String, value: Double)])] {
-        let fields = (link.latest?.fields ?? []).filter { f in
+    private var groups: [(String, [(name: String, value: Double, at: Date)])] {
+        let fields = link.history.compactMap { name, points in points.last.map { (name: name, value: $0.value, at: $0.date) } }.filter { f in
             query.isEmpty || f.name.localizedCaseInsensitiveContains(query) || Signals.info(f.name).title.localizedCaseInsensitiveContains(query)
         }
         let byGroup = Dictionary(grouping: fields) { Signals.info($0.name).group }
         return byGroup.keys.sorted().map { g in
-            (g, byGroup[g]!.sorted { Signals.info($0.name).title < Signals.info($1.name).title })
+            (g, byGroup[g]!.sorted { (Signals.info($0.name).title, $0.name) < (Signals.info($1.name).title, $1.name) })
         }
     }
 
@@ -94,8 +98,9 @@ struct SignalDetail: View {
         let points = link.history[name] ?? []
         List {
             Section {
-                Text(Format.signal(name, link.latest?[name]))
+                Text(Format.signal(name, points.last?.value))
                     .font(.largeTitle.weight(.semibold)).monospacedDigit()
+                if let at = points.last?.date { Text(at, style: .relative).font(.caption).foregroundStyle(.secondary) }
             }
             Section("Last 30 minutes") {
                 if points.count < 2 {
