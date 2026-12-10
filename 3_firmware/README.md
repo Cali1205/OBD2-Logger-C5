@@ -147,8 +147,8 @@ The decoder is tested with `node test/host/sniff_test.cjs`.
 - Without microSD the rounds wait packed in the flash buffer (512 kB; a round shrinks about 4x: names become
   one byte, values that did not change are left out), roughly 5 hours of driving at a round every 5 s. They survive
   sleep and power loss and go out with the next upload; when the buffer is full, the oldest go first. To be timed
-  they need a clock reference from the same power-on: a WiFi upload attempt or the app (it sends the phone's time
-  when it connects). Rounds of a power-on that got neither are dropped. Live values, trips and charging in the app
+  they need a clock reference from the same power-on: a WiFi upload attempt, the app (it sends the phone's time
+  when it connects) or the car's clock (OCU). Rounds of a power-on that got none of them are dropped. Live values, trips and charging in the app
   and the live report to jolt work as with a card. The app saves the settings in the ESP's flash (NVS); if a card
   is inserted later, its `CONFIG.TXT` applies again.
 - Without 12 V pairing is always open.
