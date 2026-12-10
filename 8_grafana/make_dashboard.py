@@ -168,6 +168,22 @@ series("Werte nach Wahl",
        f"SELECT time, ${{signal:csv}} FROM signals WHERE {WHERE} ORDER BY time LIMIT 50000",
        "none", 0, 50, w=24, h=10)
 
+# ---- battery health: the BMS's usable capacity (AKKU11 22 2AB2) against the new car's; years, not the picked range
+SOH = (f"SELECT {{bin}} AS time, avg(battery_kwh) / ${{nominal_kwh}} * 100 AS soh, avg(battery_kwh) AS kwh, "
+       f"max(odometer_km) AS km FROM signals WHERE {WHERE} AND battery_kwh IS NOT NULL")
+stat("Akku-Zustand", SOH.replace("{bin}", "max(time)") + " AND time > now() - interval '30 days'",
+     [unit_override("soh", "percent", 1, "SoH"), unit_override("kwh", "kwatth", 1, "Nutzbar"),
+      unit_override("km", "lengthkm", 0, "bei"), unit_override("time", "dateTimeFromNow", None, "Stand")],
+     0, 60, 8, 8)
+panels[-1]["timeFrom"] = "30d"
+series("Akku-Zustand über die Jahre (Tagesmittel; kalt liest der BMS etwas weniger)",
+       SOH.replace("{bin}", "date_bin(interval '1 day', time)") + " GROUP BY 1 ORDER BY 1",
+       "percent", 8, 60, w=16, h=8,
+       overrides=[unit_override("soh", "percent", 1, "SoH"), unit_override("kwh", "kwatth", 1, "Nutzbar"),
+                  unit_override("km", "lengthkm", 0, "Kilometerstand")],
+       right=["kwh", "km"])
+panels[-1]["timeFrom"] = "5y"
+
 dashboard = {
     "uid": "obd2logger",
     "title": "OBD2 Logger",
@@ -190,6 +206,9 @@ dashboard = {
          "multi": False, "includeAll": False, "sort": 1,
          "current": {"text": "speed_kmh", "value": "speed_kmh"},
          "query": {"refId": "M", "query": COLUMNS}, "definition": "numeric columns of signals"},
+        # ID. Buzz 77 kWh net (82 gross); the LWB has 86
+        {"name": "nominal_kwh", "label": "Akku neu (kWh netto)", "type": "textbox", "query": "77",
+         "current": {"text": "77", "value": "77"}},
     ]},
     "panels": panels,
 }
