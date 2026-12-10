@@ -34,6 +34,54 @@
           "query": "SELECT DISTINCT vehicle FROM signals WHERE time > now() - interval '90 days'"
         },
         "definition": "SELECT DISTINCT vehicle FROM signals"
+      },
+      {
+        "name": "signal",
+        "label": "Werte",
+        "type": "query",
+        "datasource": {
+          "type": "influxdb",
+          "uid": "${ds}"
+        },
+        "refresh": 1,
+        "multi": true,
+        "includeAll": false,
+        "sort": 1,
+        "current": {
+          "text": [
+            "soc_pct"
+          ],
+          "value": [
+            "soc_pct"
+          ]
+        },
+        "query": {
+          "refId": "S",
+          "query": "SELECT column_name FROM information_schema.columns WHERE table_name = 'signals' AND data_type IN ('Float64', 'Int64')"
+        },
+        "definition": "numeric columns of signals"
+      },
+      {
+        "name": "mapvalue",
+        "label": "Farbe (Karte)",
+        "type": "query",
+        "datasource": {
+          "type": "influxdb",
+          "uid": "${ds}"
+        },
+        "refresh": 1,
+        "multi": false,
+        "includeAll": false,
+        "sort": 1,
+        "current": {
+          "text": "speed_kmh",
+          "value": "speed_kmh"
+        },
+        "query": {
+          "refId": "M",
+          "query": "SELECT column_name FROM information_schema.columns WHERE table_name = 'signals' AND data_type IN ('Float64', 'Int64')"
+        },
+        "definition": "numeric columns of signals"
       }
     ]
   },
@@ -613,7 +661,7 @@
     },
     {
       "type": "geomap",
-      "title": "Strecke",
+      "title": "Strecke (Farbe: ${mapvalue})",
       "targets": [
         {
           "refId": "A",
@@ -622,25 +670,40 @@
             "uid": "${ds}"
           },
           "rawQuery": true,
-          "rawSql": "SELECT time, gps_lat AS latitude, gps_lon AS longitude, speed_kmh FROM signals WHERE $__timeFilter(time) AND vehicle = '${vehicle}' AND gps_lat IS NOT NULL ORDER BY time LIMIT 20000",
+          "rawSql": "SELECT time, gps_lat AS latitude, gps_lon AS longitude, ${mapvalue} AS farbe FROM signals WHERE $__timeFilter(time) AND vehicle = '${vehicle}' AND gps_lat IS NOT NULL ORDER BY time LIMIT 20000",
           "format": "table"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "velocitykmh",
           "color": {
             "mode": "continuous-GrYlRd"
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "farbe"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "${mapvalue}"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "view": {
           "id": "fit",
+          "allLayers": true,
+          "lastOnly": false,
+          "padding": 5,
           "lat": 51,
           "lon": 10,
-          "zoom": 6
+          "zoom": 17
         },
         "controls": {
           "showZoom": true,
@@ -660,7 +723,7 @@
                   "fixed": 3
                 },
                 "color": {
-                  "field": "speed_kmh",
+                  "field": "farbe",
                   "fixed": "blue"
                 }
               }
@@ -670,8 +733,33 @@
               "latitude": "latitude",
               "longitude": "longitude"
             }
+          },
+          {
+            "type": "markers",
+            "name": "Werte",
+            "config": {
+              "showLegend": true,
+              "style": {
+                "size": {
+                  "fixed": 2
+                },
+                "color": {
+                  "field": "farbe",
+                  "fixed": "blue"
+                },
+                "opacity": 0.8
+              }
+            },
+            "location": {
+              "mode": "coords",
+              "latitude": "latitude",
+              "longitude": "longitude"
+            }
           }
-        ]
+        ],
+        "tooltip": {
+          "mode": "details"
+        }
       },
       "id": 7,
       "gridPos": {
@@ -1123,6 +1211,53 @@
         "y": 42,
         "w": 24,
         "h": 8
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "${ds}"
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Werte nach Wahl",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "${ds}"
+          },
+          "rawQuery": true,
+          "rawSql": "SELECT time, ${signal:csv} FROM signals WHERE $__timeFilter(time) AND vehicle = '${vehicle}' ORDER BY time LIMIT 50000",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "spanNulls": 600000,
+            "lineWidth": 2,
+            "fillOpacity": 8
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 10,
+      "gridPos": {
+        "x": 0,
+        "y": 50,
+        "w": 24,
+        "h": 10
       },
       "datasource": {
         "type": "influxdb",

@@ -11,6 +11,7 @@ import pathlib
 
 DS = {"type": "influxdb", "uid": "${ds}"}
 WHERE = "$__timeFilter(time) AND vehicle = '${vehicle}'"
+COLUMNS = "SELECT column_name FROM information_schema.columns WHERE table_name = 'signals' AND data_type IN ('Float64', 'Int64')"
 
 
 def target(sql, ref="A"):
@@ -102,16 +103,25 @@ series("12-V-Batterie",
        overrides=[unit_override("Ladestand", "percent", 0)], right=["Ladestand"])
 
 # ---- where the car went
-add({"type": "geomap", "title": "Strecke",
-     "targets": [target(f"SELECT time, gps_lat AS latitude, gps_lon AS longitude, speed_kmh FROM signals "
+# colour from the "Farbe" dropdown; the layer needs a fixed field name, the legend shows the chosen one
+add({"type": "geomap", "title": "Strecke (Farbe: ${mapvalue})",
+     "targets": [target(f"SELECT time, gps_lat AS latitude, gps_lon AS longitude, ${{mapvalue}} AS farbe FROM signals "
                         f"WHERE {WHERE} AND gps_lat IS NOT NULL ORDER BY time LIMIT 20000")],
-     "fieldConfig": {"defaults": {"unit": "velocitykmh", "color": {"mode": "continuous-GrYlRd"}}, "overrides": []},
-     "options": {"view": {"id": "fit", "lat": 51, "lon": 10, "zoom": 6},
+     "fieldConfig": {"defaults": {"color": {"mode": "continuous-GrYlRd"}},
+                     "overrides": [{"matcher": {"id": "byName", "options": "farbe"},
+                                    "properties": [{"id": "displayName", "value": "${mapvalue}"}]}]},
+     # "fit": zooms to the route of the time range; zoom is the most it may zoom in (was 6: all of Germany)
+     "options": {"view": {"id": "fit", "allLayers": True, "lastOnly": False, "padding": 5, "lat": 51, "lon": 10, "zoom": 17},
                  "controls": {"showZoom": True, "mouseWheelZoom": True},
                  "basemap": {"type": "osm-standard", "name": "Karte"},
                  "layers": [{"type": "route", "name": "Fahrt", "config": {"style": {
-                     "size": {"fixed": 3}, "color": {"field": "speed_kmh", "fixed": "blue"}}},
-                     "location": {"mode": "coords", "latitude": "latitude", "longitude": "longitude"}}]}},
+                     "size": {"fixed": 3}, "color": {"field": "farbe", "fixed": "blue"}}},
+                     "location": {"mode": "coords", "latitude": "latitude", "longitude": "longitude"}},
+                    # the route layer has no legend: small markers in the same colours carry the scale (and hover values)
+                    {"type": "markers", "name": "Werte", "config": {"showLegend": True, "style": {
+                        "size": {"fixed": 2}, "color": {"field": "farbe", "fixed": "blue"}, "opacity": 0.8}},
+                     "location": {"mode": "coords", "latitude": "latitude", "longitude": "longitude"}}],
+                 "tooltip": {"mode": "details"}}},
     0, 20, 24, 12)
 
 
@@ -153,6 +163,11 @@ table("Ladevorgänge",
        unit_override("outside_temp_c", "celsius", 1, "Außen")],
       0, 42, 24, 8)
 
+# ---- any values, picked in the "Werte" dropdown; raw rounds, since avg() would need one term per value
+series("Werte nach Wahl",
+       f"SELECT time, ${{signal:csv}} FROM signals WHERE {WHERE} ORDER BY time LIMIT 50000",
+       "none", 0, 50, w=24, h=10)
+
 dashboard = {
     "uid": "obd2logger",
     "title": "OBD2 Logger",
@@ -167,6 +182,14 @@ dashboard = {
          # Grafana's InfluxDB variable support reads `query`, not `rawSql` (that is for panels only)
          "query": {"refId": "V", "query": "SELECT DISTINCT vehicle FROM signals WHERE time > now() - interval '90 days'"},
          "definition": "SELECT DISTINCT vehicle FROM signals"},
+        {"name": "signal", "label": "Werte", "type": "query", "datasource": DS, "refresh": 1,
+         "multi": True, "includeAll": False, "sort": 1,
+         "current": {"text": ["soc_pct"], "value": ["soc_pct"]},
+         "query": {"refId": "S", "query": COLUMNS}, "definition": "numeric columns of signals"},
+        {"name": "mapvalue", "label": "Farbe (Karte)", "type": "query", "datasource": DS, "refresh": 1,
+         "multi": False, "includeAll": False, "sort": 1,
+         "current": {"text": "speed_kmh", "value": "speed_kmh"},
+         "query": {"refId": "M", "query": COLUMNS}, "definition": "numeric columns of signals"},
     ]},
     "panels": panels,
 }
