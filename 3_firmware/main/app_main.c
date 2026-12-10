@@ -225,7 +225,8 @@ static void car_clock(void)
     last = t;                                   /* also after a failure: no timeout in every round */
     if (can_query(&ocu, req, (uint8_t)cfg.can_pad, &pl, &pn) != Q_OK) return;
     int64_t utc = meb_car_utc_ms(pl, pn);
-    if (utc < 0) { ESP_LOGW(TAG, "car clock not set"); return; }
+    /* the OCU answers but has no time yet (just woke): ask again in 30 s, a short trip needs it early */
+    if (utc < 0) { ESP_LOGW(TAG, "car clock not set yet"); last = t - 570000; return; }
     storage_add_sync(rtc.epoch, (t + dev_ms()) / 2, utc);    /* the answer took a while (response pending) */
 }
 

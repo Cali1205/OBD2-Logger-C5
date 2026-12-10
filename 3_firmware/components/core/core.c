@@ -202,7 +202,8 @@ int64_t meb_car_utc_ms(const uint8_t *pl, size_t pn)
 {
     if (pn < 7) return -1;
     int y = 2000 + pl[1], mo = pl[2], d = pl[3], h = pl[4], mi = pl[5], se = pl[6];
-    if (y < 2024 || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || se > 59) return -1;
+    /* a freshly woken OCU that has no time yet counts up from 2226-01-01 (year byte E2, seen 2026-12-09) */
+    if (y < 2024 || y > 2099 || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || se > 59) return -1;
     return utc_from_civil(y, mo, d, h, mi, se) * 1000 + 500;   /* whole seconds: the middle of one */
 }
 

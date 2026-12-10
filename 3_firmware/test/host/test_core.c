@@ -125,6 +125,8 @@ static void test_time(void)
     CHECK(meb_car_utc_ms(car, sizeof car) == 1796798333500LL, "car time %lld", (long long)meb_car_utc_ms(car, sizeof car));
     static const uint8_t unset[] = { 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00 };
     CHECK(meb_car_utc_ms(unset, sizeof unset) == -1 && meb_car_utc_ms(car, 6) == -1, "car time unset or short");
+    static const uint8_t waking[] = { 0x01, 0xE2, 0x01, 0x01, 0x00, 0x00, 0x13 };   /* OCU just woke: 2226-01-01 00:00:19 */
+    CHECK(meb_car_utc_ms(waking, sizeof waking) == -1, "car time of a waking OCU");
     sync_pt_t p[2] = {{1000, 1700000000000LL}, {101000, 1700000101000LL}};   /* device clock 1 % slow */
     int64_t u;
     CHECK(!timefix_map(p, 0, 5, &u), "no points");
