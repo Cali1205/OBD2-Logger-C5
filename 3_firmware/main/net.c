@@ -25,7 +25,17 @@ static TaskHandle_t task;
 static const cfg_t *cfg;
 static uint32_t epoch;
 static volatile uint32_t req_gen, done_gen;
-static volatile bool stopping, wifi_up, held;
+static volatile bool stopping, wifi_up, held, busy;
+#ifdef CONFIG_LOGGER_V2X
+/* Car2X test build: WLAN only in short windows while the car stands - look briefly, then give the radio back */
+#define JOIN_MS 8000
+#define LAST_AP_MS 4000
+#define HTTP_MS 8000
+#else
+#define JOIN_MS 15000
+#define LAST_AP_MS 6000
+#define HTTP_MS 15000
+#endif
 static int64_t last_sync_dev = -1;
 static char cur_ssid[33];
 static int64_t last_ok_ms = -1;
@@ -63,7 +73,14 @@ static wifi_ap_record_t *scan(uint16_t *n)
     *n = 0;
     if (!wifi_up) { if (esp_wifi_start() != ESP_OK) return NULL; wifi_up = true; }
     int64_t t0 = dev_ms();
-    if (esp_wifi_scan_start(NULL, true) != ESP_OK || esp_wifi_scan_get_ap_num(n) != ESP_OK || !*n) { *n = 0; return NULL; }
+#ifdef CONFIG_LOGGER_V2X
+    /* a hotspot answers a probe at once; radar channels (listen only) are skipped, no hotspot uses them */
+    wifi_scan_config_t sc = { .scan_type = WIFI_SCAN_TYPE_ACTIVE, .scan_time = { .active = { 20, 60 }, .passive = 20 } };
+    const wifi_scan_config_t *scp = &sc;
+#else
+    const wifi_scan_config_t *scp = NULL;
+#endif
+    if (esp_wifi_scan_start(scp, true) != ESP_OK || esp_wifi_scan_get_ap_num(n) != ESP_OK || !*n) { *n = 0; return NULL; }
     ESP_LOGI(TAG, "scan: %u networks in %lld ms", (unsigned)*n, (long long)(dev_ms() - t0));
     wifi_ap_record_t *recs = calloc(*n, sizeof *recs);
     if (!recs) { esp_wifi_clear_ap_list(); *n = 0; return NULL; }
@@ -144,7 +161,7 @@ static bool connect_known(void)
     if (xEventGroupGetBits(eg) & BIT_IP) return true;
     if (last_pick >= 0 && cfg->wifi_ssid[last_pick][0]) {
         int64_t t0 = dev_ms();
-        if (join(last_pick, last_bssid, last_chan, 6000)) {
+        if (join(last_pick, last_bssid, last_chan, LAST_AP_MS)) {
             ESP_LOGI(TAG, "back on %s without a scan (%lld ms)", cur_ssid, (long long)(dev_ms() - t0));
             return true;
         }
@@ -167,7 +184,7 @@ static bool connect_known(void)
         ESP_LOGW(TAG, "%s", problem);
         wifi_off(); return false;
     }
-    if (!join(pick, bssid, chan, 15000)) {
+    if (!join(pick, bssid, chan, JOIN_MS)) {
         ESP_LOGW(TAG, "%s in range, but no connection (reason %u)", cfg->wifi_ssid[pick], last_reason);
         snprintf(problem, sizeof problem, "%s: %s", cfg->wifi_ssid[pick], reason_text(last_reason));
         wifi_off(); return false;
@@ -191,7 +208,7 @@ static esp_err_t on_http(esp_http_client_event_t *e)
 static int http_do(const char *url, bool is_post, const char *body, size_t len, const char *auth, const char *ctype)
 {
     resp_t resp = { 0 };
-    esp_http_client_config_t hc = { .url = url, .method = is_post ? HTTP_METHOD_POST : HTTP_METHOD_GET, .timeout_ms = 15000,
+    esp_http_client_config_t hc = { .url = url, .method = is_post ? HTTP_METHOD_POST : HTTP_METHOD_GET, .timeout_ms = HTTP_MS,
                                     .event_handler = on_http, .user_data = &resp, .crt_bundle_attach = esp_crt_bundle_attach };
     esp_http_client_handle_t h = esp_http_client_init(&hc);
     if (!h) return -1;
@@ -333,7 +350,9 @@ static void net_task(void *arg)
         if (scan_asked) { scan_asked = false; scan_report(); }
         if (req_gen != done_gen || dev_ms() >= next_upload) {
             uint32_t gen = req_gen;
+            busy = true;
             run_once();
+            busy = false;
             done_gen = gen;
             next_upload = dev_ms() + cfg->upload_every_s * 1000LL;
         }
@@ -385,7 +404,7 @@ void net_hold(bool hold)
     held = hold;
     if (!task) return;
     xTaskNotifyGive(task);
-    for (int i = 0; hold && wifi_up && i < 50; i++) vTaskDelay(pdMS_TO_TICKS(100));   /* let a running attempt end */
+    for (int i = 0; hold && (busy || wifi_up) && i < 300; i++) vTaskDelay(pdMS_TO_TICKS(100));   /* let a running attempt end */
 }
 
 void net_scan(void)
