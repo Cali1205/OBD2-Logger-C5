@@ -4,6 +4,7 @@ Tables the logger writes (see 3_firmware/components/core/core.c, line_to_lp):
   signals  one row per read round, tag vehicle, fields as named in profile_meb.c plus soc_pct, power_kw, vbat_v
   trips    one row per trip (time = start)
   charges  one row per charge (time = start)
+  cam      the car's own Car2X CAMs (Car2X test firmware only)
 Run: python make_dashboard.py
 """
 import json
@@ -183,6 +184,47 @@ series("Akku-Zustand über die Jahre (Tagesmittel; kalt liest der BMS etwas weni
                   unit_override("km", "lengthkm", 0, "Kilometerstand")],
        right=["kwh", "km"])
 panels[-1]["timeFrom"] = "5y"
+
+# ---- Car2X (test firmware, branch car2x-poc): the car's own CAMs, table cam, ~1 line/s
+add({"type": "row", "title": "Car2X (eigene CAM-Nachrichten)", "collapsed": False, "panels": []}, 0, 68, 24, 1)
+CAM = f"FROM cam WHERE {WHERE} GROUP BY 1 ORDER BY 1"
+series("Geschwindigkeit: Car2X und OBD",
+       f"SELECT c.time, c.speed_kmh AS \"Car2X\", s.speed_kmh AS \"OBD\" FROM "
+       f"(SELECT $__dateBin(time) AS time, avg(speed_kmh) AS speed_kmh {CAM}) c FULL JOIN "
+       f"(SELECT $__dateBin(time) AS time, avg(speed_kmh) AS speed_kmh FROM signals WHERE {WHERE} GROUP BY 1) s "
+       f"ON c.time = s.time ORDER BY 1",
+       "velocitykmh", 0, 69)
+series("Beschleunigung",
+       f"SELECT $__dateBin(time) AS time, avg(acc_long) AS \"längs\", avg(acc_lat) AS \"quer\" {CAM}",
+       "accMS2", 12, 69)
+series("Gierrate und Lenkwinkel",
+       f"SELECT $__dateBin(time) AS time, avg(yaw_dps) AS \"Gierrate\", avg(steer_deg) AS \"Lenkwinkel\" {CAM}",
+       "none", 0, 77,
+       overrides=[unit_override("Gierrate", "none", 1, "Gierrate (°/s)"), unit_override("Lenkwinkel", "degree", 0)],
+       right=["Lenkwinkel"])
+series("Höhe (Car2X)",
+       f"SELECT $__dateBin(time) AS time, avg(alt_m) AS \"Höhe\" {CAM}",
+       "lengthm", 12, 77)
+series("Car2X-Empfang (pro Leserunde)",
+       f"SELECT $__dateBin(time) AS time, sum(v2x_ego) AS \"eigene\", sum(v2x_frames) - sum(v2x_ego) AS \"fremde\", "
+       f"avg(v2x_rssi_ego) AS \"Signal\", max(v2x_win_ms) / 1000 AS \"WLAN-Fenster\" "
+       f"FROM signals WHERE {WHERE} AND v2x_frames IS NOT NULL GROUP BY 1 ORDER BY 1",
+       "none", 0, 85, w=24,
+       overrides=[unit_override("Signal", "dBm", 0), unit_override("WLAN-Fenster", "s", 1)],
+       right=["Signal", "WLAN-Fenster"])
+add({"type": "geomap", "title": "Strecke laut Car2X (Farbe: Querbeschleunigung)",
+     "targets": [target(f"SELECT time, lat AS latitude, lon AS longitude, acc_lat AS quer, speed_kmh FROM cam "
+                        f"WHERE {WHERE} AND lat IS NOT NULL ORDER BY time LIMIT 20000")],
+     "fieldConfig": {"defaults": {"color": {"mode": "continuous-BlYlRd"}},
+                     "overrides": [unit_override("quer", "accMS2", 1, "Querbeschleunigung")]},
+     "options": {"view": {"id": "fit", "allLayers": True, "lastOnly": False, "padding": 5, "lat": 51, "lon": 10, "zoom": 17},
+                 "controls": {"showZoom": True, "mouseWheelZoom": True},
+                 "basemap": {"type": "osm-standard", "name": "Karte"},
+                 "layers": [{"type": "markers", "name": "Car2X", "config": {"showLegend": True, "style": {
+                     "size": {"fixed": 3}, "color": {"field": "quer", "fixed": "blue"}, "opacity": 0.9}},
+                     "location": {"mode": "coords", "latitude": "latitude", "longitude": "longitude"}}],
+                 "tooltip": {"mode": "details"}}},
+    0, 93, 24, 12)
 
 dashboard = {
     "uid": "obd2logger",
