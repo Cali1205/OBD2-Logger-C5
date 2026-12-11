@@ -1563,7 +1563,7 @@
             "uid": "${ds}"
           },
           "rawQuery": true,
-          "rawSql": "SELECT c.time, c.speed_kmh AS \"Car2X\", s.speed_kmh AS \"OBD\" FROM (SELECT $__dateBin(time) AS time, avg(speed_kmh) AS speed_kmh FROM cam WHERE $__timeFilter(time) AND vehicle = '${vehicle}' GROUP BY 1 ORDER BY 1) c FULL JOIN (SELECT $__dateBin(time) AS time, avg(speed_kmh) AS speed_kmh FROM signals WHERE $__timeFilter(time) AND vehicle = '${vehicle}' GROUP BY 1) s ON c.time = s.time ORDER BY 1",
+          "rawSql": "SELECT COALESCE(c.time, s.time) AS time, c.speed_kmh AS \"Car2X\", s.speed_kmh AS \"OBD\" FROM (SELECT $__dateBin(time) AS time, avg(speed_kmh) AS speed_kmh FROM cam WHERE $__timeFilter(time) AND vehicle = '${vehicle}' GROUP BY 1 ORDER BY 1) c FULL JOIN (SELECT $__dateBin(time) AS time, avg(speed_kmh) AS speed_kmh FROM signals WHERE $__timeFilter(time) AND vehicle = '${vehicle}' GROUP BY 1) s ON c.time = s.time ORDER BY 1",
           "format": "table"
         }
       ],
@@ -1885,8 +1885,378 @@
       "gridPos": {
         "x": 0,
         "y": 85,
-        "w": 24,
+        "w": 12,
         "h": 8
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "${ds}"
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Kurs und Krümmung",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "${ds}"
+          },
+          "rawQuery": true,
+          "rawSql": "SELECT $__dateBin(time) AS time, avg(heading_deg) AS \"Kurs\", avg(curvature) AS \"Krümmung\" FROM cam WHERE $__timeFilter(time) AND vehicle = '${vehicle}' GROUP BY 1 ORDER BY 1",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "degree",
+          "custom": {
+            "spanNulls": 600000,
+            "lineWidth": 2,
+            "fillOpacity": 8
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Krümmung"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 4
+              },
+              {
+                "id": "displayName",
+                "value": "Krümmung (1/m, + links)"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Krümmung"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 19,
+      "gridPos": {
+        "x": 12,
+        "y": 85,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "${ds}"
+      }
+    },
+    {
+      "type": "state-timeline",
+      "title": "Licht, Pedale und Assistenten (Car2X)",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "${ds}"
+          },
+          "rawQuery": true,
+          "rawSql": "SELECT $__dateBin(time) AS time, max(CASE WHEN (CAST(lights AS BIGINT) & 32) > 0 THEN 1 ELSE 0 END) AS \"Blinker links\", max(CASE WHEN (CAST(lights AS BIGINT) & 16) > 0 THEN 1 ELSE 0 END) AS \"Blinker rechts\", max(CASE WHEN (CAST(lights AS BIGINT) & 128) > 0 THEN 1 ELSE 0 END) AS \"Abblendlicht\", max(CASE WHEN (CAST(lights AS BIGINT) & 64) > 0 THEN 1 ELSE 0 END) AS \"Fernlicht\", max(CASE WHEN (CAST(lights AS BIGINT) & 8) > 0 THEN 1 ELSE 0 END) AS \"Tagfahrlicht\", max(CASE WHEN (CAST(lights AS BIGINT) & 2) > 0 THEN 1 ELSE 0 END) AS \"Nebellicht\", max(CASE WHEN (CAST(lights AS BIGINT) & 1) > 0 THEN 1 ELSE 0 END) AS \"Standlicht\", max(CASE WHEN (CAST(lights AS BIGINT) & 4) > 0 THEN 1 ELSE 0 END) AS \"Rückfahrlicht\" FROM cam WHERE $__timeFilter(time) AND vehicle = '${vehicle}' AND lights >= 0 GROUP BY 1 ORDER BY 1",
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "${ds}"
+          },
+          "rawQuery": true,
+          "rawSql": "SELECT $__dateBin(time) AS time, max(CASE WHEN (CAST(accel_ctl AS BIGINT) & 4) > 0 THEN 1 ELSE 0 END) AS \"ACC aktiv\", max(CASE WHEN (CAST(accel_ctl AS BIGINT) & 2) > 0 THEN 1 ELSE 0 END) AS \"Tempomat\", max(CASE WHEN (CAST(accel_ctl AS BIGINT) & 1) > 0 THEN 1 ELSE 0 END) AS \"Begrenzer\", max(CASE WHEN (CAST(accel_ctl AS BIGINT) & 64) > 0 THEN 1 ELSE 0 END) AS \"Bremspedal\", max(CASE WHEN (CAST(accel_ctl AS BIGINT) & 32) > 0 THEN 1 ELSE 0 END) AS \"Gaspedal\", max(CASE WHEN (CAST(accel_ctl AS BIGINT) & 16) > 0 THEN 1 ELSE 0 END) AS \"Notbremsung\", max(CASE WHEN (CAST(accel_ctl AS BIGINT) & 8) > 0 THEN 1 ELSE 0 END) AS \"Kollisionswarnung\" FROM cam WHERE $__timeFilter(time) AND vehicle = '${vehicle}' AND accel_ctl >= 0 GROUP BY 1 ORDER BY 1",
+          "format": "table"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "${ds}"
+          },
+          "rawQuery": true,
+          "rawSql": "SELECT $__dateBin(time) AS time, max(reverse) AS \"Rückwärtsgang\" FROM cam WHERE $__timeFilter(time) AND vehicle = '${vehicle}' GROUP BY 1 ORDER BY 1",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "aus"
+                },
+                "1": {
+                  "text": "an"
+                }
+              }
+            }
+          ],
+          "custom": {
+            "fillOpacity": 80,
+            "lineWidth": 0
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Blinker links"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Blinker rechts"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Fernlicht"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "blue",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Bremspedal"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Notbremsung"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "dark-red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Kollisionswarnung"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "dark-red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Rückfahrlicht"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "purple",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Rückwärtsgang"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "purple",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showValue": "never",
+        "mergeValues": true,
+        "rowHeight": 0.8,
+        "alignValue": "left",
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 20,
+      "gridPos": {
+        "x": 0,
+        "y": 93,
+        "w": 24,
+        "h": 12
       },
       "datasource": {
         "type": "influxdb",
@@ -1983,12 +2353,162 @@
           "mode": "details"
         }
       },
-      "id": 19,
+      "id": 21,
       "gridPos": {
         "x": 0,
-        "y": 93,
+        "y": 105,
         "w": 24,
         "h": 12
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "${ds}"
+      }
+    },
+    {
+      "type": "table",
+      "title": "Alle Car2X-Werte (neueste zuerst)",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "${ds}"
+          },
+          "rawQuery": true,
+          "rawSql": "SELECT time, speed_kmh, heading_deg, acc_long, acc_lat, yaw_dps, curvature, steer_deg, alt_m, accel_ctl, lights, reverse, lat, lon, tst FROM cam WHERE $__timeFilter(time) AND vehicle = '${vehicle}' ORDER BY time DESC LIMIT 2000",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "lat"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 6
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "lon"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 6
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "tst"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "accel_ctl"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "lights"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "reverse"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "curvature"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 4
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "id": 22,
+      "gridPos": {
+        "x": 0,
+        "y": 117,
+        "w": 24,
+        "h": 10
       },
       "datasource": {
         "type": "influxdb",
