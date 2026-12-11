@@ -157,5 +157,27 @@ let back = DataLog.loadSummaries(from: kept)
 check(back.count == 2 && back[0].kind == .charge && back[1].received == ended, "kept summaries read back")
 try? FileManager.default.removeItem(at: scratch)
 
+// Car2X: a real CAM (3_firmware/test/host/v2x_frames.h F0, position moved to Berlin) in the logger's stream
+// format, cut into notification-sized pieces; values as the firmware's C decoder reads them
+let camHex = "88000000ffffffffffffce4e70366066ffffffffffff100f2300aaaa0300000089471200050103810040038081ae20500280008a01001400ce4e703660664f3180181f4d5d9d07f941ee81b20a7c0000a00007d100000202703660668018405a9e48d3ae68627dc23422c73248a31058a7c0e0d99602a88a3733e321fe2e203f1f9459810256002e81ba18ce0033f004741756c80001f3802060bd7633800ddc012105cd32000068e00c482d418ce0031f00ca416b8c670018b808960b4f633800d3c041d0589b19c0068e01cb82d798ce0034700b8416e0c67001a240012400029175595d28a580b0f5cd4e7036606680828ba2e0140f0d0a7f09020fe7a156531fbc1db0caf4a4c6732a3bd19b71a25f70d57e41dcd5e6aea727e105dff67cb537e753626cc05ef822d8400ce353bf3082000065000000344b"
+let cam = stride(from: 0, to: camHex.count, by: 2).map { i -> UInt8 in
+    let a = camHex.index(camHex.startIndex, offsetBy: i); return UInt8(camHex[a...camHex.index(after: a)], radix: 16)! }
+var record = Data("ITS5".utf8) + Data([1, 0, 0, 0, 0, 0, 0, 0, UInt8(cam.count & 0xFF), UInt8(cam.count >> 8)]) + Data(cam)
+record = Data([0x00, 0x49]) + record + record          // noise before it, then the frame twice
+let c2x = Car2X()
+for start in stride(from: 0, to: record.count, by: 20) { c2x.feed(record.subdata(in: start..<min(start + 20, record.count))) }
+let heard = c2x.stations.values.first
+check(c2x.frames == 2 && c2x.stations.count == 1 && heard?.count == 2, "two frames, one sender: \(c2x.frames) \(c2x.stations.count)")
+check(abs((heard?.latitude ?? 0) - 52.5163933) < 1e-7 && abs((heard?.longitude ?? 0) - 13.3775854) < 1e-7, "position \(String(describing: heard?.latitude))")
+check(abs((heard?.speedMps ?? 0) * 3.6 - 15.62) < 0.01 && abs((heard?.headingDeg ?? 0) - 268.4) < 0.01, "speed and heading")
+check(heard?.msgType == .cam && heard?.secured == true && heard?.cam?.stationType == 5, "signed CAM of a car")
+check(heard?.cam?.lights?.rawValue == 129 && heard?.cam?.control == [.brakePedal] && heard?.braking == true, "lights 129, brake pedal")
+check(abs((heard?.cam?.longAccel ?? 0) + 1.9) < 1e-9 && abs((heard?.cam?.yawRateDegPerSec ?? 0) + 1.15) < 1e-9, "acceleration and yaw rate")
+check(heard?.mac == "ce:4e:70:36:60:66" && c2x.isOwn(heard!) == false, "sender \(heard?.mac ?? "")")
+c2x.own("CE:4E:70:36:60:66")
+check(c2x.isOwn(heard!) && c2x.visible.count == 1, "the logger names the own car")
+c2x.own("11:22:33:44:55:66")
+check(c2x.visible.isEmpty, "the own car's old pseudonym leaves the map")
+
 print("\(checks) checks, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

@@ -90,6 +90,7 @@ void v2x_radio_stop(void);                 /* the radio back to the WLAN */
 void v2x_car(double lat, double lon, double kmh);   /* the car as OBD sees it, NAN if unknown: finds the own car's messages */
 int64_t v2x_window(int timeout_s);         /* car standing: radio to the WLAN for an upload, then back; ms it took */
 size_t v2x_round_fields(char *line, size_t cap, size_t n);
+bool ble_v2x_frame(int64_t dev_ms, const uint8_t *b, size_t n);   /* to the V2X Map app; false: a listening app missed it */
 void v2x_bench(void);                      /* desk test without a car */
 #endif
 

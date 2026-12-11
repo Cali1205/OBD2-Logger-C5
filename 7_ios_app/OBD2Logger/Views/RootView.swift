@@ -9,6 +9,7 @@ struct RootView: View {
         } else {
             TabView {
                 DashboardView().tabItem { Label("Car", systemImage: "car.fill") }
+                if link.hasCar2X { Car2XView().tabItem { Label("Car2X", systemImage: "dot.radiowaves.left.and.right") } }
                 ValuesView().tabItem { Label("Values", systemImage: "list.bullet.rectangle") }
                 TripsView().tabItem { Label("Trips", systemImage: "road.lanes") }
                 ConfigView().tabItem { Label("Settings", systemImage: "slider.horizontal.3") }

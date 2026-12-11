@@ -36,6 +36,16 @@ void ble_store_config_init(void);
 #define UUID(n) BLE_UUID128_INIT(0x01, 0x5D, 0x0B, 0x1E, 0x7C, 0x3A, 0x6D, 0x9F, 0x2B, 0x4E, 0xA1, 0xC5, n, 0x00, 0xD2, 0x0B)
 static const ble_uuid128_t SVC_UUID = UUID(0x01), RX_UUID = UUID(0x02), TX_UUID = UUID(0x03), OTA_UUID = UUID(0x04);
 
+#ifdef CONFIG_LOGGER_V2X
+/* The receiver service of V2X2MAP (github.com/pit711/V2X2MAP, bt_stream.c), so its V2X Map app works with the
+ * logger as well: B6E57E90-12D8-4A47-9B21-3F00000000nn, little endian. ...02 streams every received frame as
+ * "ITS5" | sec u32 LE | usec u32 LE | len u16 LE | 802.11 frame, cut at the notification size; ...04 is the address. */
+#define V2X_UUID(n) BLE_UUID128_INIT(n, 0x00, 0x00, 0x00, 0x00, 0x3F, 0x21, 0x9B, 0x47, 0x4A, 0xD8, 0x12, 0x90, 0x7E, 0xE5, 0xB6)
+static const ble_uuid128_t V2X_SVC_UUID = V2X_UUID(0x01), V2X_STREAM_UUID = V2X_UUID(0x02), V2X_MAC_UUID = V2X_UUID(0x04);
+static uint16_t v2x_handle;
+static volatile bool v2x_subscribed;
+#endif
+
 #define CMD_MAX 260                       /* one command line; the longest real one is about 150 */
 #define CMD_QUEUE 16
 typedef struct { char s[CMD_MAX]; } cmd_t;
@@ -328,6 +338,19 @@ static int ota_access(uint16_t ch, uint16_t attr, struct ble_gatt_access_ctxt *c
     return ota_feed(buf, n) ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
 }
 
+#ifdef CONFIG_LOGGER_V2X
+static int v2x_access(uint16_t ch, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    (void)ch; (void)attr; (void)arg;
+    if (ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR) return BLE_ATT_ERR_UNLIKELY;
+    /* the address read is protected like the logger's TX: a phone that is not paired pairs here */
+    uint8_t a[6] = { 0 }, be[6];
+    ble_hs_id_copy_addr(own_addr_type, a, NULL);
+    for (int i = 0; i < 6; i++) be[i] = a[5 - i];      /* NimBLE keeps it little endian, the app shows it in order */
+    return os_mbuf_append(ctxt->om, be, sizeof be) ? BLE_ATT_ERR_INSUFFICIENT_RES : 0;
+}
+#endif
+
 static const struct ble_gatt_svc_def services[] = {
     { .type = BLE_GATT_SVC_TYPE_PRIMARY, .uuid = &SVC_UUID.u,
       .characteristics = (struct ble_gatt_chr_def[]) {
@@ -338,6 +361,14 @@ static const struct ble_gatt_svc_def services[] = {
           { .uuid = &OTA_UUID.u, .access_cb = ota_access,
             .flags = BLE_GATT_CHR_F_WRITE_NO_RSP | BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_WRITE_AUTHEN },
           { 0 } } },
+#ifdef CONFIG_LOGGER_V2X
+    { .type = BLE_GATT_SVC_TYPE_PRIMARY, .uuid = &V2X_SVC_UUID.u,
+      .characteristics = (struct ble_gatt_chr_def[]) {
+          { .uuid = &V2X_STREAM_UUID.u, .access_cb = v2x_access, .val_handle = &v2x_handle, .flags = BLE_GATT_CHR_F_NOTIFY },
+          { .uuid = &V2X_MAC_UUID.u, .access_cb = v2x_access,
+            .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC | BLE_GATT_CHR_F_READ_AUTHEN },
+          { 0 } } },
+#endif
     { 0 },
 };
 
@@ -359,6 +390,9 @@ static int on_gap(struct ble_gap_event *ev, void *arg)
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGI(TAG, "phone gone (reason 0x%x)", ev->disconnect.reason);
         conn = BLE_HS_CONN_HANDLE_NONE; subscribed = false; encrypted = false;
+#ifdef CONFIG_LOGGER_V2X
+        v2x_subscribed = false;
+#endif
         ota_cancel();
         if (running) advertise();
         break;
@@ -367,6 +401,9 @@ static int on_gap(struct ble_gap_event *ev, void *arg)
         break;
     case BLE_GAP_EVENT_SUBSCRIBE:
         if (ev->subscribe.attr_handle == tx_handle) subscribed = ev->subscribe.cur_notify;
+#ifdef CONFIG_LOGGER_V2X
+        if (ev->subscribe.attr_handle == v2x_handle) v2x_subscribed = ev->subscribe.cur_notify;
+#endif
         break;
     case BLE_GAP_EVENT_ENC_CHANGE:
         encrypted = ev->enc_change.status == 0;
@@ -402,6 +439,11 @@ static void advertise(void)
     struct ble_hs_adv_fields r = { 0 };
     const char *name = ble_svc_gap_device_name();
     r.name = (const uint8_t *)name; r.name_len = strlen(name); r.name_is_complete = 1;
+#ifdef CONFIG_LOGGER_V2X
+    /* the V2X Map app scans for its service: 31 bytes leave 11 for the name next to it */
+    r.uuids128 = (ble_uuid128_t *)&V2X_SVC_UUID; r.num_uuids128 = 1; r.uuids128_is_complete = 0;
+    if (r.name_len > 11) { r.name_len = 11; r.name_is_complete = 0; }
+#endif
     ble_gap_adv_rsp_set_fields(&r);
     /* 152.5 ms: one of the intervals Apple's accessory guidelines recommend for quick discovery */
     struct ble_gap_adv_params p = { .conn_mode = BLE_GAP_CONN_MODE_UND, .disc_mode = BLE_GAP_DISC_MODE_GEN,
@@ -467,6 +509,9 @@ void ble_stop(void)
     ble_gap_adv_stop();
     if (nimble_port_stop() == 0) nimble_port_deinit();
     conn = BLE_HS_CONN_HANDLE_NONE; subscribed = false;
+#ifdef CONFIG_LOGGER_V2X
+    v2x_subscribed = false;
+#endif
 }
 
 bool ble_connected(void) { return running && conn != BLE_HS_CONN_HANDLE_NONE; }
@@ -531,3 +576,28 @@ void ble_send_round(const char *stored)
     tx_line("%s %s", word, stored + 2);
     if (stored[0] == 'S') send_status();
 }
+
+#ifdef CONFIG_LOGGER_V2X
+/* Never waits: the receive task must keep up with the radio. A record cut short is skipped by the app's resync. */
+bool ble_v2x_frame(int64_t dev_ms, const uint8_t *b, size_t n)
+{
+    uint16_t c = conn;
+    if (!v2x_subscribed || !encrypted || c == BLE_HS_CONN_HANDLE_NONE) return true;
+    static uint8_t rec[14 + 1600];
+    if (n > sizeof rec - 14) return false;
+    uint32_t sec = (uint32_t)(dev_ms / 1000), usec = (uint32_t)(dev_ms % 1000) * 1000;
+    memcpy(rec, "ITS5", 4);
+    for (int i = 0; i < 4; i++) { rec[4 + i] = (uint8_t)(sec >> 8 * i); rec[8 + i] = (uint8_t)(usec >> 8 * i); }
+    rec[12] = (uint8_t)n; rec[13] = (uint8_t)(n >> 8);
+    memcpy(rec + 14, b, n);
+    size_t total = 14 + n, chunk = ble_att_mtu(c);
+    chunk = chunk > 23 ? chunk - 3 : 20;
+    if (os_msys_num_free() < (int)((total + chunk - 1) / chunk) + 10) return false;   /* the logger's own lines go first */
+    for (size_t o = 0; o < total; o += chunk) {
+        size_t k = total - o < chunk ? total - o : chunk;
+        struct os_mbuf *om = ble_hs_mbuf_from_flat(rec + o, k);
+        if (!om || ble_gatts_notify_custom(c, v2x_handle, om)) return false;   /* consumes om */
+    }
+    return true;
+}
+#endif

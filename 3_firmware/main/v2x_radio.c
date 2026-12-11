@@ -41,7 +41,7 @@ static bool cap_full;
 
 /* counters since the last round's fields; the car as OBD last saw it */
 static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
-static uint32_t n_frames, n_ego, n_drop, n_cam_lines;
+static uint32_t n_frames, n_ego, n_drop, n_cam_lines, n_ble_lost;
 static int32_t rssi_ego_sum;
 static double car_lat = NAN, car_lon = NAN, car_kmh = NAN;
 static int64_t last_win_ms = -1; static int last_win_ok = -1;
@@ -111,6 +111,7 @@ static void v2x_task(void *arg)
         rx_t *r;
         if (xQueueReceive(q, &r, portMAX_DELAY) != pdTRUE) continue;
         cap_put(r);
+        bool ble_ok = ble_v2x_frame(r->dev_ms, r->b, r->len);
         v2x_msg_t m;
         bool own = false;
         if (v2x_decode(r->b, r->len, &m)) {
@@ -118,6 +119,12 @@ static void v2x_task(void *arg)
             double la = car_lat, lo = car_lon, kmh = car_kmh;
             portEXIT_CRITICAL(&mux);
             own = v2x_ego_feed(&ego, &m, r->dev_ms, la, lo, kmh);
+            /* which sender is the own car, for the app's map; again every 10 s for an app that connects later */
+            static uint8_t told[6]; static int64_t told_at = -10000;
+            if (own && (memcmp(told, m.mac, 6) || r->dev_ms - told_at >= 10000)) {
+                ble_say("v2x own %02x:%02x:%02x:%02x:%02x:%02x", m.mac[0], m.mac[1], m.mac[2], m.mac[3], m.mac[4], m.mac[5]);
+                memcpy(told, m.mac, 6); told_at = r->dev_ms;
+            }
             /* 1 line/s: at the full ~3 Hz the 512 kB upload buffer is full after 12 min without WLAN
              * and overwrites the OBD rows too; the capture keeps every frame. A changed light or pedal/ACC
              * state is written at once, so short blinks and brake taps are not lost. */
@@ -133,6 +140,7 @@ static void v2x_task(void *arg)
         portENTER_CRITICAL(&mux);
         n_frames++;
         if (own) { n_ego++; rssi_ego_sum += r->rssi; }
+        if (!ble_ok) n_ble_lost++;
         portEXIT_CRITICAL(&mux);
         free(r);
     }
@@ -199,13 +207,14 @@ int64_t v2x_window(int timeout_s)
 size_t v2x_round_fields(char *line, size_t cap_, size_t n)
 {
     portENTER_CRITICAL(&mux);
-    uint32_t fr = n_frames, eg = n_ego, dr = n_drop, cl = n_cam_lines; int32_t rs = rssi_ego_sum;
-    n_frames = n_ego = n_drop = n_cam_lines = 0; rssi_ego_sum = 0;
+    uint32_t fr = n_frames, eg = n_ego, dr = n_drop, cl = n_cam_lines, bl = n_ble_lost; int32_t rs = rssi_ego_sum;
+    n_frames = n_ego = n_drop = n_cam_lines = n_ble_lost = 0; rssi_ego_sum = 0;
     portEXIT_CRITICAL(&mux);
     n = lp_field(line, cap_, n, "v2x_frames", fr);
     n = lp_field(line, cap_, n, "v2x_ego", eg);
     if (eg) n = lp_field(line, cap_, n, "v2x_rssi_ego", (double)rs / eg);
     if (dr) n = lp_field(line, cap_, n, "v2x_drop", dr);
+    if (bl) n = lp_field(line, cap_, n, "v2x_ble_lost", bl);
     n = lp_field(line, cap_, n, "v2x_cam_lines", cl);
     n = lp_field(line, cap_, n, "v2x_cap_kb", cap_off / 1024);
     n = lp_field(line, cap_, n, "v2x_changes", ego.changes);
