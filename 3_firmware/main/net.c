@@ -25,7 +25,7 @@ static TaskHandle_t task;
 static const cfg_t *cfg;
 static uint32_t epoch;
 static volatile uint32_t req_gen, done_gen;
-static volatile bool stopping, wifi_up;
+static volatile bool stopping, wifi_up, held;
 static int64_t last_sync_dev = -1;
 static char cur_ssid[33];
 static int64_t last_ok_ms = -1;
@@ -115,9 +115,40 @@ static void scan_report(void)
     if (!(xEventGroupGetBits(eg) & BIT_IP)) wifi_off();
 }
 
+/* the access point of the last connection: tried first, without a scan (a scan of both bands takes up to 20 s) */
+static int last_pick = -1;
+static uint8_t last_bssid[6], last_chan;
+
+static bool join(int pick, const uint8_t *bssid, uint8_t chan, int wait_ms)
+{
+    if (!wifi_up) { if (esp_wifi_start() != ESP_OK) return false; wifi_up = true; }
+    wifi_config_t wc = { 0 };
+    strlcpy((char *)wc.sta.ssid, cfg->wifi_ssid[pick], sizeof wc.sta.ssid);
+    strlcpy((char *)wc.sta.password, cfg->wifi_pass[pick], sizeof wc.sta.password);
+    /* that access point: left to itself the driver takes the first one with the name, in a mesh often the weakest */
+    wc.sta.bssid_set = true; memcpy(wc.sta.bssid, bssid, 6); wc.sta.channel = chan;
+    esp_wifi_set_config(WIFI_IF_STA, &wc);
+    xEventGroupClearBits(eg, BIT_DOWN);
+    last_reason = 0;
+    if (esp_wifi_connect() != ESP_OK) return false;
+    EventBits_t b = xEventGroupWaitBits(eg, BIT_IP | BIT_DOWN, pdFALSE, pdFALSE, pdMS_TO_TICKS(wait_ms));
+    if (!(b & BIT_IP)) { esp_wifi_disconnect(); return false; }
+    problem[0] = 0;
+    strlcpy(cur_ssid, cfg->wifi_ssid[pick], sizeof cur_ssid);
+    last_pick = pick; memcpy(last_bssid, bssid, 6); last_chan = chan;
+    return true;
+}
+
 static bool connect_known(void)
 {
     if (xEventGroupGetBits(eg) & BIT_IP) return true;
+    if (last_pick >= 0 && cfg->wifi_ssid[last_pick][0]) {
+        int64_t t0 = dev_ms();
+        if (join(last_pick, last_bssid, last_chan, 6000)) {
+            ESP_LOGI(TAG, "back on %s without a scan (%lld ms)", cur_ssid, (long long)(dev_ms() - t0));
+            return true;
+        }
+    }
     uint16_t n;
     wifi_ap_record_t *recs = scan(&n);
     if (!wifi_up) return false;
@@ -136,24 +167,12 @@ static bool connect_known(void)
         ESP_LOGW(TAG, "%s", problem);
         wifi_off(); return false;
     }
-    wifi_config_t wc = { 0 };
-    strlcpy((char *)wc.sta.ssid, cfg->wifi_ssid[pick], sizeof wc.sta.ssid);
-    strlcpy((char *)wc.sta.password, cfg->wifi_pass[pick], sizeof wc.sta.password);
-    /* that access point: left to itself the driver takes the first one with the name, in a mesh often the weakest */
-    wc.sta.bssid_set = true; memcpy(wc.sta.bssid, bssid, 6); wc.sta.channel = chan;
-    esp_wifi_set_config(WIFI_IF_STA, &wc);
-    xEventGroupClearBits(eg, BIT_DOWN);
-    last_reason = 0;
-    if (esp_wifi_connect() != ESP_OK) { wifi_off(); return false; }
-    EventBits_t b = xEventGroupWaitBits(eg, BIT_IP | BIT_DOWN, pdFALSE, pdFALSE, pdMS_TO_TICKS(15000));
-    if (!(b & BIT_IP)) {
+    if (!join(pick, bssid, chan, 15000)) {
         ESP_LOGW(TAG, "%s in range, but no connection (reason %u)", cfg->wifi_ssid[pick], last_reason);
         snprintf(problem, sizeof problem, "%s: %s", cfg->wifi_ssid[pick], reason_text(last_reason));
         wifi_off(); return false;
     }
-    problem[0] = 0;
     ESP_LOGI(TAG, "connected to %s (channel %u, %d dBm)", cfg->wifi_ssid[pick], chan, best);
-    strlcpy(cur_ssid, cfg->wifi_ssid[pick], sizeof cur_ssid);
     return true;
 }
 
@@ -305,6 +324,12 @@ static void net_task(void *arg)
         if ((xEventGroupGetBits(eg) & BIT_IP) && wait > KEEPALIVE_MS) wait = KEEPALIVE_MS;
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait > 0 ? wait : 0));
         if (stopping) break;
+        if (held) {                                     /* Car2X has the radio: no scan, no upload, no keepalive */
+            wifi_off();
+            next_upload = dev_ms() + cfg->upload_every_s * 1000LL;
+            done_gen = req_gen;
+            continue;
+        }
         if (scan_asked) { scan_asked = false; scan_report(); }
         if (req_gen != done_gen || dev_ms() >= next_upload) {
             uint32_t gen = req_gen;
@@ -353,6 +378,14 @@ void net_stop(void)
     stopping = true;
     xTaskNotifyGive(task);
     for (int i = 0; i < 100 && task; i++) vTaskDelay(pdMS_TO_TICKS(100));
+}
+
+void net_hold(bool hold)
+{
+    held = hold;
+    if (!task) return;
+    xTaskNotifyGive(task);
+    for (int i = 0; hold && wifi_up && i < 50; i++) vTaskDelay(pdMS_TO_TICKS(100));   /* let a running attempt end */
 }
 
 void net_scan(void)

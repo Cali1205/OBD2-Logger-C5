@@ -1,0 +1,4 @@
+# Car2X test build (branch car2x-poc), see main/v2x_radio.c
+CONFIG_LOGGER_V2X=y
+CONFIG_ESP_WIFI_IRAM_OPT=n
+CONFIG_ESP_WIFI_RX_IRAM_OPT=n

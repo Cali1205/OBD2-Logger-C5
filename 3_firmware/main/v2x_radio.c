@@ -1,0 +1,229 @@
+/* Car2X test build (CONFIG_LOGGER_V2X): the radio listens on the ITS-G5 control channel (5900 MHz, 802.11p)
+ * while the car moves and hands itself to the WLAN for an upload when the car stands.
+ *  - every ITS-G5 frame goes into the unused firmware slot as a pcap (radiotap with RSSI), kept across
+ *    power-ons until the slot is full; read it with tools/v2x_dump.py
+ *  - the own car's CAMs become V lines (table cam)
+ *  - counters go into each round's S line (v2x_*), so a drive without a laptop still tells how it went
+ * Receive only: nothing is ever sent on 5.9 GHz. phy_11p_set/phy_change_channel are undocumented
+ * functions of the PHY library (as used by github.com/pit711/V2X2MAP). */
+#include "sdkconfig.h"
+#ifdef CONFIG_LOGGER_V2X
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_ota_ops.h"
+#include "esp_partition.h"
+#include "esp_system.h"
+#include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include "logger.h"
+#include "v2x.h"
+
+void phy_11p_set(int enable, int unknown);
+void phy_change_channel(int mhz, int a, int b, int c);
+
+static const char *TAG = "v2x";
+#define V2X_MHZ 5900                  /* G5CC, the control channel CAMs go out on */
+#define MAX_FRAME 1600
+
+typedef struct { int64_t dev_ms; int8_t rssi; uint16_t len; uint8_t b[]; } rx_t;
+
+static QueueHandle_t q;
+static volatile bool on;
+static const esp_partition_t *cap;    /* the firmware slot not running */
+static uint32_t cap_off, cap_erased;  /* write position, end of the erased part */
+static bool cap_full;
+
+/* counters since the last round's fields; the car as OBD last saw it */
+static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t n_frames, n_ego, n_drop, n_cam_lines;
+static int32_t rssi_ego_sum;
+static double car_lat = NAN, car_lon = NAN, car_kmh = NAN;
+static int64_t last_win_ms = -1; static int last_win_ok = -1;
+static v2x_ego_t ego;
+
+/* ---------------------------------------------------------------- capture into the free firmware slot */
+static void cap_open(void)
+{
+    cap = esp_ota_get_next_update_partition(NULL);
+    if (!cap) { ESP_LOGW(TAG, "no free firmware slot: no capture"); return; }
+    uint32_t magic = 0;
+    esp_partition_read(cap, 0, &magic, 4);
+    if (magic != 0xa1b2c3d4u) {
+        /* pcap, version 2.4, snaplen 65535, linktype 127 (radiotap) */
+        static const uint32_t hdr[6] = { 0xa1b2c3d4u, 0x00040002u, 0, 0, 65535, 127 };
+        esp_partition_erase_range(cap, 0, 4096);
+        esp_partition_write(cap, 0, hdr, sizeof hdr);
+        cap_off = 24; cap_erased = 4096;
+    } else {
+        /* carry on behind the last record: an erased length ends the list */
+        uint32_t o = 24, h[4];
+        while (o + 16 <= cap->size && esp_partition_read(cap, o, h, 16) == ESP_OK && h[2] != 0xFFFFFFFFu && h[2] <= MAX_FRAME + 16)
+            o += 16 + h[2];
+        cap_off = o; cap_erased = (o + 4095) & ~4095u;
+    }
+    ESP_LOGI(TAG, "capture in %s at %u of %u kB", cap->label, (unsigned)(cap_off / 1024), (unsigned)(cap->size / 1024));
+}
+
+static void cap_put(const rx_t *r)
+{
+    if (!cap || cap_full || ota_running()) return;
+    uint8_t rec[16 + 9 + MAX_FRAME];
+    uint32_t incl = 9 + r->len;
+    uint32_t h[4] = { (uint32_t)(r->dev_ms / 1000), (uint32_t)(r->dev_ms % 1000) * 1000, incl, incl };
+    /* radiotap: version 0, length 9, present: dBm antenna signal */
+    const uint8_t rt[9] = { 0, 0, 9, 0, 0x20, 0, 0, 0, (uint8_t)r->rssi };
+    memcpy(rec, h, 16); memcpy(rec + 16, rt, 9); memcpy(rec + 25, r->b, r->len);
+    uint32_t n = 16 + incl;
+    if (cap_off + n > cap->size) { cap_full = true; ESP_LOGW(TAG, "capture slot full"); return; }
+    while (cap_off + n > cap_erased) { esp_partition_erase_range(cap, cap_erased, 4096); cap_erased += 4096; }
+    esp_partition_write(cap, cap_off, rec, n);
+    cap_off += n;
+}
+
+/* ---------------------------------------------------------------- receive */
+static void on_rx(void *buf, wifi_promiscuous_pkt_type_t type)
+{
+    const wifi_promiscuous_pkt_t *p = buf;
+    if (type != WIFI_PKT_DATA || p->rx_ctrl.rx_state) return;
+    uint16_t len = p->rx_ctrl.dump_len;
+    if (len < 40 || len > MAX_FRAME) return;
+    /* LLC/SNAP behind a 24- or 26-byte header (QoS data) with the ITS-G5 ethertype */
+    const uint8_t *b = p->payload;
+    if (!((b[30] == 0x89 && b[31] == 0x47) || (b[32] == 0x89 && b[33] == 0x47))) return;
+    rx_t *r = malloc(sizeof *r + len);
+    if (!r) { n_drop++; return; }
+    r->dev_ms = dev_ms(); r->rssi = (int8_t)p->rx_ctrl.rssi; r->len = len;
+    memcpy(r->b, b, len);
+    if (xQueueSend(q, &r, 0) != pdTRUE) { free(r); n_drop++; }
+}
+
+static void v2x_task(void *arg)
+{
+    (void)arg;
+    static char l[400];
+    for (;;) {
+        rx_t *r;
+        if (xQueueReceive(q, &r, portMAX_DELAY) != pdTRUE) continue;
+        cap_put(r);
+        v2x_msg_t m;
+        bool own = false;
+        if (v2x_decode(r->b, r->len, &m)) {
+            portENTER_CRITICAL(&mux);
+            double la = car_lat, lo = car_lon, kmh = car_kmh;
+            portEXIT_CRITICAL(&mux);
+            own = v2x_ego_feed(&ego, &m, r->dev_ms, la, lo, kmh);
+            if (own && m.cam && v2x_line(&m, r->dev_ms, l, sizeof l)) { storage_append(l); n_cam_lines++; }
+        }
+        portENTER_CRITICAL(&mux);
+        n_frames++;
+        if (own) { n_ego++; rssi_ego_sum += r->rssi; }
+        portEXIT_CRITICAL(&mux);
+        free(r);
+    }
+}
+
+/* ---------------------------------------------------------------- radio */
+void v2x_radio_start(void)
+{
+    if (on) return;
+    if (!q) {
+        q = xQueueCreate(24, sizeof(rx_t *));
+        cap_open();
+        xTaskCreate(v2x_task, "v2x", 4096, NULL, 3, NULL);
+    }
+    net_hold(true);                                    /* the WLAN gives the radio up */
+    esp_err_t e = esp_wifi_start();
+    wifi_promiscuous_filter_t f = { .filter_mask = WIFI_PROMIS_FILTER_MASK_DATA };
+    esp_wifi_set_promiscuous_filter(&f);
+    esp_wifi_set_promiscuous_rx_cb(on_rx);
+    esp_wifi_set_promiscuous(true);
+    phy_11p_set(1, 0);
+    esp_err_t c = esp_wifi_set_channel(140, WIFI_SECOND_CHAN_NONE);   /* a 5 GHz channel first, then the PHY to 5900 MHz */
+    phy_change_channel(V2X_MHZ, 1, 0, 0);
+    on = true;
+    ESP_LOGI(TAG, "listening on %d MHz (start %s, channel %s)", V2X_MHZ, esp_err_to_name(e), esp_err_to_name(c));
+}
+
+void v2x_radio_stop(void)
+{
+    if (!on) return;
+    esp_wifi_set_promiscuous(false);
+    phy_11p_set(0, 0);
+    esp_wifi_stop();
+    on = false;
+    net_hold(false);
+}
+
+void v2x_car(double lat, double lon, double kmh)
+{
+    portENTER_CRITICAL(&mux);
+    car_lat = lat; car_lon = lon; car_kmh = kmh;
+    portEXIT_CRITICAL(&mux);
+}
+
+/* the car stands: radio to the WLAN, upload, back. Returns the time it took. */
+int64_t v2x_window(int timeout_s)
+{
+    int64_t t0 = dev_ms(), before;
+    char ssid[33]; int64_t jolt;
+    net_status(ssid, sizeof ssid, &before, &jolt);
+    v2x_radio_stop();
+    storage_rotate();
+    net_flush(timeout_s);
+    int64_t after;
+    net_status(ssid, sizeof ssid, &after, &jolt);
+    v2x_radio_start();
+    last_win_ms = dev_ms() - t0;
+    last_win_ok = after != before;
+    ESP_LOGI(TAG, "WLAN window: %lld ms, upload %s", (long long)last_win_ms, last_win_ok ? "done" : "not done");
+    return last_win_ms;
+}
+
+/* the counters into a round's line, then from zero */
+size_t v2x_round_fields(char *line, size_t cap_, size_t n)
+{
+    portENTER_CRITICAL(&mux);
+    uint32_t fr = n_frames, eg = n_ego, dr = n_drop, cl = n_cam_lines; int32_t rs = rssi_ego_sum;
+    n_frames = n_ego = n_drop = n_cam_lines = 0; rssi_ego_sum = 0;
+    portEXIT_CRITICAL(&mux);
+    n = lp_field(line, cap_, n, "v2x_frames", fr);
+    n = lp_field(line, cap_, n, "v2x_ego", eg);
+    if (eg) n = lp_field(line, cap_, n, "v2x_rssi_ego", (double)rs / eg);
+    if (dr) n = lp_field(line, cap_, n, "v2x_drop", dr);
+    n = lp_field(line, cap_, n, "v2x_cam_lines", cl);
+    n = lp_field(line, cap_, n, "v2x_cap_kb", cap_off / 1024);
+    n = lp_field(line, cap_, n, "v2x_changes", ego.changes);
+    n = lp_field(line, cap_, n, "heap_min_kb", esp_get_minimum_free_heap_size() / 1024);
+    if (last_win_ms >= 0) {
+        n = lp_field(line, cap_, n, "v2x_win_ms", (double)last_win_ms);
+        n = lp_field(line, cap_, n, "v2x_win_ok", last_win_ok);
+        last_win_ms = -1;
+    }
+    return n;
+}
+
+/* On the desk (no car): 30 s listening, a WLAN window, again - twenty times, everything on the console. */
+void v2x_bench(void)
+{
+    ESP_LOGW(TAG, "bench test: 20 x (30 s Car2X, WLAN upload window)");
+    for (int i = 1; i <= 20; i++) {
+        v2x_radio_start();
+        for (int k = 0; k < 6; k++) {
+            vTaskDelay(pdMS_TO_TICKS(5000));
+            static char l[300]; size_t n = v2x_round_fields(l, sizeof l, 0);
+            l[n] = 0;
+            ESP_LOGI(TAG, "cycle %d: %s, heap now %u", i, l, (unsigned)esp_get_free_heap_size());
+            if (vbat_read() > 6.0) esp_restart();
+        }
+        v2x_window(30);
+    }
+    v2x_radio_stop();
+    ESP_LOGW(TAG, "bench test done");
+}
+#endif

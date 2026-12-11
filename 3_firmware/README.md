@@ -129,6 +129,34 @@ fixed rule); with several open requests of the same service at once the first ma
 and corrects itself with the next one. The sniffer never sleeps: unplug the Y-cable after the session.
 The decoder is tested with `node test/host/sniff_test.cjs`.
 
+## Car2X test build (branch `car2x-poc`)
+
+The logger image with an ITS-G5 receiver: while the car moves, the radio listens on the Car2X
+control channel (5900 MHz, 802.11p, receive only). Standing still for 15 s, it hands the radio to
+the WLAN for an upload (at most every two minutes), then goes back. The own car's CAMs become `V`
+lines, table `cam` (position, speed, heading, acceleration, yaw rate, curvature, steering wheel,
+brake/gas/ACC bits, lights, `tst` = GN time). The own car is the sender where OBD puts the car; it is
+followed through its pseudonym changes (`components/core/v2x.c`).
+
+```
+idf.py -B build-v2x -D SDKCONFIG=build-v2x/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.v2x" build
+idf.py -B build-v2x -D SDKCONFIG=build-v2x/sdkconfig -p <port> flash
+```
+
+For the test drive it records two things without a laptop:
+- every ITS-G5 frame as a pcap in the firmware slot it does not run from (1.7 MB, about 75 minutes
+  of driving, kept across power-ons). Read it on the PC: `python tools/v2x_dump.py COM4 drive.pcap`,
+  then Wireshark or `test_v2x drive.pcap`.
+- counters in every round's `signals` line: `v2x_frames`, `v2x_ego`, `v2x_rssi_ego`, `v2x_drop`,
+  `v2x_cam_lines`, `v2x_cap_kb`, `v2x_changes`, `heap_min_kb`, and after a WLAN window `v2x_win_ms`,
+  `v2x_win_ok`.
+
+On USB without a car it runs a desk test instead: 20 × (30 s listening, WLAN window), on the console.
+The app's firmware update overwrites the capture (same slot), and installs `firmware-latest` from `main`.
+The receive functions (`phy_11p_set`, `phy_change_channel`) are undocumented parts of the PHY library
+in ESP-IDF 5.5.6 (as used by github.com/pit711/V2X2MAP); an IDF update may change them. Decoder tests:
+`gcc -std=c11 -Icomponents/core/include -Itest/host test/host/test_v2x.c components/core/[a-z]*.c -lm`.
+
 ## Setting up
 
 1. Format the microSD with FAT32, copy `CONFIG.TXT.example` as `CONFIG.TXT` to the root directory, fill it in.

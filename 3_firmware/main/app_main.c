@@ -8,6 +8,7 @@
  *
  * Readings go to the card as text lines with the device clock; trips and charges are summarised
  * when they end. Whenever a known WLAN is in range the files are uploaded to InfluxDB 3. */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -133,6 +134,9 @@ static bool hold_for_app(void)
 
 static void go_to_sleep(sess_t *s)
 {
+#ifdef CONFIG_LOGGER_V2X
+    v2x_radio_stop();                            /* the upload below needs the radio */
+#endif
     led_rgb(0, 0, 8);
     can_stop();
     close_sessions(s);
@@ -204,6 +208,9 @@ static int read_round(uint32_t round, uint8_t *fail, bool *dropped, sample_t *x)
     n = lp_field(line, sizeof line, n, "soc_pct", x->soc);
     if (x->has_current && x->has_voltage) n = lp_field(line, sizeof line, n, "power_kw", x->current_a * x->voltage_v / 1000.0);
     n = lp_field(line, sizeof line, n, "vbat_v", vbat_read());
+#ifdef CONFIG_LOGGER_V2X
+    n = v2x_round_fields(line, sizeof line, n);
+#endif
 
     static char stored[sizeof line + 32];
     snprintf(stored, sizeof stored, "S %lld %s", (long long)x->dev_ms, line);
@@ -241,6 +248,10 @@ static void active(bool usb)
     static sess_t sess;
     sess_init(&sess, cfg.trip_gap_s);
     if (!can_start()) { ESP_LOGE(TAG, "CAN did not start"); if (usb) return; go_to_sleep(NULL); }
+#ifdef CONFIG_LOGGER_V2X
+    v2x_radio_start();
+    int64_t still_since = -1, last_window = dev_ms();
+#endif
     int64_t last_busy = dev_ms();
     int silent = 0;
     bool heard = false;
@@ -273,6 +284,17 @@ static void active(bool usb)
             while ((n = sess_feed(&sess, &x, sline, sizeof sline))) { storage_append(sline); ble_send_round(sline); ESP_LOGI(TAG, "%s", sline); }
             ble_session(sess.trip.active ? sess.trip.start_ms : -1, sess.charge.active ? sess.charge.start_ms : -1);
             keep_open(&sess);
+#ifdef CONFIG_LOGGER_V2X
+            /* the own car is the sender where OBD puts the car; standing 15 s: a WLAN window, at most every two minutes */
+            v2x_car(x.has_gps ? x.lat : NAN, x.has_gps ? x.lon : NAN, x.has_speed ? x.speed : NAN);
+            bool still = x.has_speed && x.speed < 1;
+            if (!still) still_since = -1;
+            else if (still_since < 0) still_since = dev_ms();
+            if (still && dev_ms() - still_since >= 15000 && dev_ms() - last_window >= 120000) {
+                v2x_window(20);
+                last_window = dev_ms();
+            }
+#endif
         }
         silent = answered ? 0 : silent + 1;
         if (sess_busy(&sess, dev_ms())) last_busy = dev_ms();
@@ -304,8 +326,14 @@ static void active(bool usb)
 static void bench(void)
 {
     ESP_LOGW(TAG, "no supply at OBD pin 16 - on USB, never sleeping");
+#ifdef CONFIG_LOGGER_V2X
+    v2x_bench();
+#endif
     for (int i = 0;; i++) {
         if (i % 6 == 0 && can_present()) active(true);    /* every 30 s: is a car on the bus? */
+#ifdef CONFIG_LOGGER_V2X
+        v2x_radio_stop();
+#endif
         led_rgb(6, 3, 0);
         if (i % 12 == 0) net_flush(40);
         led_rgb(0, 0, 0);
