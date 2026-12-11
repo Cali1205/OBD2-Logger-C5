@@ -256,7 +256,11 @@ add({"type": "geomap", "title": "Strecke laut Car2X (Farbe: Querbeschleunigung)"
      "options": {"view": {"id": "fit", "allLayers": True, "lastOnly": False, "padding": 5, "lat": 51, "lon": 10, "zoom": 17},
                  "controls": {"showZoom": True, "mouseWheelZoom": True},
                  "basemap": {"type": "osm-standard", "name": "Karte"},
-                 "layers": [{"type": "markers", "name": "Car2X", "config": {"showLegend": True, "style": {
+                 # the route layer follows the shared crosshair (marks the hovered moment); markers carry the colours
+                 "layers": [{"type": "route", "name": "Fahrt", "config": {"style": {
+                     "size": {"fixed": 2}, "color": {"fixed": "blue"}}},
+                     "location": {"mode": "coords", "latitude": "latitude", "longitude": "longitude"}},
+                    {"type": "markers", "name": "Car2X", "config": {"showLegend": True, "style": {
                      "size": {"fixed": 3}, "color": {"field": "quer", "fixed": "blue"}, "opacity": 0.9}},
                      "location": {"mode": "coords", "latitude": "latitude", "longitude": "longitude"}}],
                  "tooltip": {"mode": "details"}}},
@@ -277,6 +281,7 @@ dashboard = {
     "schemaVersion": 41,
     "time": {"from": "now-7d", "to": "now"},
     "refresh": "",
+    "graphTooltip": 1,       # shared crosshair: hovering a plot marks the same moment in the others and on the maps
     "templating": {"list": [
         {"name": "ds", "label": "Datenquelle", "type": "datasource", "query": "influxdb", "regex": ".*car.*|.*OBD2.*"},
         {"name": "vehicle", "label": "Fahrzeug", "type": "query", "datasource": DS, "refresh": 2,

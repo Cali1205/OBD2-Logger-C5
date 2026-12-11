@@ -11,6 +11,7 @@
     "to": "now"
   },
   "refresh": "",
+  "graphTooltip": 1,
   "templating": {
     "list": [
       {
@@ -2326,6 +2327,25 @@
           "name": "Karte"
         },
         "layers": [
+          {
+            "type": "route",
+            "name": "Fahrt",
+            "config": {
+              "style": {
+                "size": {
+                  "fixed": 2
+                },
+                "color": {
+                  "fixed": "blue"
+                }
+              }
+            },
+            "location": {
+              "mode": "coords",
+              "latitude": "latitude",
+              "longitude": "longitude"
+            }
+          },
           {
             "type": "markers",
             "name": "Car2X",
