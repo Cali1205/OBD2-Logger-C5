@@ -119,10 +119,15 @@ static void v2x_task(void *arg)
             portEXIT_CRITICAL(&mux);
             own = v2x_ego_feed(&ego, &m, r->dev_ms, la, lo, kmh);
             /* 1 line/s: at the full ~3 Hz the 512 kB upload buffer is full after 12 min without WLAN
-             * and overwrites the OBD rows too; the capture keeps every frame */
+             * and overwrites the OBD rows too; the capture keeps every frame. A changed light or pedal/ACC
+             * state is written at once, so short blinks and brake taps are not lost. */
             static int64_t last_line = -1000;
-            if (own && m.cam && r->dev_ms - last_line >= 1000 && v2x_line(&m, r->dev_ms, l, sizeof l)) {
+            static int last_lights = -1, last_ctl = -1;
+            bool changed = (m.lights >= 0 && m.lights != last_lights) || (m.accel_ctl >= 0 && m.accel_ctl != last_ctl);
+            if (own && m.cam && (changed || r->dev_ms - last_line >= 1000) && v2x_line(&m, r->dev_ms, l, sizeof l)) {
                 storage_append(l); n_cam_lines++; last_line = r->dev_ms;
+                if (m.lights >= 0) last_lights = m.lights;
+                if (m.accel_ctl >= 0) last_ctl = m.accel_ctl;
             }
         }
         portENTER_CRITICAL(&mux);

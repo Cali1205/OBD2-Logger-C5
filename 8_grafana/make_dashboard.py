@@ -189,7 +189,7 @@ panels[-1]["timeFrom"] = "5y"
 add({"type": "row", "title": "Car2X (eigene CAM-Nachrichten)", "collapsed": False, "panels": []}, 0, 68, 24, 1)
 CAM = f"FROM cam WHERE {WHERE} GROUP BY 1 ORDER BY 1"
 series("Geschwindigkeit: Car2X und OBD",
-       f"SELECT c.time, c.speed_kmh AS \"Car2X\", s.speed_kmh AS \"OBD\" FROM "
+       f"SELECT COALESCE(c.time, s.time) AS time, c.speed_kmh AS \"Car2X\", s.speed_kmh AS \"OBD\" FROM "
        f"(SELECT $__dateBin(time) AS time, avg(speed_kmh) AS speed_kmh {CAM}) c FULL JOIN "
        f"(SELECT $__dateBin(time) AS time, avg(speed_kmh) AS speed_kmh FROM signals WHERE {WHERE} GROUP BY 1) s "
        f"ON c.time = s.time ORDER BY 1",
@@ -212,6 +212,42 @@ series("Car2X-Empfang (pro Leserunde)",
        "none", 0, 85, w=24,
        overrides=[unit_override("Signal", "dBm", 0), unit_override("WLAN-Fenster", "s", 1)],
        right=["Signal", "WLAN-Fenster"])
+series("Kurs und Krümmung",
+       f"SELECT $__dateBin(time) AS time, avg(heading_deg) AS \"Kurs\", avg(curvature) AS \"Krümmung\" {CAM}",
+       "degree", 12, 85,
+       overrides=[unit_override("Krümmung", "none", 4, "Krümmung (1/m, + links)")], right=["Krümmung"])
+panels[-2]["gridPos"]["w"] = 12      # reception panel shares its row now
+
+
+def bits(col, names):
+    sel = ", ".join(f"max(CASE WHEN (CAST({col} AS BIGINT) & {b}) > 0 THEN 1 ELSE 0 END) AS \"{n}\"" for b, n in names)
+    return f"SELECT $__dateBin(time) AS time, {sel} FROM cam WHERE {WHERE} AND {col} >= 0 GROUP BY 1 ORDER BY 1"
+
+
+# CDD bit strings, first bit = highest value (see components/core/include/v2x.h)
+LIGHTS = [(32, "Blinker links"), (16, "Blinker rechts"), (128, "Abblendlicht"), (64, "Fernlicht"),
+          (8, "Tagfahrlicht"), (2, "Nebellicht"), (1, "Standlicht"), (4, "Rückfahrlicht")]
+CTL = [(4, "ACC aktiv"), (2, "Tempomat"), (1, "Begrenzer"), (64, "Bremspedal"), (32, "Gaspedal"),
+       (16, "Notbremsung"), (8, "Kollisionswarnung")]
+add({"type": "state-timeline", "title": "Licht, Pedale und Assistenten (Car2X)",
+     "targets": [target(bits("lights", LIGHTS), "A"), target(bits("accel_ctl", CTL), "B"),
+                 target(f"SELECT $__dateBin(time) AS time, max(reverse) AS \"Rückwärtsgang\" {CAM}", "C")],
+     "fieldConfig": {"defaults": {"color": {"mode": "thresholds"},
+                                  "thresholds": {"mode": "absolute", "steps": [{"color": "transparent", "value": None},
+                                                                               {"color": "green", "value": 1}]},
+                                  "mappings": [{"type": "value", "options": {"0": {"text": "aus"}, "1": {"text": "an"}}}],
+                                  "custom": {"fillOpacity": 80, "lineWidth": 0}},
+                     "overrides": [{"matcher": {"id": "byName", "options": n},
+                                    "properties": [{"id": "thresholds", "value": {"mode": "absolute", "steps": [
+                                        {"color": "transparent", "value": None}, {"color": c, "value": 1}]}}]}
+                                   for n, c in [("Blinker links", "orange"), ("Blinker rechts", "orange"),
+                                                ("Fernlicht", "blue"), ("Bremspedal", "red"), ("Notbremsung", "dark-red"),
+                                                ("Kollisionswarnung", "dark-red"), ("Rückfahrlicht", "purple"),
+                                                ("Rückwärtsgang", "purple")]]},
+     "options": {"showValue": "never", "mergeValues": True, "rowHeight": 0.8, "alignValue": "left",
+                 "legend": {"showLegend": False}, "tooltip": {"mode": "multi"}}},
+    0, 93, 24, 12)
+
 add({"type": "geomap", "title": "Strecke laut Car2X (Farbe: Querbeschleunigung)",
      "targets": [target(f"SELECT time, lat AS latitude, lon AS longitude, acc_lat AS quer, speed_kmh FROM cam "
                         f"WHERE {WHERE} AND lat IS NOT NULL ORDER BY time LIMIT 20000")],
@@ -224,7 +260,14 @@ add({"type": "geomap", "title": "Strecke laut Car2X (Farbe: Querbeschleunigung)"
                      "size": {"fixed": 3}, "color": {"field": "quer", "fixed": "blue"}, "opacity": 0.9}},
                      "location": {"mode": "coords", "latitude": "latitude", "longitude": "longitude"}}],
                  "tooltip": {"mode": "details"}}},
-    0, 93, 24, 12)
+    0, 105, 24, 12)
+
+table("Alle Car2X-Werte (neueste zuerst)",
+      f"SELECT time, speed_kmh, heading_deg, acc_long, acc_lat, yaw_dps, curvature, steer_deg, alt_m, "
+      f"accel_ctl, lights, reverse, lat, lon, tst FROM cam WHERE {WHERE} ORDER BY time DESC LIMIT 2000",
+      [unit_override("lat", "none", 6), unit_override("lon", "none", 6), unit_override("tst", "none", 0),
+       unit_override("accel_ctl", "none", 0), unit_override("lights", "none", 0), unit_override("reverse", "none", 0),
+       unit_override("curvature", "none", 4)], 0, 117, 24, 10)
 
 dashboard = {
     "uid": "obd2logger",
