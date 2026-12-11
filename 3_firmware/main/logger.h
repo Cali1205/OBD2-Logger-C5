@@ -51,6 +51,8 @@ const char *net_problem(void);                   /* why the last WiFi attempt fa
 void net_status(char *ssid, size_t cap, int64_t *last_upload_ms, int64_t *last_jolt_ms);
 /* the newest point for jolt's live view; sent by the network task while a WLAN is up */
 void net_report(const sample_t *x, bool charging);
+/* true: the WLAN lets go of the radio (Car2X has it) and makes no attempt until released */
+void net_hold(bool hold);
 
 /* ---- ble.c: the app's link, text lines both ways (protocol: ../7_ios_app/PROTOCOL.md) */
 /* pair_window_s: how long a new phone may pair from now; -1 = always (bench), 0 = bonded phones only */
@@ -81,6 +83,15 @@ bool ota_feed(const uint8_t *data, size_t n);
 void ota_cancel(void);
 bool ota_running(void);
 void ota_confirm(void);                    /* a freshly updated image made it to app_main: keep it */
+
+#ifdef CONFIG_LOGGER_V2X              /* v2x_radio.c: Car2X test build */
+void v2x_radio_start(void);
+void v2x_radio_stop(void);                 /* the radio back to the WLAN */
+void v2x_car(double lat, double lon, double kmh);   /* the car as OBD sees it, NAN if unknown: finds the own car's messages */
+int64_t v2x_window(int timeout_s);         /* car standing: radio to the WLAN for an upload, then back; ms it took */
+size_t v2x_round_fields(char *line, size_t cap, size_t n);
+void v2x_bench(void);                      /* desk test without a car */
+#endif
 
 #ifdef CONFIG_LOGGER_CAN_SNIFF         /* sniff.c: listen-only capture with a control panel on the chip's own WLAN */
 void sniff_main(void) __attribute__((noreturn));

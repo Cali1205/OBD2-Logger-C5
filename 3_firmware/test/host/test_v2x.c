@@ -1,7 +1,8 @@
 /* Car2X decoding and own-car tracking (components/core/v2x.c).
  *   gcc -std=c11 -Wall -Wextra -Icomponents/core/include test/host/test_v2x.c components/core/[a-z]*.c -lm
  *   ./a.out                 frames in v2x_frames.h (real ones, positions moved)
- *   ./a.out capture.pcap    also a whole drive (linktype 105, as v2x2map records it): statistics and plausibility */
+ *   ./a.out capture.pcap    also a whole drive: statistics and plausibility. Linktype 105 (v2x2map) or
+ *                           127 (radiotap, the logger's own capture from tools/v2x_dump.py) */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -105,6 +106,8 @@ static void test_capture(const char *path)
     static uint8_t b[4 << 20];
     size_t len = fread(b, 1, sizeof b, fp); fclose(fp);
     if (len < 24 || *(uint32_t *)b != 0xa1b2c3d4u) { printf("not a pcap\n"); fails++; return; }
+    bool radiotap = *(uint32_t *)(b + 20) == 127;
+    int rssi_n = 0; double rssi_sum = 0;
     v2x_ego_t e = { 0 };
     int frames = 0, its = 0, cams = 0, ego = 0, hf = 0, lights = 0;
     double max_kmh = 0, max_dt = 0, err_yaw = 0, err_yaw_flip = 0, err_acc = 0; int n_yaw = 0, n_acc = 0;
@@ -113,6 +116,11 @@ static void test_capture(const char *path)
     for (size_t o = 24; o + 16 <= len;) {
         uint32_t s = *(uint32_t *)(b + o), us = *(uint32_t *)(b + o + 4), il = *(uint32_t *)(b + o + 8);
         const uint8_t *p = b + o + 16; o += 16 + il;
+        if (radiotap) {
+            uint16_t rl = (uint16_t)(p[2] | p[3] << 8);
+            if (rl == 9 && p[4] == 0x20) { rssi_sum += (int8_t)p[8]; rssi_n++; }   /* the logger's: dBm signal only */
+            p += rl; il -= rl;
+        }
         double t = s + us / 1e6;
         if (t0 < 0) t0 = t;
         frames++;
@@ -145,12 +153,13 @@ static void test_capture(const char *path)
     printf("  own CAMs with HF values %d, with lights %d; |yaw - heading turn| %.2f °/s, |acc - speed change| %.2f m/s² (means)\n",
            hf, lights, n_yaw ? err_yaw / n_yaw : NAN, n_acc ? err_acc / n_acc : NAN);
     printf("  (yaw with the opposite sign: %.2f °/s)\n", n_yaw ? err_yaw_flip / n_yaw : NAN);
+    if (rssi_n) printf("  RSSI mean %.1f dBm over %d frames\n", rssi_sum / rssi_n, rssi_n);
     printf("  own car's GN time vs phone clock: worst %lld ms\n", (long long)worst_clock);
     CHECK(its == frames, "every frame decodes");
     CHECK(ego > its * 9 / 10, "own car %d of %d", ego, its);
     CHECK(n_yaw > 100 && err_yaw / n_yaw < 3, "yaw rate plausible");
     CHECK(n_acc > 100 && err_acc / n_acc < 1, "acceleration plausible");
-    CHECK(llabs(worst_clock) < 5000, "GN time within 5 s of the phone");
+    if (!radiotap) CHECK(llabs(worst_clock) < 5000, "GN time within 5 s of the phone");   /* the logger stamps with its device clock */
 }
 
 int main(int argc, char **argv)

@@ -18,4 +18,8 @@ menu "OBD2 logger"
         bool "CAN sniffer: listen-only on a Y-cable, own WLAN with a control panel, raw log on the card"
         depends on !LOGGER_CAN_TEST
         default n
+    config LOGGER_V2X
+        bool "Car2X test: ITS-G5 receive on 5.9 GHz while driving, WLAN only while standing, capture in the free firmware slot"
+        depends on !LOGGER_CAN_TEST && !LOGGER_CAN_SNIFF
+        default n
 endmenu
