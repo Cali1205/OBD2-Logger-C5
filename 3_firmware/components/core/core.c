@@ -514,7 +514,7 @@ bool sess_busy(const sess_t *s, int64_t now)
 /* ================================================================ stored line -> line protocol */
 size_t line_to_lp(const char *line, const char *vtag, const sync_pt_t *pts, size_t npts, char *out, size_t cap)
 {
-    const char *table = line[0] == 'S' ? "signals" : line[0] == 'T' ? "trips" : line[0] == 'C' ? "charges" : NULL;
+    const char *table = line[0] == 'S' ? "signals" : line[0] == 'T' ? "trips" : line[0] == 'C' ? "charges" : line[0] == 'V' ? "cam" : NULL;
     if (!table || line[1] != ' ') return 0;
     char *end;
     long long dev = strtoll(line + 2, &end, 10);
