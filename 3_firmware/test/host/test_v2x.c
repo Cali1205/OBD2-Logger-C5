@@ -111,25 +111,31 @@ static void test_capture(const char *path)
     v2x_ego_t e = { 0 };
     int frames = 0, its = 0, cams = 0, ego = 0, hf = 0, lights = 0;
     double max_kmh = 0, max_dt = 0, err_yaw = 0, err_yaw_flip = 0, err_acc = 0; int n_yaw = 0, n_acc = 0;
-    double t0 = -1, last_t = -1, prev_head = NAN, prev_kmh = NAN, prev_t = 0;
+    double t0 = -1, toff = 0, tmax = 0, last_t = -1, prev_head = NAN, prev_kmh = NAN, prev_t = 0;
     int64_t worst_clock = 0;
     for (size_t o = 24; o + 16 <= len;) {
         uint32_t s = *(uint32_t *)(b + o), us = *(uint32_t *)(b + o + 4), il = *(uint32_t *)(b + o + 8);
         const uint8_t *p = b + o + 16; o += 16 + il;
+        int rssi = 0;
         if (radiotap) {
             uint16_t rl = (uint16_t)(p[2] | p[3] << 8);
-            if (rl == 9 && p[4] == 0x20) { rssi_sum += (int8_t)p[8]; rssi_n++; }   /* the logger's: dBm signal only */
+            if (rl == 9 && p[4] == 0x20) { rssi = (int8_t)p[8]; rssi_sum += rssi; rssi_n++; }   /* the logger's: dBm signal only */
             p += rl; il -= rl;
         }
-        double t = s + us / 1e6;
+        double t = s + us / 1e6 + toff;
+        /* the logger stamps with its device clock, which restarts at every power-on: keep time going forward */
+        if (t0 >= 0 && t < tmax) { toff += tmax - t + 60; t = tmax + 60; }
+        if (t > tmax) tmax = t;
         if (t0 < 0) t0 = t;
         frames++;
         v2x_msg_t m;
         if (!v2x_decode(p, il, &m)) continue;
         its++; cams += m.cam;
-        /* no OBD in a capture: while nothing is locked, the first sender heard stands in for the car's position
-         * (the drive starts at home with only the own car around) */
-        if (!v2x_ego_feed(&e, &m, (int64_t)((t - t0) * 1000), e.locked ? NAN : m.lat, e.locked ? NAN : m.lon, NAN)) continue;
+        /* no OBD in a capture: while nothing is locked, a sender stands in for the car's position - the first
+         * one heard, or with the logger's RSSI the first one closer than -70 dBm (the own car is at -50..-65,
+         * others mostly below -80; a capture spans several power-ons, each starting wherever the car was) */
+        bool near = !e.locked && (!rssi || rssi > -70);
+        if (!v2x_ego_feed(&e, &m, (int64_t)((t - t0) * 1000), near ? m.lat : NAN, near ? m.lon : NAN, NAN)) continue;
         ego++;
         /* the phone's clock against the own car's GNSS time */
         int64_t pc = (int64_t)(t * 1000), d = v2x_tst_utc_ms(m.tst, pc) - pc;
@@ -157,7 +163,8 @@ static void test_capture(const char *path)
     printf("  own car's GN time vs phone clock: worst %lld ms\n", (long long)worst_clock);
     CHECK(its == frames, "every frame decodes");
     CHECK(ego > its * 9 / 10, "own car %d of %d", ego, its);
-    CHECK(n_yaw > 100 && err_yaw / n_yaw < 3, "yaw rate plausible");
+    /* town driving makes the heading noisy: the sign must fit better than the opposite one */
+    CHECK(n_yaw > 100 && err_yaw / n_yaw < 5 && err_yaw < err_yaw_flip, "yaw rate plausible");
     CHECK(n_acc > 100 && err_acc / n_acc < 1, "acceleration plausible");
     if (!radiotap) CHECK(llabs(worst_clock) < 5000, "GN time within 5 s of the phone");   /* the logger stamps with its device clock */
 }

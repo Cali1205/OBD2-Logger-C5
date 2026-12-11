@@ -137,6 +137,12 @@ the WLAN for an upload (at most every two minutes), then goes back. The own car'
 lines, table `cam` (position, speed, heading, acceleration, yaw rate, curvature, steering wheel,
 brake/gas/ACC bits, lights, `tst` = GN time). The own car is the sender where OBD puts the car; it is
 followed through its pseudonym changes (`components/core/v2x.c`).
+At most one line per second goes into the upload buffer, plus one at once whenever the lights or the
+brake/gas/ACC bits change (at the full ~3 Hz the 512 kB buffer held only 12 minutes without WLAN and
+overwrote the OBD rows too). The Grafana dashboard shows the table in its "Car2X" row.
+
+Planned: Car2X as a setting (app toggle) in the normal image. Off, the logger works as before (OBD
+only, WLAN as usual); on, it receives Car2X while driving and switches to WLAN when standing.
 
 ```
 idf.py -B build-v2x -D SDKCONFIG=build-v2x/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.v2x" build
