@@ -10,6 +10,9 @@ enum LoggerUUID {
     static let rx = CBUUID(string: "0BD20002-C5A1-4E2B-9F6D-3A7C1E0B5D01")
     static let tx = CBUUID(string: "0BD20003-C5A1-4E2B-9F6D-3A7C1E0B5D01")
     static let ota = CBUUID(string: "0BD20004-C5A1-4E2B-9F6D-3A7C1E0B5D01")
+    /// Car2X build only: every received frame, in the format of V2X2MAP's receiver (so its V2X Map app works too)
+    static let car2xService = CBUUID(string: "B6E57E90-12D8-4A47-9B21-3F0000000001")
+    static let car2xStream = CBUUID(string: "B6E57E90-12D8-4A47-9B21-3F0000000002")
 }
 
 struct FoundLogger: Identifiable, Equatable {
@@ -60,6 +63,8 @@ final class LoggerLink: NSObject {
     private(set) var otaMessage: String?
     private(set) var log: [String] = []
     let sniffer = Sniffer()
+    let car2x = Car2X()
+    private(set) var hasCar2X = false      // the logger runs the Car2X build: the app shows its tab
 
     var knownDevice: UUID? {
         get { UserDefaults.standard.string(forKey: "logger.device").flatMap(UUID.init) }
@@ -71,6 +76,7 @@ final class LoggerLink: NSObject {
     @ObservationIgnored private var rx: CBCharacteristic?
     @ObservationIgnored private var tx: CBCharacteristic?
     @ObservationIgnored private var otaChar: CBCharacteristic?
+    @ObservationIgnored private var car2xChar: CBCharacteristic?
     @ObservationIgnored private var assembler = LineAssembler()
     @ObservationIgnored private var pendingMeta: [String: ConfigMeta] = [:]
     @ObservationIgnored private var configDraft: [ConfigEntry] = []
@@ -117,6 +123,7 @@ final class LoggerLink: NSObject {
         peripheral = nil
         deviceName = nil; firmware = nil; status = nil; latest = nil
         config = []; history = [:]; missing = [:]   // the trips belong to the car, they stay
+        hasCar2X = false; car2x.clear()
         phase = .idle
     }
 
@@ -196,6 +203,7 @@ final class LoggerLink: NSObject {
 
     private func handle(_ line: String) {
         if line.hasPrefix("c ") { sniffer.ingest(line); return }     // a sniffed frame: hundreds a second, not for the log
+        if line.hasPrefix("v2x own ") { car2x.own(String(line.dropFirst(8))); return }   // every 10 s while driving
         dataLog.record(line)
         let msg = LoggerMessage.parse(line)
         switch msg {
@@ -323,7 +331,7 @@ extension LoggerLink: CBCentralManagerDelegate {
 
     func centralManager(_ c: CBCentralManager, didConnect p: CBPeripheral) {
         phase = .pairing
-        p.discoverServices([LoggerUUID.service])
+        p.discoverServices([LoggerUUID.service, LoggerUUID.car2xService])
     }
 
     func centralManager(_ c: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
@@ -332,7 +340,7 @@ extension LoggerLink: CBCentralManagerDelegate {
     }
 
     func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
-        rx = nil; tx = nil; otaChar = nil
+        rx = nil; tx = nil; otaChar = nil; car2xChar = nil
         if pacer != nil || pendingImage != nil { pacer = nil; pendingImage = nil; otaProgress = nil; otaMessage = "Connection lost during the update" }
         if userDisconnected { phase = .idle; return }
         // the logger sleeps when the car is off: wait for it to come back
@@ -347,10 +355,19 @@ extension LoggerLink: CBPeripheralDelegate {
         guard let s = p.services?.first(where: { $0.uuid == LoggerUUID.service }) else {
             phase = .failed("No logger service found"); return
         }
+        if let v = p.services?.first(where: { $0.uuid == LoggerUUID.car2xService }) {
+            p.discoverCharacteristics([LoggerUUID.car2xStream], for: v)
+        }
         p.discoverCharacteristics([LoggerUUID.rx, LoggerUUID.tx, LoggerUUID.ota], for: s)
     }
 
     func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
+        if s.uuid == LoggerUUID.car2xService {
+            car2xChar = s.characteristics?.first { $0.uuid == LoggerUUID.car2xStream }
+            hasCar2X = car2xChar != nil
+            if let car2xChar, tx?.isNotifying == true { p.setNotifyValue(true, for: car2xChar) }   // else once paired
+            return
+        }
         for ch in s.characteristics ?? [] {
             switch ch.uuid {
             case LoggerUUID.rx: rx = ch
@@ -365,6 +382,7 @@ extension LoggerLink: CBPeripheralDelegate {
     }
 
     func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
+        if ch.uuid == LoggerUUID.car2xStream { car2x.feed(ch.value ?? Data()); return }
         guard ch.uuid == LoggerUUID.tx else { return }
         if let error {
             let e = error as NSError
@@ -389,6 +407,7 @@ extension LoggerLink: CBPeripheralDelegate {
         if ch.isNotifying {
             phase = .ready
             knownDevice = p.identifier
+            if let car2xChar { p.setNotifyValue(true, for: car2xChar) }   // paired now: the logger sends frames only then
             send("hello")
             // the phone's clock times the rounds of a drive without WiFi
             awaitingTime = true

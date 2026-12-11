@@ -39,6 +39,12 @@ checked on the PC (`pc_check/`, 21 checks). The app has not run against a real l
   iPhone. Every session is saved as a candump file (Files app → OBD2 Logger → Sniffs), which SavvyCAN or
   the WLAN sniffer's panel open too. The app keeps recording in the background, so OBDeleven can be in front.
 
+- **Car2X** (only with the logger's Car2X build): a live map of everything the logger hears over ITS-G5:
+  cars with heading, brake and indicators, emergency vehicles, hazard warnings, traffic lights. The own car is
+  marked (the logger knows it from OBD). Tapping a sender shows every decoded value. The decoder comes from
+  [v2x2map-ios](https://github.com/Cali1205/v2x2map-ios) (MIT, `OBD2Logger/Car2X/LICENSE-v2x2map.txt`); that
+  app works with the logger too.
+
 The app reconnects by itself as soon as the logger is in range and awake.
 
 ## Building
