@@ -238,16 +238,16 @@ static void car_clock(void)
 }
 
 /* usb: powered from USB with a working transceiver (test set-up, or the bench). There is no voltage
- * to go by, so it never sleeps; it returns once the bus stays silent. */
-static void active(bool usb)
+ * to go by, so it never sleeps; it returns once the bus stays silent, true if a car answered. */
+static bool active(bool usb)
 {
     static uint8_t fail[160]; static bool dropped[160];
     _Static_assert(sizeof fail == sizeof dropped, "same length");
     memset(fail, 0, sizeof fail); memset(dropped, 0, sizeof dropped);
-    if (profile_meb.nqueries > sizeof fail) { ESP_LOGE(TAG, "profile has too many queries"); if (usb) return; go_to_sleep(NULL); }
+    if (profile_meb.nqueries > sizeof fail) { ESP_LOGE(TAG, "profile has too many queries"); if (usb) return false; go_to_sleep(NULL); }
     static sess_t sess;
     sess_init(&sess, cfg.trip_gap_s);
-    if (!can_start()) { ESP_LOGE(TAG, "CAN did not start"); if (usb) return; go_to_sleep(NULL); }
+    if (!can_start()) { ESP_LOGE(TAG, "CAN did not start"); if (usb) return false; go_to_sleep(NULL); }
 #ifdef CONFIG_LOGGER_V2X
     v2x_radio_start();
     int64_t still_since = -1, last_window = dev_ms();
@@ -263,7 +263,7 @@ static void active(bool usb)
             /* two testers asking at once confuse the control units: the logger steps back while the other one works */
             can_stop();
             sniff_ble(cfg.v_awake);
-            if (!can_start()) { if (usb) { close_sessions(&sess); return; } go_to_sleep(&sess); }
+            if (!can_start()) { if (usb) { close_sessions(&sess); return heard; } go_to_sleep(&sess); }
             last_busy = dev_ms(); silent = 0;
         }
         if (!usb) ble_state("active", vbat_read());
@@ -275,7 +275,7 @@ static void active(bool usb)
         /* on USB a bus that never answered is not worth three rounds: back to waiting */
         if (usb && !answered && (!heard || silent >= 2)) {
             ESP_LOGI(TAG, "USB: transceiver powered, %s", heard ? "the car stopped answering" : "no car answering");
-            can_stop(); close_sessions(&sess); return;
+            can_stop(); close_sessions(&sess); return heard;
         }
         if (x.has_soc) {
             car_clock();
@@ -311,7 +311,7 @@ static void active(bool usb)
             }
             double v = vbat_read();
             if (!usb && v < cfg.v_awake) { ESP_LOGI(TAG, "%.2f V - the car is off", v); go_to_sleep(&sess); }
-            if (!can_start()) { if (usb) { close_sessions(&sess); return; } go_to_sleep(&sess); }
+            if (!can_start()) { if (usb) { close_sessions(&sess); return heard; } go_to_sleep(&sess); }
             last_busy = dev_ms(); silent = 0;
             continue;
         }
@@ -323,19 +323,31 @@ static void active(bool usb)
 /* No 12 V at OBD pin 16: on USB. The carrier board's transceiver then has no supply and there is
  * nothing to read; card, settings and upload can still be tried. A test set-up of only the Zero and
  * a transceiver breakout has a powered transceiver: then the bus is asked as in the car, without sleep. */
+/* On USB: is a car on the bus? Then it is read as in the car until it stops answering, and the trip
+ * goes up at once: on the car's USB socket the power may be gone soon after. */
+static bool car_check(void)
+{
+    if (!can_present() || !active(true)) return false;
+#ifdef CONFIG_LOGGER_V2X
+    v2x_radio_stop();
+#endif
+    net_flush(40);
+    return true;
+}
+
 static void bench(void)
 {
     ESP_LOGW(TAG, "no supply at OBD pin 16 - on USB, never sleeping");
 #ifdef CONFIG_LOGGER_V2X
-    v2x_bench();
+    v2x_bench(car_check);       /* asks the bus before every cycle: in the car it ends at once */
 #endif
     for (int i = 0;; i++) {
-        if (i % 6 == 0 && can_present()) active(true);    /* every 30 s: is a car on the bus? */
+        bool car = i % 6 == 0 && car_check();      /* every 30 s */
 #ifdef CONFIG_LOGGER_V2X
         v2x_radio_stop();
 #endif
         led_rgb(6, 3, 0);
-        if (i % 12 == 0) net_flush(40);
+        if (!car && i % 12 == 0) net_flush(40);
         led_rgb(0, 0, 0);
         ESP_LOGI(TAG, "pin 16: %.2f V, files waiting: %s", vbat_read(), storage_pending() ? "yes" : "no");
         ble_state("bench", vbat_read());

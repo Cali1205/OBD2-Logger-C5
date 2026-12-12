@@ -228,10 +228,13 @@ size_t v2x_round_fields(char *line, size_t cap_, size_t n)
 }
 
 /* On the desk (no car): 30 s listening, a WLAN window, again - twenty times, everything on the console. */
-void v2x_bench(void)
+void v2x_bench(bool (*car)(void))
 {
     ESP_LOGW(TAG, "bench test: 20 x (30 s Car2X, WLAN upload window)");
     for (int i = 1; i <= 20; i++) {
+        /* A car on the bus (the USB set-up in the car, pin 16 not wired) ends the desk test. Without
+         * this the first 13 minutes of every drive went unread. car() returns once the car stops answering. */
+        if (car()) { v2x_radio_stop(); ESP_LOGW(TAG, "bench test ended: a car answered"); return; }
         v2x_radio_start();
         for (int k = 0; k < 6; k++) {
             vTaskDelay(pdMS_TO_TICKS(5000));

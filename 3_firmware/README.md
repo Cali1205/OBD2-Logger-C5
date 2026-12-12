@@ -138,8 +138,8 @@ lines, table `cam` (position, speed, heading, acceleration, yaw rate, curvature,
 brake/gas/ACC bits, lights, `tst` = GN time). The own car is the sender where OBD puts the car; it is
 followed through its pseudonym changes (`components/core/v2x.c`).
 At most one line per second goes into the upload buffer, plus one at once whenever the lights or the
-brake/gas/ACC bits change (at the full ~3 Hz the 512 kB buffer held only 12 minutes without WLAN and
-overwrote the OBD rows too). The Grafana dashboard shows the table in its "Car2X" row.
+brake/gas/ACC bits change (at the full ~3 Hz the 512 kB buffer would hold only about 12 minutes without
+WLAN and then overwrite the OBD rows too). The Grafana dashboard shows the table in its "Car2X" row.
 
 Over Bluetooth it also streams every received frame in the format of V2X2MAP's receiver (service
 `B6E57E90-12D8-4A47-9B21-3F0000000001`, only to a paired phone), so the V2X Map app works with the logger,
@@ -163,6 +163,9 @@ For the test drive it records two things without a laptop:
   `v2x_win_ok`.
 
 On USB without a car it runs a desk test instead: 20 × (30 s listening, WLAN window), on the console.
+It asks the bus before every cycle: the USB set-up in the car (pin 16 not wired) ends it at once and reads
+the car. Up to 12 December it only asked after the 20 cycles, so the first ~13 minutes of every drive
+went unread and drives shorter than that left no OBD rows at all.
 The app's firmware update overwrites the capture (same slot), and installs `firmware-latest` from `main`.
 The receive functions (`phy_11p_set`, `phy_change_channel`) are undocumented parts of the PHY library
 in ESP-IDF 5.5.6 (as used by github.com/pit711/V2X2MAP); an IDF update may change them. Decoder tests:
