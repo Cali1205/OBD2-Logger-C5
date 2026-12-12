@@ -341,6 +341,7 @@ extension LoggerLink: CBCentralManagerDelegate {
 
     func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
         rx = nil; tx = nil; otaChar = nil; car2xChar = nil
+        car2x.resetStream()
         if pacer != nil || pendingImage != nil { pacer = nil; pendingImage = nil; otaProgress = nil; otaMessage = "Connection lost during the update" }
         if userDisconnected { phase = .idle; return }
         // the logger sleeps when the car is off: wait for it to come back
@@ -357,6 +358,8 @@ extension LoggerLink: CBPeripheralDelegate {
         }
         if let v = p.services?.first(where: { $0.uuid == LoggerUUID.car2xService }) {
             p.discoverCharacteristics([LoggerUUID.car2xStream], for: v)
+        } else {
+            hasCar2X = false
         }
         p.discoverCharacteristics([LoggerUUID.rx, LoggerUUID.tx, LoggerUUID.ota], for: s)
     }

@@ -79,7 +79,7 @@ static void cap_open(void)
 static void cap_put(const rx_t *r)
 {
     if (!cap || cap_full || ota_running()) return;
-    uint8_t rec[16 + 9 + MAX_FRAME];
+    static uint8_t rec[16 + 9 + MAX_FRAME];      /* single-threaded (v2x_task): keep 1.6 kB off the task stack */
     uint32_t incl = 9 + r->len;
     uint32_t h[4] = { (uint32_t)(r->dev_ms / 1000), (uint32_t)(r->dev_ms % 1000) * 1000, incl, incl };
     /* radiotap: version 0, length 9, present: dBm antenna signal */
@@ -103,10 +103,10 @@ static void on_rx(void *buf, wifi_promiscuous_pkt_type_t type)
     const uint8_t *b = p->payload;
     if (!((b[30] == 0x89 && b[31] == 0x47) || (b[32] == 0x89 && b[33] == 0x47))) return;
     rx_t *r = malloc(sizeof *r + len);
-    if (!r) { n_drop++; return; }
+    if (!r) { portENTER_CRITICAL(&mux); n_drop++; portEXIT_CRITICAL(&mux); return; }
     r->dev_ms = dev_ms(); r->rssi = (int8_t)p->rx_ctrl.rssi; r->len = len;
     memcpy(r->b, b, len);
-    if (xQueueSend(q, &r, 0) != pdTRUE) { free(r); n_drop++; }
+    if (xQueueSend(q, &r, 0) != pdTRUE) { free(r); portENTER_CRITICAL(&mux); n_drop++; portEXIT_CRITICAL(&mux); }
 }
 
 static void v2x_task(void *arg)
@@ -119,7 +119,7 @@ static void v2x_task(void *arg)
         cap_put(r);
         bool ble_ok = ble_v2x_frame(r->dev_ms, r->b, r->len);
         v2x_msg_t m;
-        bool own = false;
+        bool own = false, wrote_line = false;
         if (v2x_decode(r->b, r->len, &m)) {
             portENTER_CRITICAL(&mux);
             double la = car_lat, lo = car_lon, kmh = car_kmh;
@@ -138,7 +138,7 @@ static void v2x_task(void *arg)
             static int last_lights = -1, last_ctl = -1;
             bool changed = (m.lights >= 0 && m.lights != last_lights) || (m.accel_ctl >= 0 && m.accel_ctl != last_ctl);
             if (own && m.cam && (changed || r->dev_ms - last_line >= 1000) && v2x_line(&m, r->dev_ms, l, sizeof l)) {
-                storage_append(l); n_cam_lines++; last_line = r->dev_ms;
+                storage_append(l); wrote_line = true; last_line = r->dev_ms;
                 if (m.lights >= 0) last_lights = m.lights;
                 if (m.accel_ctl >= 0) last_ctl = m.accel_ctl;
             }
@@ -146,6 +146,7 @@ static void v2x_task(void *arg)
         portENTER_CRITICAL(&mux);
         n_frames++;
         if (own) { n_ego++; rssi_ego_sum += r->rssi; }
+        if (wrote_line) n_cam_lines++;
         if (!ble_ok) n_ble_lost++;
         portEXIT_CRITICAL(&mux);
         free(r);
@@ -202,6 +203,14 @@ static void phy_down(void)
     portEXIT_CRITICAL(&mux);
 }
 
+static void add_ble_lost(uint32_t lost)
+{
+    if (!lost) return;
+    portENTER_CRITICAL(&mux);
+    n_ble_lost += lost;
+    portEXIT_CRITICAL(&mux);
+}
+
 static void coex_wait(int ms)
 {
     if (ms > 0) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(ms));
@@ -228,8 +237,7 @@ static void coex_task(void *arg)
         if (st == BLE_V2X_HOLD) {
             phy_down();
             xSemaphoreGive(radio_mtx);
-            uint32_t lost = ble_v2x_drain(100);
-            if (lost) { portENTER_CRITICAL(&mux); n_ble_lost += lost; portEXIT_CRITICAL(&mux); }
+            add_ble_lost(ble_v2x_drain(100));
             coex_wait(100);
             continue;
         }
@@ -253,8 +261,7 @@ static void coex_task(void *arg)
 
         /* BLE window: drain queued Car2X frames first, then let BLE service keepalive & commands */
         int64_t ble_t0 = esp_timer_get_time();
-        uint32_t lost = ble_v2x_drain(ble_ms);
-        if (lost) { portENTER_CRITICAL(&mux); n_ble_lost += lost; portEXIT_CRITICAL(&mux); }
+        add_ble_lost(ble_v2x_drain(ble_ms));
         int64_t ble_end = ble_t0 + (int64_t)ble_ms * 1000;
         int64_t ble_max = ble_t0 + (int64_t)(st == BLE_V2X_CONN ? CONN_BLE_MAX : ble_ms) * 1000;
         while (wanted && ble_v2x_state() == st) {
@@ -263,10 +270,7 @@ static void coex_task(void *arg)
             int left = (int)((target - now) / 1000);
             if (left <= 0) break;
             coex_wait(left > 30 ? 30 : left);
-            if (st == BLE_V2X_CONN) {
-                uint32_t l2 = ble_v2x_drain(left);
-                if (l2) { portENTER_CRITICAL(&mux); n_ble_lost += l2; portEXIT_CRITICAL(&mux); }
-            }
+            if (st == BLE_V2X_CONN && left >= 30) add_ble_lost(ble_v2x_drain(left));
         }
     }
 }
@@ -317,22 +321,31 @@ void v2x_car(double lat, double lon, double kmh)
     portEXIT_CRITICAL(&mux);
 }
 
-/* the car stands: radio to the WLAN, upload, back. Returns the time it took. */
+/* Radio to the WLAN for an upload, then back if Car2X was running. Returns the time it took. */
 int64_t v2x_window(int timeout_s)
 {
     int64_t t0 = dev_ms(), before;
     char ssid[33]; int64_t jolt;
     net_status(ssid, sizeof ssid, &before, &jolt);
-    v2x_radio_stop();
+    bool was = wanted;
+    if (was) v2x_radio_stop();
     storage_rotate();
     net_flush(timeout_s);
     int64_t after;
     net_status(ssid, sizeof ssid, &after, &jolt);
-    v2x_radio_start();
+    if (was) v2x_radio_start();
     last_win_ms = dev_ms() - t0;
     last_win_ok = after != before;
     ESP_LOGI(TAG, "WLAN window: %lld ms, upload %s", (long long)last_win_ms, last_win_ok ? "done" : "not done");
     return last_win_ms;
+}
+
+void v2x_wifi_scan(void)
+{
+    bool was = wanted;
+    if (was) v2x_radio_stop();
+    net_scan();
+    if (was) v2x_radio_start();
 }
 
 /* the counters into a round's line, then from zero */
@@ -375,7 +388,7 @@ void v2x_bench(bool (*car)(void))
     for (int i = 1; i <= 20; i++) {
         /* A car on the bus (the USB set-up in the car, pin 16 not wired) ends the desk test. Without
          * this the first 13 minutes of every drive went unread. car() returns once the car stops answering. */
-        if (car()) { v2x_radio_stop(); ESP_LOGW(TAG, "bench test ended: a car answered"); return; }
+        if (car()) { ESP_LOGW(TAG, "bench test ended: a car answered"); return; }
         v2x_radio_start();
         for (int k = 0; k < 6; k++) {
             vTaskDelay(pdMS_TO_TICKS(5000));

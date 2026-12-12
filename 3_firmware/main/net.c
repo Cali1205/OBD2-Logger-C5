@@ -24,7 +24,7 @@ static EventGroupHandle_t eg;
 static TaskHandle_t task;
 static const cfg_t *cfg;
 static uint32_t epoch;
-static volatile uint32_t req_gen, done_gen;
+static volatile uint32_t req_gen, done_gen, scan_gen, scan_done;
 static volatile bool stopping, wifi_up, held, busy;
 #ifdef CONFIG_LOGGER_V2X
 /* Car2X test build: WLAN only in short windows while the car stands - look briefly, then give the radio back */
@@ -39,7 +39,6 @@ static volatile bool stopping, wifi_up, held, busy;
 static int64_t last_sync_dev = -1;
 static char cur_ssid[33];
 static int64_t last_ok_ms = -1;
-static volatile bool scan_asked;
 static volatile uint8_t last_reason;          /* why the last connection dropped or failed */
 static char problem[80];                       /* the last failed attempt, for the app; empty after a success */
 
@@ -345,9 +344,16 @@ static void net_task(void *arg)
             wifi_off();
             next_upload = dev_ms() + cfg->upload_every_s * 1000LL;
             done_gen = req_gen;
+            scan_done = scan_gen;
             continue;
         }
-        if (scan_asked) { scan_asked = false; scan_report(); }
+        if (scan_gen != scan_done) {
+            uint32_t sg = scan_gen;
+            busy = true;
+            scan_report();
+            busy = false;
+            scan_done = sg;
+        }
         if (req_gen != done_gen || dev_ms() >= next_upload) {
             uint32_t gen = req_gen;
             busy = true;
@@ -410,8 +416,9 @@ void net_hold(bool hold)
 void net_scan(void)
 {
     if (!task) { ble_say("wifi-end 0"); return; }
-    scan_asked = true;
+    uint32_t want = ++scan_gen;
     xTaskNotifyGive(task);
+    for (int i = 0; i < 150 && (int32_t)(scan_done - want) < 0; i++) vTaskDelay(pdMS_TO_TICKS(200));
 }
 
 const char *net_problem(void) { return problem; }

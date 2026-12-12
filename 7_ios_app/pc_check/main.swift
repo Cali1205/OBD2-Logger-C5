@@ -178,6 +178,8 @@ c2x.own("CE:4E:70:36:60:66")
 check(c2x.isOwn(heard!) && c2x.visible.count == 1, "the logger names the own car")
 c2x.own("11:22:33:44:55:66")
 check(c2x.visible.isEmpty, "the own car's old pseudonym leaves the map")
+c2x.clear()
+check(c2x.frames == 0 && c2x.stations.isEmpty && c2x.ownMac == nil, "clear resets stations and own car")
 
 print("\(checks) checks, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
