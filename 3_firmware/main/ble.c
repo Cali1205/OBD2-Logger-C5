@@ -12,6 +12,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "esp_app_desc.h"
+#ifdef CONFIG_LOGGER_V2X
+#include "esp_coexist.h"
+#endif
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -44,6 +47,17 @@ static const ble_uuid128_t SVC_UUID = UUID(0x01), RX_UUID = UUID(0x02), TX_UUID 
 static const ble_uuid128_t V2X_SVC_UUID = V2X_UUID(0x01), V2X_STREAM_UUID = V2X_UUID(0x02), V2X_MAC_UUID = V2X_UUID(0x04);
 static uint16_t v2x_handle;
 static volatile bool v2x_subscribed;
+typedef struct { uint16_t len; uint8_t data[]; } v2x_q_t;
+static QueueHandle_t v2x_tx_q;
+static volatile int64_t conn_at_us, sub_at_us;
+static volatile bool tx_active;
+
+static void v2x_tx_clear(void)
+{
+    if (!v2x_tx_q) return;
+    v2x_q_t *f;
+    while (xQueueReceive(v2x_tx_q, &f, 0) == pdTRUE) free(f);
+}
 #endif
 
 #define CMD_MAX 260                       /* one command line; the longest real one is about 150 */
@@ -107,7 +121,13 @@ static void tx_vline(const char *fmt, va_list ap)
     if (n > 0) {
         if ((size_t)n > sizeof buf - 2) n = sizeof buf - 2;
         buf[n++] = '\n';
+#ifdef CONFIG_LOGGER_V2X
+        tx_active = true;
+#endif
         tx_raw(buf, (size_t)n, 0);
+#ifdef CONFIG_LOGGER_V2X
+        tx_active = false;
+#endif
     }
     xSemaphoreGive(tx_mtx);
 }
@@ -386,12 +406,25 @@ static int on_gap(struct ble_gap_event *ev, void *arg)
         /* longer packets and the 2 Mbit radio, where the phone has them: the sniffer streams a lot */
         ble_gap_set_data_len(conn, 251, 2120);
         ble_gap_set_prefered_le_phy(conn, BLE_GAP_LE_PHY_2M_MASK | BLE_GAP_LE_PHY_1M_MASK, BLE_GAP_LE_PHY_2M_MASK | BLE_GAP_LE_PHY_1M_MASK, 0);
+#ifdef CONFIG_LOGGER_V2X
+        conn_at_us = esp_timer_get_time();
+        sub_at_us = 0;
+        v2x_coex_kick();
+#endif
+        break;
+    case BLE_GAP_EVENT_CONN_UPDATE:
+        if (ble_gap_conn_find(ev->conn_update.conn_handle, &d) == 0)
+            ESP_LOGI(TAG, "conn params: itvl=%.1f ms lat=%u timeout=%u ms (st=%d)",
+                     d.conn_itvl * 1.25, d.conn_latency, d.supervision_timeout * 10, ev->conn_update.status);
         break;
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGI(TAG, "phone gone (reason 0x%x)", ev->disconnect.reason);
         conn = BLE_HS_CONN_HANDLE_NONE; subscribed = false; encrypted = false;
 #ifdef CONFIG_LOGGER_V2X
         v2x_subscribed = false;
+        conn_at_us = sub_at_us = 0;
+        v2x_tx_clear();
+        v2x_coex_kick();
 #endif
         ota_cancel();
         if (running) advertise();
@@ -403,6 +436,15 @@ static int on_gap(struct ble_gap_event *ev, void *arg)
         if (ev->subscribe.attr_handle == tx_handle) subscribed = ev->subscribe.cur_notify;
 #ifdef CONFIG_LOGGER_V2X
         if (ev->subscribe.attr_handle == v2x_handle) v2x_subscribed = ev->subscribe.cur_notify;
+        ESP_LOGI(TAG, "subscribe: tx=%d v2x=%d", subscribed, v2x_subscribed);
+        if ((subscribed || v2x_subscribed) && !sub_at_us) {
+            sub_at_us = esp_timer_get_time();
+            /* Ask for a 5 s supervision timeout once pairing/discovery has settled (on connect it collides
+             * with iOS's DLE/PHY/encryption exchange). iOS caps peripheral requests at 6 s. */
+            struct ble_gap_upd_params up = { .itvl_min = 0x18, .itvl_max = 0x28, .latency = 0, .supervision_timeout = 500 };
+            ble_gap_update_params(ev->subscribe.conn_handle, &up);
+        }
+        v2x_coex_kick();
 #endif
         break;
     case BLE_GAP_EVENT_ENC_CHANGE:
@@ -445,9 +487,15 @@ static void advertise(void)
     if (r.name_len > 11) { r.name_len = 11; r.name_is_complete = 0; }
 #endif
     ble_gap_adv_rsp_set_fields(&r);
+#ifdef CONFIG_LOGGER_V2X
+    /* 30-50 ms: lets phones catch the logger cleanly inside the 500 ms BLE windows between Car2X slices */
+    struct ble_gap_adv_params p = { .conn_mode = BLE_GAP_CONN_MODE_UND, .disc_mode = BLE_GAP_DISC_MODE_GEN,
+                                    .itvl_min = 0x30, .itvl_max = 0x50 };
+#else
     /* 152.5 ms: one of the intervals Apple's accessory guidelines recommend for quick discovery */
     struct ble_gap_adv_params p = { .conn_mode = BLE_GAP_CONN_MODE_UND, .disc_mode = BLE_GAP_DISC_MODE_GEN,
                                     .itvl_min = 244, .itvl_max = 244 };
+#endif
     int rc = ble_gap_adv_start(own_addr_type, NULL, BLE_HS_FOREVER, &p, on_gap, NULL);
     if (rc && rc != BLE_HS_EALREADY) ESP_LOGE(TAG, "advertising did not start (%d)", rc);
 }
@@ -456,6 +504,26 @@ static void on_sync(void)
 {
     ble_hs_util_ensure_addr(0);
     ble_hs_id_infer_auto(0, &own_addr_type);
+    /* Tell bonded phones (especially iOS) to drop their cached GATT table when switching between
+     * the normal firmware (1 service) and the Car2X firmware (2 services). */
+    nvs_handle_t h;
+    uint8_t cur_v =
+#ifdef CONFIG_LOGGER_V2X
+        2
+#else
+        1
+#endif
+        , prev_v = 0;
+    if (nvs_open("logger", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_get_u8(h, "gatt_v", &prev_v);
+        if (prev_v != cur_v) {
+            ble_svc_gatt_changed(0x0001, 0xFFFF);
+            nvs_set_u8(h, "gatt_v", cur_v);
+            nvs_commit(h);
+            ESP_LOGI(TAG, "GATT layout changed (%u -> %u): Service Changed queued for bonded phones", prev_v, cur_v);
+        }
+        nvs_close(h);
+    }
     advertise();
 }
 
@@ -482,6 +550,10 @@ void ble_start(cfg_t *c, int pair_window_s, uint32_t epoch)
         cmd_q = xQueueCreate(CMD_QUEUE, sizeof(cmd_t));
         xTaskCreate(cmd_task, "blecmd", 6144, NULL, 3, NULL);
     }
+#ifdef CONFIG_LOGGER_V2X
+    if (!v2x_tx_q) v2x_tx_q = xQueueCreate(16, sizeof(v2x_q_t *));
+    esp_coex_preference_set(ESP_COEX_PREFER_BT);
+#endif
     if (nimble_port_init() != ESP_OK) { ESP_LOGE(TAG, "NimBLE did not start"); return; }
     ble_hs_cfg.sync_cb = on_sync;
     ble_hs_cfg.reset_cb = on_reset;
@@ -511,6 +583,9 @@ void ble_stop(void)
     conn = BLE_HS_CONN_HANDLE_NONE; subscribed = false;
 #ifdef CONFIG_LOGGER_V2X
     v2x_subscribed = false;
+    conn_at_us = sub_at_us = 0;
+    v2x_tx_clear();
+    v2x_coex_kick();
 #endif
 }
 
@@ -578,26 +653,73 @@ void ble_send_round(const char *stored)
 }
 
 #ifdef CONFIG_LOGGER_V2X
-/* Never waits: the receive task must keep up with the radio. A record cut short is skipped by the app's resync. */
+int ble_v2x_state(void)
+{
+    if (!running) return BLE_V2X_OFF;
+    if (conn == BLE_HS_CONN_HANDLE_NONE) return BLE_V2X_DISC;
+    if (ota_running() || sniff_wanted) return BLE_V2X_HOLD;
+    int64_t now = esp_timer_get_time();
+    /* Keep the radio on BLE right after connect so pairing (PIN entry), service discovery,
+     * subscription, the 5 s supervision-timeout update, and the initial hello/time burst finish
+     * cleanly. Capped at 25 s if a client never subscribes so Car2X can never stay paused forever. */
+    bool sub = subscribed || v2x_subscribed;
+    if (!sub) return (now - conn_at_us < 25000000LL) ? BLE_V2X_HOLD : BLE_V2X_CONN;
+    if (sub_at_us && now - sub_at_us < 2000000LL) return BLE_V2X_HOLD;
+    return BLE_V2X_CONN;
+}
+
+bool ble_v2x_busy(void)
+{
+    return tx_active || (v2x_tx_q && uxQueueMessagesWaiting(v2x_tx_q) > 0);
+}
+
+/* Never waits: queues preformatted ITS5 frames during the Car2X slice so ble_v2x_drain() sends them
+ * as soon as the BLE radio window opens (keeping NimBLE's msys pool free during 802.11p reception). */
 bool ble_v2x_frame(int64_t dev_ms, const uint8_t *b, size_t n)
 {
     uint16_t c = conn;
-    if (!v2x_subscribed || !encrypted || c == BLE_HS_CONN_HANDLE_NONE) return true;
-    static uint8_t rec[14 + 1600];
-    if (n > sizeof rec - 14) return false;
+    if (!v2x_subscribed || !encrypted || c == BLE_HS_CONN_HANDLE_NONE || !v2x_tx_q) return true;
+    if (n > 1600) return false;
+    v2x_q_t *f = malloc(sizeof *f + 14 + n);
+    if (!f) return false;
+    f->len = (uint16_t)(14 + n);
     uint32_t sec = (uint32_t)(dev_ms / 1000), usec = (uint32_t)(dev_ms % 1000) * 1000;
-    memcpy(rec, "ITS5", 4);
-    for (int i = 0; i < 4; i++) { rec[4 + i] = (uint8_t)(sec >> 8 * i); rec[8 + i] = (uint8_t)(usec >> 8 * i); }
-    rec[12] = (uint8_t)n; rec[13] = (uint8_t)(n >> 8);
-    memcpy(rec + 14, b, n);
-    size_t total = 14 + n, chunk = ble_att_mtu(c);
-    chunk = chunk > 23 ? chunk - 3 : 20;
-    if (os_msys_num_free() < (int)((total + chunk - 1) / chunk) + 10) return false;   /* the logger's own lines go first */
-    for (size_t o = 0; o < total; o += chunk) {
-        size_t k = total - o < chunk ? total - o : chunk;
-        struct os_mbuf *om = ble_hs_mbuf_from_flat(rec + o, k);
-        if (!om || ble_gatts_notify_custom(c, v2x_handle, om)) return false;   /* consumes om */
-    }
+    memcpy(f->data, "ITS5", 4);
+    for (int i = 0; i < 4; i++) { f->data[4 + i] = (uint8_t)(sec >> 8 * i); f->data[8 + i] = (uint8_t)(usec >> 8 * i); }
+    f->data[12] = (uint8_t)n; f->data[13] = (uint8_t)(n >> 8);
+    memcpy(f->data + 14, b, n);
+    if (xQueueSend(v2x_tx_q, &f, 0) != pdTRUE) { free(f); return false; }
     return true;
+}
+
+uint32_t ble_v2x_drain(int max_ms)
+{
+    if (!v2x_tx_q) return 0;
+    uint32_t lost = 0;
+    int64_t deadline = esp_timer_get_time() + (int64_t)max_ms * 1000;
+    v2x_q_t *f;
+    while (xQueueReceive(v2x_tx_q, &f, 0) == pdTRUE) {
+        uint16_t c = conn;
+        if (!v2x_subscribed || !encrypted || c == BLE_HS_CONN_HANDLE_NONE) { free(f); continue; }
+        size_t chunk = ble_att_mtu(c);
+        chunk = chunk > 23 ? chunk - 3 : 20;
+        bool ok = true;
+        for (size_t o = 0; o < f->len; o += chunk) {
+            size_t k = f->len - o < chunk ? f->len - o : chunk;
+            int rc = BLE_HS_ENOMEM;
+            while (esp_timer_get_time() < deadline && conn == c && v2x_subscribed) {
+                if (os_msys_num_free() < 10) { vTaskDelay(pdMS_TO_TICKS(10)); continue; }
+                struct os_mbuf *om = ble_hs_mbuf_from_flat(f->data + o, k);
+                rc = om ? ble_gatts_notify_custom(c, v2x_handle, om) : BLE_HS_ENOMEM;   /* consumes om */
+                if (rc != BLE_HS_ENOMEM && rc != BLE_HS_EBUSY) break;
+                vTaskDelay(pdMS_TO_TICKS(10));
+            }
+            if (rc) { ok = false; break; }
+        }
+        if (!ok) lost++;
+        free(f);
+        if (esp_timer_get_time() >= deadline) break;
+    }
+    return lost;
 }
 #endif
