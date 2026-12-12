@@ -239,6 +239,16 @@ static void car_clock(void)
 
 /* usb: powered from USB with a working transceiver (test set-up, or the bench). There is no voltage
  * to go by, so it never sleeps; it returns once the bus stays silent, true if a car answered. */
+static bool active_usb_exit(sess_t *sess, bool heard)
+{
+    can_stop();
+#ifdef CONFIG_LOGGER_V2X
+    v2x_radio_stop();
+#endif
+    close_sessions(sess);
+    return heard;
+}
+
 static bool active(bool usb)
 {
     static uint8_t fail[160]; static bool dropped[160];
@@ -249,7 +259,8 @@ static bool active(bool usb)
     sess_init(&sess, cfg.trip_gap_s);
     if (!can_start()) { ESP_LOGE(TAG, "CAN did not start"); if (usb) return false; go_to_sleep(NULL); }
 #ifdef CONFIG_LOGGER_V2X
-    v2x_radio_start();
+    /* On 12 V start Car2X at once; on USB wait until a car actually answers so probing does not toggle the radio */
+    if (!usb) v2x_radio_start();
     int64_t still_since = -1, last_window = dev_ms();
 #endif
     int64_t last_busy = dev_ms();
@@ -263,19 +274,24 @@ static bool active(bool usb)
             /* two testers asking at once confuse the control units: the logger steps back while the other one works */
             can_stop();
             sniff_ble(cfg.v_awake);
-            if (!can_start()) { if (usb) { close_sessions(&sess); return heard; } go_to_sleep(&sess); }
+            if (!can_start()) { if (usb) return active_usb_exit(&sess, heard); go_to_sleep(&sess); }
             last_busy = dev_ms(); silent = 0;
         }
         if (!usb) ble_state("active", vbat_read());
         led_rgb(0, 6, 0);
         int answered = read_round(round, fail, dropped, &x);
         led_rgb(0, 0, 0);
-        if (usb && answered) ble_state("usb", vbat_read());
+        if (usb && answered) {
+            ble_state("usb", vbat_read());
+#ifdef CONFIG_LOGGER_V2X
+            if (!heard) v2x_radio_start();
+#endif
+        }
         heard = heard || answered;
         /* on USB a bus that never answered is not worth three rounds: back to waiting */
         if (usb && !answered && (!heard || silent >= 2)) {
             ESP_LOGI(TAG, "USB: transceiver powered, %s", heard ? "the car stopped answering" : "no car answering");
-            can_stop(); close_sessions(&sess); return heard;
+            return active_usb_exit(&sess, heard);
         }
         if (x.has_soc) {
             car_clock();
@@ -311,7 +327,7 @@ static bool active(bool usb)
             }
             double v = vbat_read();
             if (!usb && v < cfg.v_awake) { ESP_LOGI(TAG, "%.2f V - the car is off", v); go_to_sleep(&sess); }
-            if (!can_start()) { if (usb) { close_sessions(&sess); return heard; } go_to_sleep(&sess); }
+            if (!can_start()) { if (usb) return active_usb_exit(&sess, heard); go_to_sleep(&sess); }
             last_busy = dev_ms(); silent = 0;
             continue;
         }
@@ -328,9 +344,6 @@ static bool active(bool usb)
 static bool car_check(void)
 {
     if (!can_present() || !active(true)) return false;
-#ifdef CONFIG_LOGGER_V2X
-    v2x_radio_stop();
-#endif
     net_flush(40);
     return true;
 }
@@ -343,9 +356,6 @@ static void bench(void)
 #endif
     for (int i = 0;; i++) {
         bool car = i % 6 == 0 && car_check();      /* every 30 s */
-#ifdef CONFIG_LOGGER_V2X
-        v2x_radio_stop();
-#endif
         led_rgb(6, 3, 0);
         if (!car && i % 12 == 0) net_flush(40);
         led_rgb(0, 0, 0);

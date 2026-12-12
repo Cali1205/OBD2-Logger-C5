@@ -209,14 +209,13 @@ series("Car2X-Empfang (pro Leserunde)",
        f"SELECT $__dateBin(time) AS time, sum(v2x_ego) AS \"eigene\", sum(v2x_frames) - sum(v2x_ego) AS \"fremde\", "
        f"avg(v2x_rssi_ego) AS \"Signal\", max(v2x_win_ms) / 1000 AS \"WLAN-Fenster\" "
        f"FROM signals WHERE {WHERE} AND v2x_frames IS NOT NULL GROUP BY 1 ORDER BY 1",
-       "none", 0, 85, w=24,
+       "none", 0, 85, w=12,
        overrides=[unit_override("Signal", "dBm", 0), unit_override("WLAN-Fenster", "s", 1)],
        right=["Signal", "WLAN-Fenster"])
 series("Kurs und Krümmung",
        f"SELECT $__dateBin(time) AS time, avg(heading_deg) AS \"Kurs\", avg(curvature) AS \"Krümmung\" {CAM}",
        "degree", 12, 85,
        overrides=[unit_override("Krümmung", "none", 4, "Krümmung (1/m, + links)")], right=["Krümmung"])
-panels[-2]["gridPos"]["w"] = 12      # reception panel shares its row now
 
 
 def bits(col, names):

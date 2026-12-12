@@ -88,7 +88,8 @@ void ota_confirm(void);                    /* a freshly updated image made it to
 void v2x_radio_start(void);
 void v2x_radio_stop(void);                 /* the radio back to the WLAN */
 void v2x_car(double lat, double lon, double kmh);   /* the car as OBD sees it, NAN if unknown: finds the own car's messages */
-int64_t v2x_window(int timeout_s);         /* car standing: radio to the WLAN for an upload, then back; ms it took */
+int64_t v2x_window(int timeout_s);         /* radio to the WLAN for an upload, then back if it was on; ms it took */
+void v2x_wifi_scan(void);                  /* pause Car2X for an app-requested WiFi scan, then resume if it was on */
 size_t v2x_round_fields(char *line, size_t cap, size_t n);
 void v2x_coex_kick(void);                  /* BLE state changed: wake the Car2X/BLE radio scheduler at once */
 enum { BLE_V2X_OFF = 0, BLE_V2X_DISC, BLE_V2X_HOLD, BLE_V2X_CONN };

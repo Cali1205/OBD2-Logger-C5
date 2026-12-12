@@ -29,7 +29,8 @@ struct Car2XView: View {
                     .mapControls { MapCompass(); MapScaleView() }
                     .onMapCameraChange { ctx in
                         // the user moved the map: stop following until the button asks again
-                        if let c = centered, abs(ctx.camera.centerCoordinate.latitude - c.lat) > 0.002 { follow = false }
+                        let p = ctx.camera.centerCoordinate
+                        if let c = centered, abs(p.latitude - c.lat) > 0.002 || abs(p.longitude - c.lon) > 0.003 { follow = false }
                     }
                     .overlay(alignment: .bottom) { footer(shown.count, now: tl.date) }
                 }
@@ -44,6 +45,7 @@ struct Car2XView: View {
                 }
             }
             .onChange(of: car2x.frames) { followOwn() }
+            .onChange(of: car2x.ownMac) { followOwn() }
             .sheet(item: Binding(get: { picked.map(Picked.init) }, set: { picked = $0?.id })) { p in
                 StationDetail(id: p.id).presentationDetents([.medium, .large])
             }

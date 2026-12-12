@@ -268,7 +268,13 @@ static void run_cmd(char *s)
         if (storage_save_config(&staged)) { saved = staged; saved_valid = true; staged_valid = false; tx_line("ok save restart to apply"); }
         else tx_line("err save card not writable");
     }
-    else if (!strcmp(s, "wifi scan")) net_scan();
+    else if (!strcmp(s, "wifi scan")) {
+#ifdef CONFIG_LOGGER_V2X
+        v2x_wifi_scan();
+#else
+        net_scan();
+#endif
+    }
     else if (!strncmp(s, "time ", 5)) {
         /* the phone's clock: times the rounds of a drive without WLAN */
         long long utc = atoll(s + 5);
@@ -277,7 +283,11 @@ static void run_cmd(char *s)
     }
     else if (!strcmp(s, "upload")) {
         tx_line("ok upload started");
+#ifdef CONFIG_LOGGER_V2X
+        v2x_window(60);
+#else
         net_flush(60);
+#endif
         send_status();
     }
     else if (!strncmp(s, "ota begin ", 10)) {
@@ -500,30 +510,33 @@ static void advertise(void)
     if (rc && rc != BLE_HS_EALREADY) ESP_LOGE(TAG, "advertising did not start (%d)", rc);
 }
 
+/* Tell bonded phones (especially iOS) to drop their cached GATT table when switching between
+ * the normal firmware (1 service) and the Car2X firmware (2 services). */
+static void check_gatt_changed(void)
+{
+#ifdef CONFIG_LOGGER_V2X
+    const uint8_t cur_v = 2;
+#else
+    const uint8_t cur_v = 1;
+#endif
+    nvs_handle_t h;
+    uint8_t prev_v = 0;
+    if (nvs_open("logger", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_get_u8(h, "gatt_v", &prev_v);
+    if (prev_v != cur_v) {
+        ble_svc_gatt_changed(0x0001, 0xFFFF);
+        nvs_set_u8(h, "gatt_v", cur_v);
+        nvs_commit(h);
+        ESP_LOGI(TAG, "GATT layout changed (%u -> %u): Service Changed queued for bonded phones", prev_v, cur_v);
+    }
+    nvs_close(h);
+}
+
 static void on_sync(void)
 {
     ble_hs_util_ensure_addr(0);
     ble_hs_id_infer_auto(0, &own_addr_type);
-    /* Tell bonded phones (especially iOS) to drop their cached GATT table when switching between
-     * the normal firmware (1 service) and the Car2X firmware (2 services). */
-    nvs_handle_t h;
-    uint8_t cur_v =
-#ifdef CONFIG_LOGGER_V2X
-        2
-#else
-        1
-#endif
-        , prev_v = 0;
-    if (nvs_open("logger", NVS_READWRITE, &h) == ESP_OK) {
-        nvs_get_u8(h, "gatt_v", &prev_v);
-        if (prev_v != cur_v) {
-            ble_svc_gatt_changed(0x0001, 0xFFFF);
-            nvs_set_u8(h, "gatt_v", cur_v);
-            nvs_commit(h);
-            ESP_LOGI(TAG, "GATT layout changed (%u -> %u): Service Changed queued for bonded phones", prev_v, cur_v);
-        }
-        nvs_close(h);
-    }
+    check_gatt_changed();
     advertise();
 }
 
@@ -698,7 +711,10 @@ uint32_t ble_v2x_drain(int max_ms)
     uint32_t lost = 0;
     int64_t deadline = esp_timer_get_time() + (int64_t)max_ms * 1000;
     v2x_q_t *f;
-    while (xQueueReceive(v2x_tx_q, &f, 0) == pdTRUE) {
+    while (esp_timer_get_time() < deadline) {
+        /* Leave frames queued for the next BLE window if mbufs are tight and little time remains */
+        if (os_msys_num_free() < 10 && deadline - esp_timer_get_time() < 20000) break;
+        if (xQueueReceive(v2x_tx_q, &f, 0) != pdTRUE) break;
         uint16_t c = conn;
         if (!v2x_subscribed || !encrypted || c == BLE_HS_CONN_HANDLE_NONE) { free(f); continue; }
         size_t chunk = ble_att_mtu(c);
@@ -718,7 +734,6 @@ uint32_t ble_v2x_drain(int max_ms)
         }
         if (!ok) lost++;
         free(f);
-        if (esp_timer_get_time() >= deadline) break;
     }
     return lost;
 }

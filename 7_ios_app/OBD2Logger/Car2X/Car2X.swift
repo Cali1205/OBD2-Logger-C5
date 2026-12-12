@@ -80,7 +80,15 @@ final class Car2X {
         stations.values.filter { $0.latitude != nil && !ownBefore.contains($0.mac) }
     }
 
-    func clear() { stations.removeAll(); frames = 0 }
+    func resetStream() { reader = FrameReader() }
+
+    func clear() {
+        stations.removeAll()
+        frames = 0
+        ownMac = nil
+        ownBefore.removeAll()
+        reader = FrameReader()
+    }
 
     private func apply(_ f: Frame, now: Date) {
         frames += 1
