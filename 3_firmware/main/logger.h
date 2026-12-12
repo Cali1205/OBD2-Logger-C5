@@ -90,7 +90,12 @@ void v2x_radio_stop(void);                 /* the radio back to the WLAN */
 void v2x_car(double lat, double lon, double kmh);   /* the car as OBD sees it, NAN if unknown: finds the own car's messages */
 int64_t v2x_window(int timeout_s);         /* car standing: radio to the WLAN for an upload, then back; ms it took */
 size_t v2x_round_fields(char *line, size_t cap, size_t n);
-bool ble_v2x_frame(int64_t dev_ms, const uint8_t *b, size_t n);   /* to the V2X Map app; false: a listening app missed it */
+void v2x_coex_kick(void);                  /* BLE state changed: wake the Car2X/BLE radio scheduler at once */
+enum { BLE_V2X_OFF = 0, BLE_V2X_DISC, BLE_V2X_HOLD, BLE_V2X_CONN };
+int ble_v2x_state(void);                   /* what BLE needs of the shared RF transceiver right now */
+bool ble_v2x_busy(void);                   /* BLE still has queued Car2X frames or an active text reply */
+bool ble_v2x_frame(int64_t dev_ms, const uint8_t *b, size_t n);   /* queue for the BLE window; false: dropped */
+uint32_t ble_v2x_drain(int max_ms);        /* send queued Car2X frames while BLE owns the radio; returns drops */
 void v2x_bench(bool (*car)(void));         /* desk test without a car; car(): a car answered and was read */
 #endif
 

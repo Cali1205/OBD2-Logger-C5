@@ -17,9 +17,11 @@
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "logger.h"
 #include "v2x.h"
@@ -34,7 +36,10 @@ static const char *TAG = "v2x";
 typedef struct { int64_t dev_ms; int8_t rssi; uint16_t len; uint8_t b[]; } rx_t;
 
 static QueueHandle_t q;
-static volatile bool on;
+static SemaphoreHandle_t radio_mtx;
+static TaskHandle_t coex_h;
+static volatile bool wanted;
+static bool phy_on, logged_start;
 static const esp_partition_t *cap;    /* the firmware slot not running */
 static uint32_t cap_off, cap_erased;  /* write position, end of the erased part */
 static bool cap_full;
@@ -43,6 +48,7 @@ static bool cap_full;
 static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 static uint32_t n_frames, n_ego, n_drop, n_cam_lines, n_ble_lost;
 static int32_t rssi_ego_sum;
+static int64_t rx_since_us, rx_on_us, rx_t0_us;
 static double car_lat = NAN, car_lon = NAN, car_kmh = NAN;
 static int64_t last_win_ms = -1; static int last_win_ok = -1;
 static v2x_ego_t ego;
@@ -146,16 +152,23 @@ static void v2x_task(void *arg)
     }
 }
 
-/* ---------------------------------------------------------------- radio */
-void v2x_radio_start(void)
+/* ---------------------------------------------------------------- radio & BLE coexistence */
+/* The ESP32-C5 has one RF transceiver shared between 5.9 GHz 802.11p and 2.4 GHz BLE. While 802.11p
+ * promiscuous mode is locked on 5900 MHz, BLE cannot transmit or receive at all, so a continuous lock
+ * drops iOS connections after ~0.7-1.4 s. Time-sharing the radio in short slices keeps both active:
+ *   - disconnected: 1230 ms Car2X / 500 ms BLE (~71 % Car2X, ~12 beacons per BLE window for fast connect)
+ *   - connected:     260 ms Car2X / 150 ms BLE (~60 % Car2X, well below iOS's 700 ms timeout cliff)
+ *   - BLE off:       100 % Car2X (no pauses)
+ * Periods (1730 ms, 410 ms) are non-harmonic with 1 Hz / 3 Hz CAM rates so no sender stays in a blind spot. */
+#define DISC_SNIFF_MS 1230
+#define DISC_BLE_MS    500
+#define CONN_SNIFF_MS  260
+#define CONN_BLE_MS    150
+#define CONN_BLE_MAX   300
+
+static void phy_up(void)
 {
-    if (on) return;
-    if (!q) {
-        q = xQueueCreate(24, sizeof(rx_t *));
-        cap_open();
-        xTaskCreate(v2x_task, "v2x", 4096, NULL, 3, NULL);
-    }
-    net_hold(true);                                    /* the WLAN gives the radio up */
+    if (phy_on) return;
     esp_err_t e = esp_wifi_start();
     wifi_promiscuous_filter_t f = { .filter_mask = WIFI_PROMIS_FILTER_MASK_DATA };
     esp_wifi_set_promiscuous_filter(&f);
@@ -164,17 +177,136 @@ void v2x_radio_start(void)
     phy_11p_set(1, 0);
     esp_err_t c = esp_wifi_set_channel(140, WIFI_SECOND_CHAN_NONE);   /* a 5 GHz channel first, then the PHY to 5900 MHz */
     phy_change_channel(V2X_MHZ, 1, 0, 0);
-    on = true;
-    ESP_LOGI(TAG, "listening on %d MHz (start %s, channel %s)", V2X_MHZ, esp_err_to_name(e), esp_err_to_name(c));
+    phy_on = true;
+    int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&mux);
+    rx_since_us = now;
+    if (!rx_t0_us) rx_t0_us = now;
+    portEXIT_CRITICAL(&mux);
+    if (!logged_start || e != ESP_OK || c != ESP_OK) {
+        ESP_LOGI(TAG, "listening on %d MHz (start %s, channel %s)", V2X_MHZ, esp_err_to_name(e), esp_err_to_name(c));
+        logged_start = true;
+    }
+}
+
+static void phy_down(void)
+{
+    if (!phy_on) return;
+    esp_wifi_set_promiscuous(false);
+    phy_11p_set(0, 0);
+    esp_wifi_stop();
+    phy_on = false;
+    int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&mux);
+    if (rx_since_us) { rx_on_us += now - rx_since_us; rx_since_us = 0; }
+    portEXIT_CRITICAL(&mux);
+}
+
+static void coex_wait(int ms)
+{
+    if (ms > 0) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(ms));
+}
+
+static void coex_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        xSemaphoreTake(radio_mtx, portMAX_DELAY);
+        if (!wanted) {
+            phy_down();
+            xSemaphoreGive(radio_mtx);
+            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+            continue;
+        }
+        int st = ble_v2x_state();
+        if (st == BLE_V2X_OFF) {
+            phy_up();
+            xSemaphoreGive(radio_mtx);
+            coex_wait(1000);
+            continue;
+        }
+        if (st == BLE_V2X_HOLD) {
+            phy_down();
+            xSemaphoreGive(radio_mtx);
+            uint32_t lost = ble_v2x_drain(100);
+            if (lost) { portENTER_CRITICAL(&mux); n_ble_lost += lost; portEXIT_CRITICAL(&mux); }
+            coex_wait(100);
+            continue;
+        }
+        int sniff_ms = (st == BLE_V2X_CONN) ? CONN_SNIFF_MS : DISC_SNIFF_MS;
+        int ble_ms   = (st == BLE_V2X_CONN) ? CONN_BLE_MS   : DISC_BLE_MS;
+        phy_up();
+        xSemaphoreGive(radio_mtx);
+
+        int64_t end = esp_timer_get_time() + (int64_t)sniff_ms * 1000;
+        while (wanted && ble_v2x_state() == st) {
+            int left = (int)((end - esp_timer_get_time()) / 1000);
+            if (left <= 0) break;
+            coex_wait(left > 50 ? 50 : left);
+        }
+
+        xSemaphoreTake(radio_mtx, portMAX_DELAY);
+        phy_down();
+        bool still = wanted;
+        xSemaphoreGive(radio_mtx);
+        if (!still) continue;
+
+        /* BLE window: drain queued Car2X frames first, then let BLE service keepalive & commands */
+        int64_t ble_t0 = esp_timer_get_time();
+        uint32_t lost = ble_v2x_drain(ble_ms);
+        if (lost) { portENTER_CRITICAL(&mux); n_ble_lost += lost; portEXIT_CRITICAL(&mux); }
+        int64_t ble_end = ble_t0 + (int64_t)ble_ms * 1000;
+        int64_t ble_max = ble_t0 + (int64_t)(st == BLE_V2X_CONN ? CONN_BLE_MAX : ble_ms) * 1000;
+        while (wanted && ble_v2x_state() == st) {
+            int64_t now = esp_timer_get_time();
+            int64_t target = (st == BLE_V2X_CONN && ble_v2x_busy()) ? ble_max : ble_end;
+            int left = (int)((target - now) / 1000);
+            if (left <= 0) break;
+            coex_wait(left > 30 ? 30 : left);
+            if (st == BLE_V2X_CONN) {
+                uint32_t l2 = ble_v2x_drain(left);
+                if (l2) { portENTER_CRITICAL(&mux); n_ble_lost += l2; portEXIT_CRITICAL(&mux); }
+            }
+        }
+    }
+}
+
+void v2x_coex_kick(void)
+{
+    if (coex_h) xTaskNotifyGive(coex_h);
+}
+
+void v2x_radio_start(void)
+{
+    if (wanted) return;
+    if (!q) {
+        q = xQueueCreate(24, sizeof(rx_t *));
+        radio_mtx = xSemaphoreCreateMutex();
+        cap_open();
+        esp_log_level_set("wifi", ESP_LOG_WARN);     /* avoid per-slice start/stop log flood */
+        xTaskCreate(v2x_task, "v2x", 4096, NULL, 3, NULL);
+        xTaskCreate(coex_task, "v2xcoex", 3072, NULL, 4, &coex_h);
+    }
+    net_hold(true);                                    /* the WLAN gives the radio up */
+    xSemaphoreTake(radio_mtx, portMAX_DELAY);
+    logged_start = false;
+    wanted = true;
+    int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&mux);
+    rx_t0_us = now; rx_on_us = 0; rx_since_us = 0;
+    portEXIT_CRITICAL(&mux);
+    xSemaphoreGive(radio_mtx);
+    v2x_coex_kick();
 }
 
 void v2x_radio_stop(void)
 {
-    if (!on) return;
-    esp_wifi_set_promiscuous(false);
-    phy_11p_set(0, 0);
-    esp_wifi_stop();
-    on = false;
+    if (!radio_mtx || !wanted) return;
+    xSemaphoreTake(radio_mtx, portMAX_DELAY);
+    wanted = false;
+    phy_down();
+    xSemaphoreGive(radio_mtx);
+    v2x_coex_kick();
     net_hold(false);
 }
 
@@ -206,15 +338,24 @@ int64_t v2x_window(int timeout_s)
 /* the counters into a round's line, then from zero */
 size_t v2x_round_fields(char *line, size_t cap_, size_t n)
 {
+    int64_t now = esp_timer_get_time();
     portENTER_CRITICAL(&mux);
     uint32_t fr = n_frames, eg = n_ego, dr = n_drop, cl = n_cam_lines, bl = n_ble_lost; int32_t rs = rssi_ego_sum;
     n_frames = n_ego = n_drop = n_cam_lines = n_ble_lost = 0; rssi_ego_sum = 0;
+    if (rx_since_us) { rx_on_us += now - rx_since_us; rx_since_us = now; }
+    int64_t on_us = rx_on_us, span_us = rx_t0_us ? now - rx_t0_us : 0;
+    rx_on_us = 0; rx_t0_us = now;
     portEXIT_CRITICAL(&mux);
     n = lp_field(line, cap_, n, "v2x_frames", fr);
     n = lp_field(line, cap_, n, "v2x_ego", eg);
     if (eg) n = lp_field(line, cap_, n, "v2x_rssi_ego", (double)rs / eg);
     if (dr) n = lp_field(line, cap_, n, "v2x_drop", dr);
     if (bl) n = lp_field(line, cap_, n, "v2x_ble_lost", bl);
+    if (span_us > 100000) {
+        int pct = (int)(on_us * 100 / span_us);
+        if (pct > 100) pct = 100;
+        n = lp_field(line, cap_, n, "v2x_rx_pct", pct);
+    }
     n = lp_field(line, cap_, n, "v2x_cam_lines", cl);
     n = lp_field(line, cap_, n, "v2x_cap_kb", cap_off / 1024);
     n = lp_field(line, cap_, n, "v2x_changes", ego.changes);

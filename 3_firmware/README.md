@@ -144,7 +144,10 @@ WLAN and then overwrite the OBD rows too). The Grafana dashboard shows the table
 Over Bluetooth it also streams every received frame in the format of V2X2MAP's receiver (service
 `B6E57E90-12D8-4A47-9B21-3F0000000001`, only to a paired phone), so the V2X Map app works with the logger,
 and the OBD2 Logger app shows its Car2X tab. `v2x own <mac>` lines tell the app which sender is the own car;
-`v2x_ble_lost` counts frames a listening app missed.
+`v2x_ble_lost` counts frames a listening app missed. Because the ESP32-C5 shares one RF transceiver between
+5.9 GHz 802.11p and 2.4 GHz Bluetooth, `v2x_radio.c` time-shares the radio while Bluetooth is enabled
+(1230 ms Car2X / 500 ms BLE while advertising, ~71 % Car2X; 260 ms Car2X / 150 ms BLE while connected, ~60 %
+Car2X; queued frames drain during each BLE window; `v2x_rx_pct` reports the actual receive share).
 
 Planned: Car2X as a setting (app toggle) in the normal image. Off, the logger works as before (OBD
 only, WLAN as usual); on, it receives Car2X while driving and switches to WLAN when standing.
