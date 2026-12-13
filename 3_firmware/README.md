@@ -129,47 +129,40 @@ fixed rule); with several open requests of the same service at once the first ma
 and corrects itself with the next one. The sniffer never sleeps: unplug the Y-cable after the session.
 The decoder is tested with `node test/host/sniff_test.cjs`.
 
-## Car2X test build (branch `car2x-poc`)
+## Car2X (optional, `car2x=1`)
 
-The logger image with an ITS-G5 receiver: while the car moves, the radio listens on the Car2X
-control channel (5900 MHz, 802.11p, receive only). Standing still for 15 s, it hands the radio to
-the WLAN for an upload (at most every two minutes), then goes back. The own car's CAMs become `V`
-lines, table `cam` (position, speed, heading, acceleration, yaw rate, curvature, steering wheel,
+Car2X is built into the normal logger image (`CONFIG_LOGGER_V2X=y`) and controlled at runtime by `car2x=0/1`
+in `CONFIG.TXT` or the iOS app (**Settings → Car2X**). With `car2x=0` (default) the logger works as before:
+OBD only, normal WiFi, no Car2X Bluetooth service.
+
+With `car2x=1`, while the car moves the radio listens on the ITS-G5 control channel (5900 MHz, 802.11p,
+receive only). Standing still for 15 s, it hands the radio to the WLAN for an upload (at most every two
+minutes, reusing one TLS keep-alive connection for all batches), then goes back. The own car's CAMs become
+`V` lines, table `cam` (position, speed, heading, acceleration, yaw rate, curvature, steering wheel,
 brake/gas/ACC bits, lights, `tst` = GN time). The own car is the sender where OBD puts the car; it is
 followed through its pseudonym changes (`components/core/v2x.c`).
 At most one line per second goes into the upload buffer, plus one at once whenever the lights or the
-brake/gas/ACC bits change (at the full ~3 Hz the 512 kB buffer would hold only about 12 minutes without
-WLAN and then overwrite the OBD rows too). The Grafana dashboard shows the table in its "Car2X" row.
+brake/gas/ACC bits change (about 52 minutes of driving fit into the 512 kB flash buffer without a card).
+The Grafana dashboard shows the table in its "Car2X" row.
 
-Over Bluetooth it also streams every received frame in the format of V2X2MAP's receiver (service
+Over Bluetooth (`car2x=1`) it also streams every received frame in the format of V2X2MAP's receiver (service
 `B6E57E90-12D8-4A47-9B21-3F0000000001`, only to a paired phone), so the V2X Map app works with the logger,
 and the OBD2 Logger app shows its Car2X tab. `v2x own <mac>` lines tell the app which sender is the own car;
 `v2x_ble_lost` counts frames a listening app missed. Because the ESP32-C5 shares one RF transceiver between
 5.9 GHz 802.11p and 2.4 GHz Bluetooth, `v2x_radio.c` time-shares the radio while Bluetooth is enabled
-(1230 ms Car2X / 500 ms BLE while advertising, ~71 % Car2X; 260 ms Car2X / 150 ms BLE while connected, ~60 %
-Car2X; queued frames drain during each BLE window; `v2x_rx_pct` reports the actual receive share).
+(1230 ms Car2X / 500 ms BLE while advertising, ~71 % Car2X; 260 ms Car2X / 150 ms BLE while connected, ~62 %
+Car2X; queued frames drain during each BLE window; `v2x_rx_pct` reports the actual receive share). When
+`car2x` is toggled, the logger queues a GATT Service Changed indication so bonded iPhones refresh their
+service list without re-pairing.
 
-Planned: Car2X as a setting (app toggle) in the normal image. Off, the logger works as before (OBD
-only, WLAN as usual); on, it receives Car2X while driving and switches to WLAN when standing.
+The normal image never writes to the unused OTA slot, so app OTA updates work normally. For raw pcap
+debugging (`CONFIG_LOGGER_V2X_CAPTURE=y`, writes every frame to the free OTA slot and runs a 20-cycle desk
+test; read with `python tools/v2x_dump.py COM4 drive.pcap`):
 
 ```
 idf.py -B build-v2x -D SDKCONFIG=build-v2x/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.v2x" build
-idf.py -B build-v2x -D SDKCONFIG=build-v2x/sdkconfig -p <port> flash
 ```
 
-For the test drive it records two things without a laptop:
-- every ITS-G5 frame as a pcap in the firmware slot it does not run from (1.7 MB, about 75 minutes
-  of driving, kept across power-ons). Read it on the PC: `python tools/v2x_dump.py COM4 drive.pcap`,
-  then Wireshark or `test_v2x drive.pcap`.
-- counters in every round's `signals` line: `v2x_frames`, `v2x_ego`, `v2x_rssi_ego`, `v2x_drop`,
-  `v2x_cam_lines`, `v2x_cap_kb`, `v2x_changes`, `heap_min_kb`, and after a WLAN window `v2x_win_ms`,
-  `v2x_win_ok`.
-
-On USB without a car it runs a desk test instead: 20 × (30 s listening, WLAN window), on the console.
-It asks the bus before every cycle: the USB set-up in the car (pin 16 not wired) ends it at once and reads
-the car. Up to 12 December it only asked after the 20 cycles, so the first ~13 minutes of every drive
-went unread and drives shorter than that left no OBD rows at all.
-The app's firmware update overwrites the capture (same slot), and installs `firmware-latest` from `main`.
 The receive functions (`phy_11p_set`, `phy_change_channel`) are undocumented parts of the PHY library
 in ESP-IDF 5.5.6 (as used by github.com/pit711/V2X2MAP); an IDF update may change them. Decoder tests:
 `gcc -std=c11 -Icomponents/core/include -Itest/host test/host/test_v2x.c components/core/[a-z]*.c -lm`.

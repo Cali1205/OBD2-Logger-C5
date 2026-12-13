@@ -181,7 +181,8 @@ static void test_cfg(void)
     /* every field survives a write and a read back */
     cfg_t a; cfg_defaults(&a);
     cfg_set(&a, "wifi4_ssid", "Hotspot"); cfg_set(&a, "influx_token", "apiv3_x=y"); cfg_set(&a, "v_awake", "13.35");
-    cfg_set(&a, "ble_pin", "4711"); cfg_set(&a, "can_pad", "0"); cfg_set(&a, "ble", "0");
+    cfg_set(&a, "ble_pin", "4711"); cfg_set(&a, "can_pad", "0"); cfg_set(&a, "ble", "0"); cfg_set(&a, "car2x", "1");
+    CHECK(cfg_set(&a, "car2x", "2") == CFG_BAD_VALUE && a.car2x == 1, "car2x is 0 or 1");
     const char *old = "# Kommentar\r\nwifi1_ssid=Alt\r\nfoo=bar\r\ninterval_s=9\r\ninterval_s=10\r\n\r\n# Ende";
     cfg_set(&a, "wifi1_ssid", "Neu");
     char out[2048];
