@@ -97,7 +97,9 @@ int ble_v2x_state(void);                   /* what BLE needs of the shared RF tr
 bool ble_v2x_busy(void);                   /* BLE still has queued Car2X frames or an active text reply */
 bool ble_v2x_frame(int64_t dev_ms, const uint8_t *b, size_t n);   /* queue for the BLE window; false: dropped */
 uint32_t ble_v2x_drain(int max_ms);        /* send queued Car2X frames while BLE owns the radio; returns drops */
+#ifdef CONFIG_LOGGER_V2X_CAPTURE
 void v2x_bench(bool (*car)(void));         /* desk test without a car; car(): a car answered and was read */
+#endif
 #endif
 
 #ifdef CONFIG_LOGGER_CAN_SNIFF         /* sniff.c: listen-only capture with a control panel on the chip's own WLAN */

@@ -122,6 +122,7 @@ typedef struct {
     char jolt_url[128];    /* jolt server for live reports, empty = none */
     char jolt_token[72];   /* the vehicle's logger token from jolt */
     int jolt_every_s;      /* seconds between two live reports */
+    int car2x;             /* 1 = receive Car2X (5.9 GHz 802.11p) while driving; WLAN only when standing */
 } cfg_t;
 
 /* Every key of CONFIG.TXT. One table drives parsing, validation, writing the file back and the

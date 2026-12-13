@@ -40,9 +40,11 @@ static SemaphoreHandle_t radio_mtx;
 static TaskHandle_t coex_h;
 static volatile bool wanted;
 static bool phy_on, logged_start;
+#ifdef CONFIG_LOGGER_V2X_CAPTURE
 static const esp_partition_t *cap;    /* the firmware slot not running */
 static uint32_t cap_off, cap_erased;  /* write position, end of the erased part */
 static bool cap_full;
+#endif
 
 /* counters since the last round's fields; the car as OBD last saw it */
 static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
@@ -53,6 +55,7 @@ static double car_lat = NAN, car_lon = NAN, car_kmh = NAN;
 static int64_t last_win_ms = -1; static int last_win_ok = -1;
 static v2x_ego_t ego;
 
+#ifdef CONFIG_LOGGER_V2X_CAPTURE
 /* ---------------------------------------------------------------- capture into the free firmware slot */
 static void cap_open(void)
 {
@@ -91,6 +94,10 @@ static void cap_put(const rx_t *r)
     esp_partition_write(cap, cap_off, rec, n);
     cap_off += n;
 }
+#else
+static void cap_open(void) {}
+static void cap_put(const rx_t *r) { (void)r; }
+#endif
 
 /* ---------------------------------------------------------------- receive */
 static void on_rx(void *buf, wifi_promiscuous_pkt_type_t type)
@@ -370,7 +377,9 @@ size_t v2x_round_fields(char *line, size_t cap_, size_t n)
         n = lp_field(line, cap_, n, "v2x_rx_pct", pct);
     }
     n = lp_field(line, cap_, n, "v2x_cam_lines", cl);
+#ifdef CONFIG_LOGGER_V2X_CAPTURE
     n = lp_field(line, cap_, n, "v2x_cap_kb", cap_off / 1024);
+#endif
     n = lp_field(line, cap_, n, "v2x_changes", ego.changes);
     n = lp_field(line, cap_, n, "heap_min_kb", esp_get_minimum_free_heap_size() / 1024);
     if (last_win_ms >= 0) {
@@ -381,6 +390,7 @@ size_t v2x_round_fields(char *line, size_t cap_, size_t n)
     return n;
 }
 
+#ifdef CONFIG_LOGGER_V2X_CAPTURE
 /* On the desk (no car): 30 s listening, a WLAN window, again - twenty times, everything on the console. */
 void v2x_bench(bool (*car)(void))
 {
@@ -402,4 +412,5 @@ void v2x_bench(bool (*car)(void))
     v2x_radio_stop();
     ESP_LOGW(TAG, "bench test done");
 }
+#endif
 #endif

@@ -19,7 +19,11 @@ menu "OBD2 logger"
         depends on !LOGGER_CAN_TEST
         default n
     config LOGGER_V2X
-        bool "Car2X test: ITS-G5 receive on 5.9 GHz while driving, WLAN only while standing, capture in the free firmware slot"
+        bool "Car2X support (runtime toggle car2x=0/1 in CONFIG.TXT / app Settings)"
         depends on !LOGGER_CAN_TEST && !LOGGER_CAN_SNIFF
+        default y
+    config LOGGER_V2X_CAPTURE
+        bool "Car2X raw pcap capture into the free OTA slot + 20-cycle USB bench test (debug only; blocks app OTA)"
+        depends on LOGGER_V2X
         default n
 endmenu

@@ -270,10 +270,9 @@ static void run_cmd(char *s)
     }
     else if (!strcmp(s, "wifi scan")) {
 #ifdef CONFIG_LOGGER_V2X
-        v2x_wifi_scan();
-#else
-        net_scan();
+        if (active->car2x) v2x_wifi_scan(); else
 #endif
+        net_scan();
     }
     else if (!strncmp(s, "time ", 5)) {
         /* the phone's clock: times the rounds of a drive without WLAN */
@@ -284,10 +283,9 @@ static void run_cmd(char *s)
     else if (!strcmp(s, "upload")) {
         tx_line("ok upload started");
 #ifdef CONFIG_LOGGER_V2X
-        v2x_window(60);
-#else
-        net_flush(60);
+        if (active->car2x) v2x_window(60); else
 #endif
+        net_flush(60);
         send_status();
     }
     else if (!strncmp(s, "ota begin ", 10)) {
@@ -391,16 +389,20 @@ static const struct ble_gatt_svc_def services[] = {
           { .uuid = &OTA_UUID.u, .access_cb = ota_access,
             .flags = BLE_GATT_CHR_F_WRITE_NO_RSP | BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_WRITE_AUTHEN },
           { 0 } } },
+    { 0 },
+};
+
 #ifdef CONFIG_LOGGER_V2X
+static const struct ble_gatt_svc_def v2x_services[] = {
     { .type = BLE_GATT_SVC_TYPE_PRIMARY, .uuid = &V2X_SVC_UUID.u,
       .characteristics = (struct ble_gatt_chr_def[]) {
           { .uuid = &V2X_STREAM_UUID.u, .access_cb = v2x_access, .val_handle = &v2x_handle, .flags = BLE_GATT_CHR_F_NOTIFY },
           { .uuid = &V2X_MAC_UUID.u, .access_cb = v2x_access,
             .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC | BLE_GATT_CHR_F_READ_AUTHEN },
           { 0 } } },
-#endif
     { 0 },
 };
+#endif
 
 /* ------------------------------------------------------------------ GAP */
 
@@ -417,9 +419,11 @@ static int on_gap(struct ble_gap_event *ev, void *arg)
         ble_gap_set_data_len(conn, 251, 2120);
         ble_gap_set_prefered_le_phy(conn, BLE_GAP_LE_PHY_2M_MASK | BLE_GAP_LE_PHY_1M_MASK, BLE_GAP_LE_PHY_2M_MASK | BLE_GAP_LE_PHY_1M_MASK, 0);
 #ifdef CONFIG_LOGGER_V2X
-        conn_at_us = esp_timer_get_time();
-        sub_at_us = 0;
-        v2x_coex_kick();
+        if (active->car2x) {
+            conn_at_us = esp_timer_get_time();
+            sub_at_us = 0;
+            v2x_coex_kick();
+        }
 #endif
         break;
     case BLE_GAP_EVENT_CONN_UPDATE:
@@ -434,7 +438,7 @@ static int on_gap(struct ble_gap_event *ev, void *arg)
         v2x_subscribed = false;
         conn_at_us = sub_at_us = 0;
         v2x_tx_clear();
-        v2x_coex_kick();
+        if (active->car2x) v2x_coex_kick();
 #endif
         ota_cancel();
         if (running) advertise();
@@ -445,16 +449,18 @@ static int on_gap(struct ble_gap_event *ev, void *arg)
     case BLE_GAP_EVENT_SUBSCRIBE:
         if (ev->subscribe.attr_handle == tx_handle) subscribed = ev->subscribe.cur_notify;
 #ifdef CONFIG_LOGGER_V2X
-        if (ev->subscribe.attr_handle == v2x_handle) v2x_subscribed = ev->subscribe.cur_notify;
-        ESP_LOGI(TAG, "subscribe: tx=%d v2x=%d", subscribed, v2x_subscribed);
-        if ((subscribed || v2x_subscribed) && !sub_at_us) {
-            sub_at_us = esp_timer_get_time();
-            /* Ask for a 5 s supervision timeout once pairing/discovery has settled (on connect it collides
-             * with iOS's DLE/PHY/encryption exchange). iOS caps peripheral requests at 6 s. */
-            struct ble_gap_upd_params up = { .itvl_min = 0x18, .itvl_max = 0x28, .latency = 0, .supervision_timeout = 500 };
-            ble_gap_update_params(ev->subscribe.conn_handle, &up);
+        if (active->car2x) {
+            if (ev->subscribe.attr_handle == v2x_handle) v2x_subscribed = ev->subscribe.cur_notify;
+            ESP_LOGI(TAG, "subscribe: tx=%d v2x=%d", subscribed, v2x_subscribed);
+            if ((subscribed || v2x_subscribed) && !sub_at_us) {
+                sub_at_us = esp_timer_get_time();
+                /* Ask for a 5 s supervision timeout once pairing/discovery has settled (on connect it collides
+                 * with iOS's DLE/PHY/encryption exchange). iOS caps peripheral requests at 6 s. */
+                struct ble_gap_upd_params up = { .itvl_min = 0x18, .itvl_max = 0x28, .latency = 0, .supervision_timeout = 500 };
+                ble_gap_update_params(ev->subscribe.conn_handle, &up);
+            }
+            v2x_coex_kick();
         }
-        v2x_coex_kick();
 #endif
         break;
     case BLE_GAP_EVENT_ENC_CHANGE:
@@ -492,32 +498,30 @@ static void advertise(void)
     const char *name = ble_svc_gap_device_name();
     r.name = (const uint8_t *)name; r.name_len = strlen(name); r.name_is_complete = 1;
 #ifdef CONFIG_LOGGER_V2X
-    /* the V2X Map app scans for its service: 31 bytes leave 11 for the name next to it */
-    r.uuids128 = (ble_uuid128_t *)&V2X_SVC_UUID; r.num_uuids128 = 1; r.uuids128_is_complete = 0;
-    if (r.name_len > 11) { r.name_len = 11; r.name_is_complete = 0; }
+    if (active->car2x) {
+        /* the V2X Map app scans for its service: 31 bytes leave 11 for the name next to it */
+        r.uuids128 = (ble_uuid128_t *)&V2X_SVC_UUID; r.num_uuids128 = 1; r.uuids128_is_complete = 0;
+        if (r.name_len > 11) { r.name_len = 11; r.name_is_complete = 0; }
+    }
 #endif
     ble_gap_adv_rsp_set_fields(&r);
-#ifdef CONFIG_LOGGER_V2X
-    /* 30-50 ms: lets phones catch the logger cleanly inside the 500 ms BLE windows between Car2X slices */
-    struct ble_gap_adv_params p = { .conn_mode = BLE_GAP_CONN_MODE_UND, .disc_mode = BLE_GAP_DISC_MODE_GEN,
-                                    .itvl_min = 0x30, .itvl_max = 0x50 };
-#else
-    /* 152.5 ms: one of the intervals Apple's accessory guidelines recommend for quick discovery */
+    /* 152.5 ms normally (Apple accessory guidelines); 30-50 ms with Car2X so phones catch the 500 ms BLE windows */
     struct ble_gap_adv_params p = { .conn_mode = BLE_GAP_CONN_MODE_UND, .disc_mode = BLE_GAP_DISC_MODE_GEN,
                                     .itvl_min = 244, .itvl_max = 244 };
+#ifdef CONFIG_LOGGER_V2X
+    if (active->car2x) { p.itvl_min = 0x30; p.itvl_max = 0x50; }
 #endif
     int rc = ble_gap_adv_start(own_addr_type, NULL, BLE_HS_FOREVER, &p, on_gap, NULL);
     if (rc && rc != BLE_HS_EALREADY) ESP_LOGE(TAG, "advertising did not start (%d)", rc);
 }
 
-/* Tell bonded phones (especially iOS) to drop their cached GATT table when switching between
- * the normal firmware (1 service) and the Car2X firmware (2 services). */
+/* Tell bonded phones (especially iOS) to drop their cached GATT table when car2x toggles
+ * between off (1 service) and on (2 services). */
 static void check_gatt_changed(void)
 {
+    uint8_t cur_v = 1;
 #ifdef CONFIG_LOGGER_V2X
-    const uint8_t cur_v = 2;
-#else
-    const uint8_t cur_v = 1;
+    if (active->car2x) cur_v = 2;
 #endif
     nvs_handle_t h;
     uint8_t prev_v = 0;
@@ -564,8 +568,10 @@ void ble_start(cfg_t *c, int pair_window_s, uint32_t epoch)
         xTaskCreate(cmd_task, "blecmd", 6144, NULL, 3, NULL);
     }
 #ifdef CONFIG_LOGGER_V2X
-    if (!v2x_tx_q) v2x_tx_q = xQueueCreate(16, sizeof(v2x_q_t *));
-    esp_coex_preference_set(ESP_COEX_PREFER_BT);
+    if (c->car2x) {
+        if (!v2x_tx_q) v2x_tx_q = xQueueCreate(16, sizeof(v2x_q_t *));
+        esp_coex_preference_set(ESP_COEX_PREFER_BT);
+    }
 #endif
     if (nimble_port_init() != ESP_OK) { ESP_LOGE(TAG, "NimBLE did not start"); return; }
     ble_hs_cfg.sync_cb = on_sync;
@@ -579,6 +585,9 @@ void ble_start(cfg_t *c, int pair_window_s, uint32_t epoch)
     ble_svc_gap_init();
     ble_svc_gatt_init();
     if (ble_gatts_count_cfg(services) || ble_gatts_add_svcs(services)) { ESP_LOGE(TAG, "GATT table"); return; }
+#ifdef CONFIG_LOGGER_V2X
+    if (c->car2x && (ble_gatts_count_cfg(v2x_services) || ble_gatts_add_svcs(v2x_services))) { ESP_LOGE(TAG, "V2X GATT table"); return; }
+#endif
     ble_svc_gap_device_name_set(c->ble_name);
     ble_store_config_init();
     running = true;

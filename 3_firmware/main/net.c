@@ -26,16 +26,10 @@ static const cfg_t *cfg;
 static uint32_t epoch;
 static volatile uint32_t req_gen, done_gen, scan_gen, scan_done;
 static volatile bool stopping, wifi_up, held, busy;
-#ifdef CONFIG_LOGGER_V2X
-/* Car2X test build: WLAN only in short windows while the car stands - look briefly, then give the radio back */
-#define JOIN_MS 8000
-#define LAST_AP_MS 4000
-#define HTTP_MS 8000
-#else
-#define JOIN_MS 15000
-#define LAST_AP_MS 6000
-#define HTTP_MS 15000
-#endif
+/* With Car2X on, WLAN only gets short windows while the car stands: look briefly, then give the radio back */
+static int join_ms(void) { return cfg && cfg->car2x ? 8000 : 15000; }
+static int last_ap_ms(void) { return cfg && cfg->car2x ? 4000 : 6000; }
+static int http_ms(void) { return cfg && cfg->car2x ? 8000 : 15000; }
 static int64_t last_sync_dev = -1;
 static char cur_ssid[33];
 static int64_t last_ok_ms = -1;
@@ -72,14 +66,7 @@ static wifi_ap_record_t *scan(uint16_t *n)
     *n = 0;
     if (!wifi_up) { if (esp_wifi_start() != ESP_OK) return NULL; wifi_up = true; }
     int64_t t0 = dev_ms();
-#ifdef CONFIG_LOGGER_V2X
-    /* a hotspot answers a probe at once; radar channels (listen only) are skipped, no hotspot uses them */
-    wifi_scan_config_t sc = { .scan_type = WIFI_SCAN_TYPE_ACTIVE, .scan_time = { .active = { 20, 60 }, .passive = 20 } };
-    const wifi_scan_config_t *scp = &sc;
-#else
-    const wifi_scan_config_t *scp = NULL;
-#endif
-    if (esp_wifi_scan_start(scp, true) != ESP_OK || esp_wifi_scan_get_ap_num(n) != ESP_OK || !*n) { *n = 0; return NULL; }
+    if (esp_wifi_scan_start(NULL, true) != ESP_OK || esp_wifi_scan_get_ap_num(n) != ESP_OK || !*n) { *n = 0; return NULL; }
     ESP_LOGI(TAG, "scan: %u networks in %lld ms", (unsigned)*n, (long long)(dev_ms() - t0));
     wifi_ap_record_t *recs = calloc(*n, sizeof *recs);
     if (!recs) { esp_wifi_clear_ap_list(); *n = 0; return NULL; }
@@ -160,7 +147,7 @@ static bool connect_known(void)
     if (xEventGroupGetBits(eg) & BIT_IP) return true;
     if (last_pick >= 0 && cfg->wifi_ssid[last_pick][0]) {
         int64_t t0 = dev_ms();
-        if (join(last_pick, last_bssid, last_chan, LAST_AP_MS)) {
+        if (join(last_pick, last_bssid, last_chan, last_ap_ms())) {
             ESP_LOGI(TAG, "back on %s without a scan (%lld ms)", cur_ssid, (long long)(dev_ms() - t0));
             return true;
         }
@@ -183,7 +170,7 @@ static bool connect_known(void)
         ESP_LOGW(TAG, "%s", problem);
         wifi_off(); return false;
     }
-    if (!join(pick, bssid, chan, JOIN_MS)) {
+    if (!join(pick, bssid, chan, join_ms())) {
         ESP_LOGW(TAG, "%s in range, but no connection (reason %u)", cfg->wifi_ssid[pick], last_reason);
         snprintf(problem, sizeof problem, "%s: %s", cfg->wifi_ssid[pick], reason_text(last_reason));
         wifi_off(); return false;
@@ -202,12 +189,22 @@ static esp_err_t on_http(esp_http_client_event_t *e)
     return ESP_OK;
 }
 
+static void record_date(const resp_t *resp, int64_t t1)
+{
+    int64_t utc = resp->date[0] ? http_date_parse(resp->date) : -1;
+    /* one reference per ten minutes is plenty; the header has a resolution of one second */
+    if (utc > 0 && (last_sync_dev < 0 || t1 - last_sync_dev > 600000)) {
+        storage_add_sync(epoch, t1, utc * 1000 + 500);
+        last_sync_dev = t1;
+    }
+}
+
 /* returns the HTTP status, or -1 if the exchange failed. Every answer with a Date header is a time reference. */
 /* auth: value of the Authorization header or NULL - each server gets only its own secret */
 static int http_do(const char *url, bool is_post, const char *body, size_t len, const char *auth, const char *ctype)
 {
     resp_t resp = { 0 };
-    esp_http_client_config_t hc = { .url = url, .method = is_post ? HTTP_METHOD_POST : HTTP_METHOD_GET, .timeout_ms = HTTP_MS,
+    esp_http_client_config_t hc = { .url = url, .method = is_post ? HTTP_METHOD_POST : HTTP_METHOD_GET, .timeout_ms = http_ms(),
                                     .event_handler = on_http, .user_data = &resp, .crt_bundle_attach = esp_crt_bundle_attach };
     esp_http_client_handle_t h = esp_http_client_init(&hc);
     if (!h) return -1;
@@ -221,12 +218,7 @@ static int http_do(const char *url, bool is_post, const char *body, size_t len, 
     int status = err == ESP_OK ? esp_http_client_get_status_code(h) : -1;
     if (err != ESP_OK) ESP_LOGW(TAG, "%s: %s", url, esp_err_to_name(err));
     esp_http_client_cleanup(h);
-    int64_t utc = resp.date[0] ? http_date_parse(resp.date) : -1;
-    /* one reference per ten minutes is plenty; the header has a resolution of one second */
-    if (utc > 0 && (last_sync_dev < 0 || t1 - last_sync_dev > 600000)) {
-        storage_add_sync(epoch, t1, utc * 1000 + 500);
-        last_sync_dev = t1;
-    }
+    record_date(&resp, t1);
     return status;
 }
 
@@ -238,17 +230,37 @@ static const char *influx_auth(void)
     return auth;
 }
 
+/* Persistent HTTP/1.1 Keep-Alive session: one TLS handshake serves /health and every upload batch
+ * (~100 ms per batch instead of ~2 s for a fresh handshake each time). */
+typedef struct {
+    esp_http_client_handle_t h;
+    resp_t resp;
+    int batches;
+} influx_up_t;
+
 static bool post_lp(const char *body, size_t len, void *ctx)
 {
-    (void)ctx;
-    static char url[320];
-    snprintf(url, sizeof url, "%s/api/v3/write_lp?db=%s&precision=millisecond", cfg->influx_url, cfg->influx_db);
-    int st = http_do(url, true, body, len, influx_auth(), "text/plain; charset=utf-8");
-    if (st >= 200 && st < 300) return true;
+    if (held || stopping) return false;
+    influx_up_t *u = ctx;
+    u->resp.date[0] = 0;
+    esp_http_client_set_post_field(u->h, body, (int)len);
+    esp_err_t err = esp_http_client_perform(u->h);
+    if (err != ESP_OK && !held && !stopping) {
+        /* the server may have closed an idle keep-alive socket: reopen once */
+        esp_http_client_close(u->h);
+        u->resp.date[0] = 0;
+        err = esp_http_client_perform(u->h);
+    }
+    int64_t t1 = dev_ms();
+    int st = err == ESP_OK ? esp_http_client_get_status_code(u->h) : -1;
+    if (err != ESP_OK) ESP_LOGW(TAG, "write_lp: %s", esp_err_to_name(err));
+    record_date(&u->resp, t1);
+    if (st >= 200 && st < 300) { u->batches++; return true; }
     if (st == 400) {
         /* InfluxDB writes the valid lines of a batch and reports the rest (accept_partial). Repeating
          * the batch would change nothing, so move on - but say so. */
         ESP_LOGW(TAG, "InfluxDB rejected part of a batch (400)");
+        u->batches++;
         return true;
     }
     ESP_LOGW(TAG, "upload failed, status %d", st);
@@ -263,18 +275,40 @@ static void run_once(void)
     for (int k = 0; k < CFG_WIFI_MAX; k++) any = any || cfg->wifi_ssid[k][0];
     if (!any || (!cfg->influx_url[0] && !jolt_on())) return;
     if (!connect_known() || !cfg->influx_url[0]) return;
-    static char url[200];
+    static char url[320];
+    const char *auth = influx_auth();
+    influx_up_t u = { 0 };
     snprintf(url, sizeof url, "%s/health", cfg->influx_url);
+    esp_http_client_config_t hc = { .url = url, .method = HTTP_METHOD_GET, .timeout_ms = http_ms(),
+                                    .keep_alive_enable = true, .event_handler = on_http, .user_data = &u.resp,
+                                    .crt_bundle_attach = esp_crt_bundle_attach };
+    u.h = esp_http_client_init(&hc);
+    if (!u.h) return;
+    if (auth) esp_http_client_set_header(u.h, "Authorization", auth);
     if (last_sync_dev < 0) {
-        int st = http_do(url, false, NULL, 0, influx_auth(), NULL);
-        if (st < 0) { ESP_LOGW(TAG, "server not reachable"); return; }
+        esp_err_t err = esp_http_client_perform(u.h);
+        int64_t t1 = dev_ms();
+        int st = err == ESP_OK ? esp_http_client_get_status_code(u.h) : -1;
+        record_date(&u.resp, t1);
+        if (st < 0) { ESP_LOGW(TAG, "server not reachable (%s)", esp_err_to_name(err)); esp_http_client_cleanup(u.h); return; }
         /* 403: the token is known but may not read /health - normal for a token that may only write */
         if (st == 401) ESP_LOGW(TAG, "InfluxDB does not know the token (401) - uploads will fail");
         else ESP_LOGI(TAG, "InfluxDB reachable, token %s (%d)", st == 403 ? "known" : "accepted", st);
     }
-    if (last_sync_dev < 0) { ESP_LOGW(TAG, "server sends no Date header - cannot timestamp"); return; }
+    if (last_sync_dev < 0) { ESP_LOGW(TAG, "server sends no Date header - cannot timestamp"); esp_http_client_cleanup(u.h); return; }
+    snprintf(url, sizeof url, "%s/api/v3/write_lp?db=%s&precision=millisecond", cfg->influx_url, cfg->influx_db);
+    esp_http_client_set_url(u.h, url);
+    esp_http_client_set_method(u.h, HTTP_METHOD_POST);
+    esp_http_client_set_header(u.h, "Content-Type", "text/plain; charset=utf-8");
     storage_rotate();
-    if (storage_upload(cfg, post_lp, NULL)) { ESP_LOGI(TAG, "upload complete"); last_ok_ms = dev_ms(); }
+    int64_t t0 = dev_ms();
+    bool ok = storage_upload(cfg, post_lp, &u);
+    esp_http_client_cleanup(u.h);
+    if (ok) {
+        if (u.batches) ESP_LOGI(TAG, "upload complete (%d batches in %lld ms)", u.batches, (long long)(dev_ms() - t0));
+        else ESP_LOGI(TAG, "upload complete");
+        last_ok_ms = dev_ms();
+    }
 }
 
 /* jolt's live report (backend/app/live/sources/jolt.py): only while the WLAN is up anyway, never a scan for it */
