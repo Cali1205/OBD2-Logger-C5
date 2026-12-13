@@ -31,7 +31,7 @@ main/
   sniff_ble.c           sniffer in the logger: listen only, every frame to the app over Bluetooth
   sniff.c, sniff.html   separate sniffer build: listen only (Y-cable), its own WiFi with a web page
 components/core/store.c  packed lines and the flash ring for a logger without card (tested on the PC)
-partitions.csv          4 MB: two app slots of 1.69 MB each (update), NVS, 512 kB flash buffer "buf"
+partitions.csv          4 MB: two app slots of 1.69 MB each (update; the idle one extends "buf"), NVS, 512 kB flash buffer "buf"
 tools/gen_profile.js    jolt profile → C
 tools/gen_signals_swift.js  jolt profile → names/units for the app
 tools/local_vals.js     readings added on top of jolt's profile (gps_alt), used by both generators
@@ -142,7 +142,8 @@ minutes, reusing one TLS keep-alive connection for all batches), then goes back.
 brake/gas/ACC bits, lights, `tst` = GN time). The own car is the sender where OBD puts the car; it is
 followed through its pseudonym changes (`components/core/v2x.c`).
 At most one line per second goes into the upload buffer, plus one at once whenever the lights or the
-brake/gas/ACC bits change (about 52 minutes of driving fit into the 512 kB flash buffer without a card).
+brake/gas/ACC bits change (without a card the flash buffer takes about 3 hours of that; with the 512 kB of
+`buf` alone about 43 minutes).
 The Grafana dashboard shows the table in its "Car2X" row.
 
 Over Bluetooth (`car2x=1`) it also streams every received frame in the format of V2X2MAP's receiver (service
@@ -155,7 +156,7 @@ Car2X; queued frames drain during each BLE window; `v2x_rx_pct` reports the actu
 `car2x` is toggled, the logger queues a GATT Service Changed indication so bonded iPhones refresh their
 service list without re-pairing.
 
-The normal image never writes to the unused OTA slot, so app OTA updates work normally. For raw pcap
+The normal image uses the unused OTA slot only as more flash buffer (see below). For raw pcap
 debugging (`CONFIG_LOGGER_V2X_CAPTURE=y`, writes every frame to the free OTA slot and runs a 20-cycle desk
 test; read with `python tools/v2x_dump.py COM4 drive.pcap`):
 
@@ -182,8 +183,13 @@ in ESP-IDF 5.5.6 (as used by github.com/pit711/V2X2MAP); an IDF update may chang
 - The transceiver is powered from the 3V3 pin. The logger detects it by the idle level of RXD and asks every 30 s
   whether a car answers. If it does, it runs as in the car (state `usb` in the app) but never sleeps. If the car
   stops answering for three rounds, it waits again.
-- Without microSD the rounds wait packed in the flash buffer (512 kB; a round shrinks about 4x: names become
-  one byte, values that did not change are left out), roughly 5 hours of driving at a round every 5 s. They survive
+- Without microSD the rounds wait packed in the flash buffer (a round shrinks about 4x: names become
+  one byte, values that did not change are left out). It is a ring of 2.2 MB: the 512 kB partition `buf` plus
+  1724 kB in the app slot that is not running (its first 4 kB sector marks it as buffer), roughly 22 hours of
+  driving at a round every 5 s. **OTA rule:** an update needs that slot, so it is refused while lines in it are
+  not uploaded ("data not uploaded yet"); upload first. The new firmware then takes the other slot, which ends
+  the fallback to the old version once it is confirmed. Upload before flashing over USB too: it may overwrite the
+  slot with lines in it. The rounds survive
   sleep and power loss and go out with the next upload; when the buffer is full, the oldest go first. To be timed
   they need a clock reference from the same power-on: a WiFi upload attempt, the app (it sends the phone's time
   when it connects) or the car's clock (OCU). Rounds of a power-on that got none of them are dropped. Live values, trips and charging in the app

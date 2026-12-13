@@ -62,7 +62,7 @@ size_t pk_unpack(pk_state_t *s, const uint8_t *in, size_t n, char *out, size_t c
  * sector; when all are used the oldest is erased, waiting or not. */
 #define FLOG_SECT 4096
 #define FLOG_HDR 16
-#define FLOG_MAXS 128
+#define FLOG_MAXS 560
 typedef struct {
     bool (*read)(void *ctx, uint32_t off, void *buf, size_t n);
     bool (*write)(void *ctx, uint32_t off, const void *buf, size_t n);
@@ -74,6 +74,8 @@ typedef struct {
     uint16_t unsent[FLOG_MAXS];
     int cur;                         /* sector being written, -1: none yet */
     uint32_t off;                    /* write position in it */
+    uint32_t ext_first;              /* first sector in the free firmware slot, 0: none */
+    uint32_t ext_min_seq;            /* sectors from ext_first on that are older are left-overs: empty */
 } flog_t;
 void flog_scan(flog_t *f);           /* after a start: what the sectors hold */
 size_t flog_room(const flog_t *f, uint16_t epoch);   /* largest record the open sector takes for this epoch */

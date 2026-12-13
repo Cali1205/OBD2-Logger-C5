@@ -308,7 +308,7 @@ static void test_pack(void)
 }
 
 /* NOR flash in RAM: writes only clear bits; a write can be cut short to play a power loss */
-static uint8_t nor[4 * FLOG_SECT];
+static uint8_t nor[6 * FLOG_SECT];
 static int cut_after = -1;
 static bool nor_read(void *c, uint32_t off, void *b, size_t n) { (void)c; memcpy(b, nor + off, n); return true; }
 static bool nor_write(void *c, uint32_t off, const void *b, size_t n)
@@ -378,9 +378,55 @@ static void test_flog(void)
     CHECK(flog_next(&f, 0) == 1 && flog_next(&f, 2) < 0, "oldest waiting is the second sector");
 }
 
+/* the ring over two regions: sectors 0..2 "buf", 3..5 the free firmware slot */
+static void test_flog_ext(void)
+{
+    static flog_t f;
+    uint32_t dropped;
+    uint8_t rec[10] = "0123456789";
+    memset(nor, 0xFF, sizeof nor);
+    f = (flog_t){ .read = nor_read, .write = nor_write, .erase = nor_erase, .nsect = 6 };
+    flog_scan(&f);
+    for (int i = 0; i < 9; i++) CHECK(flog_open(&f, 1, 77, &dropped) && flog_append(&f, rec, sizeof rec), "fill %d", i);
+    /* now: sectors 0..2 hold seq 7..9, sectors 3..5 seq 4..6 */
+    f.ext_first = 3; f.ext_min_seq = 10;
+    flog_scan(&f);
+    CHECK(flog_waiting(&f) == 3, "left-overs in the slot do not wait (%u)", (unsigned)flog_waiting(&f));
+    CHECK(flog_next(&f, 0) == 0 && flog_next(&f, 7) == 1 && flog_next(&f, 8) == 2 && flog_next(&f, 9) < 0, "nor are they next");
+    CHECK(flog_open(&f, 1, 77, &dropped) && f.cur == 3 && dropped == 0 && f.seq[3] == 10 && flog_append(&f, rec, sizeof rec), "a left-over sector is reused");
+    flog_scan(&f);
+    CHECK(flog_waiting(&f) == 4 && f.seq[3] == 10 && !f.seq[4] && !f.seq[5], "a sector from min_seq on is kept");
+    for (int i = 4; i <= 5; i++) CHECK(flog_open(&f, 1, 77, &dropped) && f.cur == i && dropped == 0 && flog_append(&f, rec, sizeof rec), "slot sector %d", i);
+    CHECK(flog_open(&f, 1, 77, &dropped) && f.cur == 0 && dropped == 1 && flog_append(&f, rec, sizeof rec), "from the slot back to buf");
+    flog_scan(&f);
+    static const int order[] = { 1, 2, 3, 4, 5, 0 };
+    uint32_t after = 0;
+    for (int i = 0; i < 6; i++) {
+        int s = flog_next(&f, after);
+        CHECK(s == order[i], "upload order %d: sector %d", i, s);
+        if (s < 0) break;
+        after = f.seq[s];
+    }
+    CHECK(flog_next(&f, after) < 0 && flog_waiting(&f) == 6, "six waiting over both regions");
+
+    /* "buf" full and wrapped (newest in sector 0) when the slot comes: the slot fills before anything waiting goes */
+    memset(nor, 0xFF, sizeof nor);
+    f = (flog_t){ .read = nor_read, .write = nor_write, .erase = nor_erase, .nsect = 3 };
+    flog_scan(&f);
+    for (int i = 0; i < 4; i++) CHECK(flog_open(&f, 1, 77, &dropped) && flog_append(&f, rec, sizeof rec), "wrap %d", i);
+    CHECK(f.cur == 0 && flog_waiting(&f) == 3, "buf wrapped, three waiting");
+    f.nsect = 6; f.ext_first = 3; f.ext_min_seq = 5;
+    flog_scan(&f);
+    for (int i = 3; i <= 5; i++) CHECK(flog_open(&f, 1, 77, &dropped) && f.cur == i && dropped == 0 && flog_append(&f, rec, sizeof rec), "empty slot sector %d first", i);
+    CHECK(flog_open(&f, 1, 77, &dropped) && f.cur == 1 && dropped == 1, "then the oldest (seq 2 in sector 1)");
+    memcpy(nor + 2 * FLOG_SECT, "BLOG\x63\0\0\0\x01\0\0\0", 12);  /* spare 0: not a ring header */
+    flog_scan(&f);
+    CHECK(f.seq[2] == 0, "a header without spare 0xFFFF is not taken");
+}
+
 int main(void)
 {
-    test_ring(); test_pack(); test_flog();
+    test_ring(); test_pack(); test_flog(); test_flog_ext();
     test_fixture(); test_gps(); test_isotp(); test_time(); test_text(); test_cfg(); test_sessions();
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

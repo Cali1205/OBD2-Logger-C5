@@ -145,7 +145,8 @@ void flog_scan(flog_t *f)
     for (uint32_t s = 0; s < f->nsect; s++) {
         flog_hdr_t h;
         f->seq[s] = 0; f->unsent[s] = 0;
-        if (!f->read(f->ctx, s * FLOG_SECT, &h, sizeof h) || h.magic != FLOG_MAGIC || h.seq == 0 || h.seq == 0xFFFFFFFFu) continue;
+        if (!f->read(f->ctx, s * FLOG_SECT, &h, sizeof h) || h.magic != FLOG_MAGIC || h.spare != 0xFFFF || h.seq == 0 || h.seq >= 0xFFFFFF00u) continue;
+        if (f->ext_first && s >= f->ext_first && h.seq < f->ext_min_seq) continue;
         f->seq[s] = h.seq; f->epoch[s] = h.epoch;
         uint32_t off = FLOG_HDR, len;
         uint8_t r[3];
@@ -167,7 +168,11 @@ bool flog_open(flog_t *f, uint16_t epoch, uint32_t dict, uint32_t *dropped)
     uint32_t max = 0;
     int newest = -1;
     for (uint32_t s = 0; s < f->nsect; s++) if (f->seq[s] > max) { max = f->seq[s]; newest = (int)s; }
+    /* an empty sector first (the ring just grew into the free firmware slot), else the oldest */
     uint32_t s = newest < 0 ? 0 : ((uint32_t)newest + 1) % f->nsect;
+    for (uint32_t k = 0, t = s; k < f->nsect; k++, t = (t + 1) % f->nsect) if (!f->seq[t]) { s = t; goto pick; }
+    for (uint32_t t = 0; t < f->nsect; t++) if (f->seq[t] < f->seq[s]) s = t;
+pick:
     *dropped = f->unsent[s];
     f->cur = -1; f->seq[s] = 0; f->unsent[s] = 0;
     flog_hdr_t h = { FLOG_MAGIC, max + 1, epoch, 0xFFFF, dict };

@@ -7,7 +7,7 @@
  *   /sd/CURSOR.TXT          how far the oldest file has been uploaded
  * An epoch is one stretch of uninterrupted supply; the device clock restarts with each.
  * Without a card the lines wait in RAM for the next upload (about 18 kB, a few minutes of driving);
- * a sleep or power loss loses what has not gone out. */
+ * a sleep or power loss loses what has not gone out. With a "buf" partition they go to flash instead. */
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +18,7 @@
 #include "driver/sdspi_host.h"
 #include "driver/spi_common.h"
 #include "esp_log.h"
+#include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "esp_vfs_fat.h"
 #include "freertos/FreeRTOS.h"
@@ -174,6 +175,7 @@ bool storage_has_card(void) { return card != NULL; }
 
 /* ------------------------------------------------------------------ without a card
  * The lines go packed into the flash partition "buf" (flog_t, store.c) and survive sleep and power loss.
+ * The ring goes on into the firmware slot that is not running; an update takes it back once it is empty.
  * A logger whose partition table predates "buf" (updated over the air only) keeps them in RAM instead.
  * The card is there for a whole power-on or not at all, so the file upload's buffers hold all of this
  * when it is not: no memory to spare on this chip (no PSRAM, WLAN and Bluetooth running). */
@@ -212,12 +214,13 @@ static union {
         char line[REC_MAX], batch[RAM_BATCH];
     } x;
 } mem;
-_Static_assert(sizeof mem.x <= sizeof mem.f && sizeof mem.r <= sizeof mem.f, "no more RAM than the card upload");
+/* the flash buffer may take 4 kB on top: its ring over "buf" and the free slot needs 8 bytes a sector */
+_Static_assert(sizeof mem.x <= sizeof mem.f + 4096 && sizeof mem.r <= sizeof mem.f, "RAM of the card-less modes");
 #define flog mem.x.flog
 #define syncs mem.x.clk.syncs
 #define nsyncs mem.x.clk.nsyncs
 static ring_t ram = { mem.r.lines, sizeof mem.r.lines, 0, 0 };
-static const esp_partition_t *buf_part;
+static const esp_partition_t *buf_part, *ext_part;
 static uint32_t dict_id;
 
 static void sync_load(void)
@@ -261,9 +264,49 @@ static size_t sync_points(uint16_t epoch, sync_pt_t *p, size_t max)
     return n;
 }
 
-static bool part_read(void *c, uint32_t off, void *b, size_t n) { return esp_partition_read(c, off, b, n) == ESP_OK; }
-static bool part_write(void *c, uint32_t off, const void *b, size_t n) { return esp_partition_write(c, off, b, n) == ESP_OK; }
-static bool part_erase(void *c, uint32_t off) { return esp_partition_erase_range(c, off, FLOG_SECT) == ESP_OK; }
+/* ring offsets: first the sectors of "buf", then the slot's behind its marker sector */
+static const esp_partition_t *ring_part(uint32_t *off)
+{
+    if (*off < buf_part->size) return buf_part;
+    *off -= buf_part->size - FLOG_SECT;
+    return ext_part;
+}
+static bool part_read(void *c, uint32_t off, void *b, size_t n) { const esp_partition_t *p = ring_part(&off); return esp_partition_read(p, off, b, n) == ESP_OK; }
+static bool part_write(void *c, uint32_t off, const void *b, size_t n) { const esp_partition_t *p = ring_part(&off); return esp_partition_write(p, off, b, n) == ESP_OK; }
+static bool part_erase(void *c, uint32_t off) { const esp_partition_t *p = ring_part(&off); return esp_partition_erase_range(p, off, FLOG_SECT) == ESP_OK; }
+
+/* The slot's sector 0: ring sectors in it count from min_seq on. An update or an app image written over the
+ * slot destroys it, so what the slot held before is never taken for lines. */
+#define EXT_MAGIC "BLOGEXT1"
+typedef struct { char magic[8]; uint32_t min_seq, check; } ext_mark_t;     /* check: ~min_seq */
+
+static const char *ext_attach(void)                 /* NULL: the ring now reaches into the slot, else why not */
+{
+#ifdef CONFIG_LOGGER_V2X_CAPTURE
+    return "the free firmware slot holds the pcap";
+#else
+    const esp_partition_t *run = esp_ota_get_running_partition();
+    ext_part = esp_ota_get_next_update_partition(NULL);
+    if (!ext_part || ext_part->address == run->address) return "no free firmware slot";
+    esp_ota_img_states_t st;                         /* fails after a USB flash without otadata entry: fine */
+    if (esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) return "new firmware not confirmed yet";
+    uint32_t nbuf = flog.nsect;
+    ext_mark_t m;
+    if (esp_partition_read(ext_part, 0, &m, sizeof m) != ESP_OK) return "cannot read the free slot";
+    if (memcmp(m.magic, EXT_MAGIC, sizeof m.magic) || m.check != ~m.min_seq) {
+        flog_scan(&flog);                            /* "buf" alone: everything in the slot is older than what comes */
+        uint32_t max = 0;
+        for (uint32_t s = 0; s < nbuf; s++) if (flog.seq[s] > max) max = flog.seq[s];
+        m.min_seq = max + 1; m.check = ~m.min_seq;
+        memcpy(m.magic, EXT_MAGIC, sizeof m.magic);
+        if (esp_partition_erase_range(ext_part, 0, FLOG_SECT) != ESP_OK || esp_partition_write(ext_part, 0, &m, sizeof m) != ESP_OK)
+            return "cannot write the free slot";
+    }
+    flog.ext_first = nbuf; flog.ext_min_seq = m.min_seq;
+    flog.nsect = nbuf + ext_part->size / FLOG_SECT - 1;
+    return NULL;
+#endif
+}
 
 static void nocard_init(void)
 {
@@ -271,10 +314,38 @@ static void nocard_init(void)
     dict_id = pk_dict_id();                      /* builds the field list before two tasks use it */
     buf_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, (esp_partition_subtype_t)0x40, "buf");
     if (!buf_part) { ESP_LOGW(TAG, "no flash buffer in the partition table (flash once over USB): the last minutes wait in RAM"); return; }
-    flog = (flog_t){ .read = part_read, .write = part_write, .erase = part_erase, .ctx = (void *)buf_part,
-                     .nsect = buf_part->size / FLOG_SECT };
+    flog = (flog_t){ .read = part_read, .write = part_write, .erase = part_erase, .nsect = buf_part->size / FLOG_SECT };
+    const char *why = ext_attach();
     flog_scan(&flog);
-    ESP_LOGI(TAG, "flash buffer: %u kB, %u lines waiting", (unsigned)(buf_part->size / 1024), (unsigned)flog_waiting(&flog));
+    unsigned kb = (unsigned)(buf_part->size / 1024), n = (unsigned)flog_waiting(&flog);
+    if (why) ESP_LOGW(TAG, "flash buffer: %u kB only (%s), %u lines waiting", kb, why, n);
+    else ESP_LOGI(TAG, "flash buffer: %u kB + %u kB in %s, %u lines waiting",
+                  kb, (unsigned)((flog.nsect - flog.ext_first) * FLOG_SECT / 1024), ext_part->label, n);
+}
+
+const char *storage_release_ota_slot(void)
+{
+    if (card || !buf_part) return NULL;              /* no ring in use, and `flog` shares its memory with the card upload */
+    const char *why = NULL;
+    xSemaphoreTake(mtx, portMAX_DELAY);
+    if (flog.ext_first) {
+        for (uint32_t s = flog.ext_first; s < flog.nsect; s++)
+            if (flog.unsent[s]) why = "data not uploaded yet - upload first (Logger tab, Upload now)";
+        if (!why) {
+            /* All sent. Their headers go too: an update that stops before it reaches them would bring them back
+             * with numbers that the sectors written to "buf" from now on use again. */
+            static const uint32_t none = 0;
+            for (uint32_t s = flog.ext_first; s < flog.nsect && !why; s++)
+                if (flog.seq[s] && !flog.write(flog.ctx, s * FLOG_SECT, &none, sizeof none)) why = "cannot clear the update slot";
+            if (!why) {
+                if (flog.cur >= (int)flog.ext_first) flog.cur = -1;
+                flog.nsect = flog.ext_first;
+                flog.ext_first = 0;
+            }
+        }
+    }
+    xSemaphoreGive(mtx);
+    return why;
 }
 
 static bool flash_put(const char *line)
@@ -496,7 +567,7 @@ static bool flash_upload(const char *vtag, post_fn post, void *ctx)
         int s = flog_next(&flog, after);
         uint32_t seq = s >= 0 ? flog.seq[s] : 0;
         uint16_t epoch = s >= 0 ? flog.epoch[s] : 0;
-        bool read = s >= 0 && esp_partition_read(buf_part, (size_t)s * FLOG_SECT, mem.x.sector, FLOG_SECT) == ESP_OK;
+        bool read = s >= 0 && flog.read(flog.ctx, (uint32_t)s * FLOG_SECT, mem.x.sector, FLOG_SECT);
         size_t np = s >= 0 ? sync_points(epoch, pts, NSYNC) : 0;
         xSemaphoreGive(mtx);
         if (s < 0) return true;
