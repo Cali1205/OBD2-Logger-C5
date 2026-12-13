@@ -86,6 +86,8 @@ const char *ota_begin(size_t size, const char *sha_hex)
     if (!sb) sb = xStreamBufferCreate(BUF_BYTES, 1);
     if (!sb) return "out of memory";
     xStreamBufferReset(sb);
+    const char *held = storage_release_ota_slot();
+    if (held) return held;
     if (esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &handle) != ESP_OK) return "cannot open the update slot";
     mbedtls_sha256_init(&sha);
     mbedtls_sha256_starts(&sha, 0);

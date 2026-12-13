@@ -39,6 +39,8 @@ void storage_add_sync(uint32_t epoch, int64_t dev, int64_t utc);
 /* Uploads closed files through `post` (line protocol, length) -> true on success. Returns false if a post failed. */
 typedef bool (*post_fn)(const char *body, size_t len, void *ctx);
 bool storage_upload(const cfg_t *c, post_fn post, void *ctx);
+/* Before an update: the flash buffer lets go of the other app slot. NULL = free, else why it cannot yet */
+const char *storage_release_ota_slot(void);
 
 /* ---- net.c */
 void net_start(const cfg_t *c, uint32_t epoch);
