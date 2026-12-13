@@ -1985,7 +1985,7 @@
             "uid": "${ds}"
           },
           "rawQuery": true,
-          "rawSql": "SELECT $__dateBin(time) AS time, max(CASE WHEN (CAST(lights AS BIGINT) & 32) > 0 THEN 1 ELSE 0 END) AS \"Blinker links\", max(CASE WHEN (CAST(lights AS BIGINT) & 16) > 0 THEN 1 ELSE 0 END) AS \"Blinker rechts\", max(CASE WHEN (CAST(lights AS BIGINT) & 128) > 0 THEN 1 ELSE 0 END) AS \"Abblendlicht\", max(CASE WHEN (CAST(lights AS BIGINT) & 64) > 0 THEN 1 ELSE 0 END) AS \"Fernlicht\", max(CASE WHEN (CAST(lights AS BIGINT) & 8) > 0 THEN 1 ELSE 0 END) AS \"Tagfahrlicht\", max(CASE WHEN (CAST(lights AS BIGINT) & 2) > 0 THEN 1 ELSE 0 END) AS \"Nebellicht\", max(CASE WHEN (CAST(lights AS BIGINT) & 1) > 0 THEN 1 ELSE 0 END) AS \"Standlicht\", max(CASE WHEN (CAST(lights AS BIGINT) & 4) > 0 THEN 1 ELSE 0 END) AS \"Rückfahrlicht\" FROM cam WHERE $__timeFilter(time) AND vehicle = '${vehicle}' AND lights >= 0 GROUP BY 1 ORDER BY 1",
+          "rawSql": "SELECT time, CASE WHEN (CAST(lights AS BIGINT) & 32) > 0 THEN 1 ELSE 0 END AS \"Blinker links\", CASE WHEN (CAST(lights AS BIGINT) & 16) > 0 THEN 1 ELSE 0 END AS \"Blinker rechts\", CASE WHEN (CAST(lights AS BIGINT) & 128) > 0 THEN 1 ELSE 0 END AS \"Abblendlicht\", CASE WHEN (CAST(lights AS BIGINT) & 64) > 0 THEN 1 ELSE 0 END AS \"Fernlicht\", CASE WHEN (CAST(lights AS BIGINT) & 8) > 0 THEN 1 ELSE 0 END AS \"Tagfahrlicht\", CASE WHEN (CAST(lights AS BIGINT) & 2) > 0 THEN 1 ELSE 0 END AS \"Nebellicht\", CASE WHEN (CAST(lights AS BIGINT) & 1) > 0 THEN 1 ELSE 0 END AS \"Standlicht\", CASE WHEN (CAST(lights AS BIGINT) & 4) > 0 THEN 1 ELSE 0 END AS \"Rückfahrlicht\" FROM cam WHERE $__timeFilter(time) AND vehicle = '${vehicle}' AND lights >= 0 ORDER BY time LIMIT 50000",
           "format": "table"
         },
         {
@@ -1995,7 +1995,7 @@
             "uid": "${ds}"
           },
           "rawQuery": true,
-          "rawSql": "SELECT $__dateBin(time) AS time, max(CASE WHEN (CAST(accel_ctl AS BIGINT) & 4) > 0 THEN 1 ELSE 0 END) AS \"ACC aktiv\", max(CASE WHEN (CAST(accel_ctl AS BIGINT) & 2) > 0 THEN 1 ELSE 0 END) AS \"Tempomat\", max(CASE WHEN (CAST(accel_ctl AS BIGINT) & 1) > 0 THEN 1 ELSE 0 END) AS \"Begrenzer\", max(CASE WHEN (CAST(accel_ctl AS BIGINT) & 64) > 0 THEN 1 ELSE 0 END) AS \"Bremspedal\", max(CASE WHEN (CAST(accel_ctl AS BIGINT) & 32) > 0 THEN 1 ELSE 0 END) AS \"Gaspedal\", max(CASE WHEN (CAST(accel_ctl AS BIGINT) & 16) > 0 THEN 1 ELSE 0 END) AS \"Notbremsung\", max(CASE WHEN (CAST(accel_ctl AS BIGINT) & 8) > 0 THEN 1 ELSE 0 END) AS \"Kollisionswarnung\" FROM cam WHERE $__timeFilter(time) AND vehicle = '${vehicle}' AND accel_ctl >= 0 GROUP BY 1 ORDER BY 1",
+          "rawSql": "SELECT time, CASE WHEN (CAST(accel_ctl AS BIGINT) & 4) > 0 THEN 1 ELSE 0 END AS \"ACC aktiv\", CASE WHEN (CAST(accel_ctl AS BIGINT) & 2) > 0 THEN 1 ELSE 0 END AS \"Tempomat\", CASE WHEN (CAST(accel_ctl AS BIGINT) & 1) > 0 THEN 1 ELSE 0 END AS \"Begrenzer\", CASE WHEN (CAST(accel_ctl AS BIGINT) & 64) > 0 THEN 1 ELSE 0 END AS \"Bremspedal\", CASE WHEN (CAST(accel_ctl AS BIGINT) & 32) > 0 THEN 1 ELSE 0 END AS \"Gaspedal\", CASE WHEN (CAST(accel_ctl AS BIGINT) & 16) > 0 THEN 1 ELSE 0 END AS \"Notbremsung\", CASE WHEN (CAST(accel_ctl AS BIGINT) & 8) > 0 THEN 1 ELSE 0 END AS \"Kollisionswarnung\" FROM cam WHERE $__timeFilter(time) AND vehicle = '${vehicle}' AND accel_ctl >= 0 ORDER BY time LIMIT 50000",
           "format": "table"
         },
         {
@@ -2005,7 +2005,7 @@
             "uid": "${ds}"
           },
           "rawQuery": true,
-          "rawSql": "SELECT $__dateBin(time) AS time, max(reverse) AS \"Rückwärtsgang\" FROM cam WHERE $__timeFilter(time) AND vehicle = '${vehicle}' GROUP BY 1 ORDER BY 1",
+          "rawSql": "SELECT time, reverse AS \"Rückwärtsgang\" FROM cam WHERE $__timeFilter(time) AND vehicle = '${vehicle}' AND reverse >= 0 ORDER BY time LIMIT 50000",
           "format": "table"
         }
       ],
@@ -2042,7 +2042,8 @@
           ],
           "custom": {
             "fillOpacity": 80,
-            "lineWidth": 0
+            "lineWidth": 0,
+            "insertNulls": 5000
           }
         },
         "overrides": [

@@ -219,8 +219,9 @@ series("Kurs und Krümmung",
 
 
 def bits(col, names):
-    sel = ", ".join(f"max(CASE WHEN (CAST({col} AS BIGINT) & {b}) > 0 THEN 1 ELSE 0 END) AS \"{n}\"" for b, n in names)
-    return f"SELECT $__dateBin(time) AS time, {sel} FROM cam WHERE {WHERE} AND {col} >= 0 GROUP BY 1 ORDER BY 1"
+    # raw lines, not max() per time bin: zoomed out, one short brake per bin painted the whole bar
+    sel = ", ".join(f"CASE WHEN (CAST({col} AS BIGINT) & {b}) > 0 THEN 1 ELSE 0 END AS \"{n}\"" for b, n in names)
+    return f"SELECT time, {sel} FROM cam WHERE {WHERE} AND {col} >= 0 ORDER BY time LIMIT 50000"
 
 
 # CDD bit strings, first bit = highest value (see components/core/include/v2x.h)
@@ -230,12 +231,12 @@ CTL = [(4, "ACC aktiv"), (2, "Tempomat"), (1, "Begrenzer"), (64, "Bremspedal"), 
        (16, "Notbremsung"), (8, "Kollisionswarnung")]
 add({"type": "state-timeline", "title": "Licht, Pedale und Assistenten (Car2X)",
      "targets": [target(bits("lights", LIGHTS), "A"), target(bits("accel_ctl", CTL), "B"),
-                 target(f"SELECT $__dateBin(time) AS time, max(reverse) AS \"Rückwärtsgang\" {CAM}", "C")],
+                 target(f"SELECT time, reverse AS \"Rückwärtsgang\" FROM cam WHERE {WHERE} AND reverse >= 0 ORDER BY time LIMIT 50000", "C")],
      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"},
                                   "thresholds": {"mode": "absolute", "steps": [{"color": "transparent", "value": None},
                                                                                {"color": "green", "value": 1}]},
                                   "mappings": [{"type": "value", "options": {"0": {"text": "aus"}, "1": {"text": "an"}}}],
-                                  "custom": {"fillOpacity": 80, "lineWidth": 0}},
+                                  "custom": {"fillOpacity": 80, "lineWidth": 0, "insertNulls": 5000}},  # no line for 5 s: gap, not a held value
                      "overrides": [{"matcher": {"id": "byName", "options": n},
                                     "properties": [{"id": "thresholds", "value": {"mode": "absolute", "steps": [
                                         {"color": "transparent", "value": None}, {"color": c, "value": 1}]}}]}
