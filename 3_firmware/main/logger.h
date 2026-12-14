@@ -35,6 +35,7 @@ void storage_set_epoch(uint32_t epoch);
 bool storage_append(const char *line);        /* one stored line, without newline */
 void storage_rotate(void);                    /* close the current file so that it can be uploaded */
 bool storage_pending(void);                   /* closed files waiting for upload */
+int storage_fill_pct(void);                   /* how full the flash buffer is with waiting lines; card: 0, RAM only: 100 */
 void storage_add_sync(uint32_t epoch, int64_t dev, int64_t utc);
 /* Uploads closed files through `post` (line protocol, length) -> true on success. Returns false if a post failed. */
 typedef bool (*post_fn)(const char *body, size_t len, void *ctx);

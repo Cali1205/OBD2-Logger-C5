@@ -85,6 +85,7 @@ bool flog_append(flog_t *f, const uint8_t *rec, size_t n);         /* false: sec
 int flog_next(const flog_t *f, uint32_t after_seq);  /* oldest sector after after_seq with waiting records */
 bool flog_mark(flog_t *f, int s, uint32_t seq, uint32_t off);      /* record at off uploaded */
 uint32_t flog_waiting(const flog_t *f);
+unsigned flog_fill_pct(const flog_t *f);   /* share of sectors that still hold waiting records */
 /* walks a sector read into buf: calls back for every committed record, in order */
 typedef void (*flog_rec_fn)(void *ctx, uint32_t off, bool waiting, const uint8_t *rec, size_t n);
 bool flog_walk(const uint8_t *buf, uint32_t *seq, uint16_t *epoch, uint32_t *dict, flog_rec_fn fn, void *ctx);
@@ -125,6 +126,7 @@ typedef struct {
     char jolt_token[72];   /* the vehicle's logger token from jolt */
     int jolt_every_s;      /* seconds between two live reports */
     int car2x;             /* 1 = receive Car2X (5.9 GHz 802.11p) while driving; WLAN only when standing */
+    int upload_fill_pct;   /* Car2X: WLAN windows on the road only once the flash buffer is this full (0: at every stop) */
 } cfg_t;
 
 /* Every key of CONFIG.TXT. One table drives parsing, validation, writing the file back and the

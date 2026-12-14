@@ -39,6 +39,7 @@ enum ConfigCatalog {
         l["jolt_url"] = ConfigLabel(section: "jolt", title: "Server", help: "For the live view in jolt, e.g. https://jolt.example.org. Empty = off.")
         l["jolt_token"] = ConfigLabel(section: "jolt", title: "Logger token", help: "Create it in jolt on the vehicle under “Logger token”")
         l["jolt_every_s"] = ConfigLabel(section: "jolt", title: "Report every", help: "Only while WiFi is available, such as this iPhone's hotspot", unit: "s")
+        l["upload_fill_pct"] = ConfigLabel(section: "Car2X", title: "Upload on the road from", help: "With Car2X: WiFi windows at stops only once the buffer is this full (0 = at every stop). At home it always uploads.", unit: "%")
         l["car2x"] = ConfigLabel(section: "Car2X", title: "Car2X (5.9 GHz)", help: "Receive Car2X while driving (own car to InfluxDB, live map in the app). WiFi then runs only while standing. Restart to apply.", toggle: true)
         return l
     }()

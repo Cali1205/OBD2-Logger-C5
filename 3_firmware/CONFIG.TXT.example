@@ -55,3 +55,6 @@ jolt_every_s=15
 # --- Car2X / ITS-G5 (5.9 GHz, 802.11p receive only) ---
 # 0 = off (OBD only, normal WiFi); 1 = receive Car2X while driving, switch to WiFi when standing
 car2x=0
+# with car2x=1: WLAN windows at stops on the road only once the flash buffer holds this many % waiting
+# lines (0 = at every stop); at home (car off) it always uploads
+upload_fill_pct=80
