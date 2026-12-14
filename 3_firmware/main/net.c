@@ -61,13 +61,13 @@ static void wifi_off(void)
     xEventGroupClearBits(eg, BIT_IP);
 }
 
-/* every network in sight, both bands; the caller frees the list */
-static wifi_ap_record_t *scan(uint16_t *n)
+/* every network in sight on the band given (NULL: both bands); the caller frees the list */
+static wifi_ap_record_t *scan(uint16_t *n, const wifi_scan_config_t *sc)
 {
     *n = 0;
     if (!wifi_up) { if (esp_wifi_start() != ESP_OK) return NULL; wifi_up = true; }
     int64_t t0 = dev_ms();
-    if (esp_wifi_scan_start(NULL, true) != ESP_OK || esp_wifi_scan_get_ap_num(n) != ESP_OK || !*n) { *n = 0; return NULL; }
+    if (esp_wifi_scan_start(sc, true) != ESP_OK || esp_wifi_scan_get_ap_num(n) != ESP_OK || !*n) { *n = 0; return NULL; }
     ESP_LOGI(TAG, "scan: %u networks in %lld ms", (unsigned)*n, (long long)(dev_ms() - t0));
     wifi_ap_record_t *recs = calloc(*n, sizeof *recs);
     if (!recs) { esp_wifi_clear_ap_list(); *n = 0; return NULL; }
@@ -104,7 +104,7 @@ static const char *reason_text(uint8_t r)
 static void scan_report(void)
 {
     uint16_t n;
-    wifi_ap_record_t *recs = scan(&n);
+    wifi_ap_record_t *recs = scan(&n, NULL);
     unsigned shown = 0;
     for (uint16_t i = 0; i < n; i++) {
         const char *ssid = (const char *)recs[i].ssid;
@@ -153,19 +153,28 @@ static bool connect_known(void)
             return true;
         }
     }
-    uint16_t n;
-    wifi_ap_record_t *recs = scan(&n);
-    if (!wifi_up) return false;
+    /* 2.4 GHz first (about 2 s); the 5 GHz band, mostly passive and about 20 s, only if no known network is there */
+    static const wifi_scan_config_t band[] = {
+        { .channel_bitmap = { .ghz_2_channels = 0x7FFE, .ghz_5_channels = 1 } },
+        { .channel_bitmap = { .ghz_2_channels = 1, .ghz_5_channels = 0x1FFFFFFE } },
+    };
+    uint16_t n = 0, seen = 0;
     int pick = -1, best = -1000;
     uint8_t bssid[6]; uint8_t chan = 0;
-    for (int r = 0; r < n; r++) {
-        for (int k = 0; k < CFG_WIFI_MAX; k++) {
-            if (cfg->wifi_ssid[k][0] && !strcmp((const char *)recs[r].ssid, cfg->wifi_ssid[k]) && recs[r].rssi > best) {
-                best = recs[r].rssi; pick = k; memcpy(bssid, recs[r].bssid, 6); chan = recs[r].primary;
+    for (int b = 0; b < 2 && pick < 0; b++) {
+        wifi_ap_record_t *recs = scan(&n, &band[b]);
+        if (!wifi_up) return false;
+        seen += n;
+        for (int r = 0; r < n; r++) {
+            for (int k = 0; k < CFG_WIFI_MAX; k++) {
+                if (cfg->wifi_ssid[k][0] && !strcmp((const char *)recs[r].ssid, cfg->wifi_ssid[k]) && recs[r].rssi > best) {
+                    best = recs[r].rssi; pick = k; memcpy(bssid, recs[r].bssid, 6); chan = recs[r].primary;
+                }
             }
         }
+        free(recs);
     }
-    free(recs);
+    n = seen;
     if (pick < 0) {
         snprintf(problem, sizeof problem, "none of the known WiFis in sight (%u networks seen)", (unsigned)n);
         ESP_LOGW(TAG, "%s", problem);
