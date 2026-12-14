@@ -127,6 +127,7 @@ typedef struct {
     int jolt_every_s;      /* seconds between two live reports */
     int car2x;             /* 1 = receive Car2X (5.9 GHz 802.11p) while driving; WLAN only when standing */
     int upload_fill_pct;   /* Car2X: WLAN windows on the road only once the flash buffer is this full (0: at every stop) */
+    int upload_force_pct;  /* Car2X: from this fill on WLAN windows also while moving (0: never) */
 } cfg_t;
 
 /* Every key of CONFIG.TXT. One table drives parsing, validation, writing the file back and the

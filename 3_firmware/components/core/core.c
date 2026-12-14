@@ -272,6 +272,7 @@ const cfg_field_t cfg_fields[] = {
     F_NUM("jolt_every_s", CF_INT, jolt_every_s, 5, 600),
     F_NUM("car2x", CF_INT, car2x, 0, 1),
     F_NUM("upload_fill_pct", CF_INT, upload_fill_pct, 0, 100),
+    F_NUM("upload_force_pct", CF_INT, upload_force_pct, 0, 100),
 };
 const size_t cfg_nfields = sizeof cfg_fields / sizeof cfg_fields[0];
 
@@ -284,7 +285,7 @@ void cfg_defaults(cfg_t *c)
     c->sleep_check_s = 20; c->upload_every_s = 60; c->pending_retry_s = 900; c->trip_gap_s = 300;
     c->keep_files = 0; c->can_pad = 0x55;
     c->ble = 1; c->ble_pin = 123456; strcpy(c->ble_name, "OBD2-Logger");
-    c->jolt_every_s = 15; c->car2x = 0; c->upload_fill_pct = 80;
+    c->jolt_every_s = 15; c->car2x = 0; c->upload_fill_pct = 80; c->upload_force_pct = 90;
 }
 
 const cfg_field_t *cfg_find(const char *key)

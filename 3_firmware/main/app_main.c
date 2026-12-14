@@ -309,9 +309,11 @@ static bool active(bool usb)
                 bool still = x.has_speed && x.speed < 1;
                 if (!still) still_since = -1;
                 else if (still_since < 0) still_since = dev_ms();
-                if (!v2x_window_open && still && dev_ms() - still_since >= 15000 && dev_ms() - last_window >= 120000
-                    && storage_fill_pct() >= cfg.upload_fill_pct)   /* below that the drive goes up at home */
-                    v2x_window_begin(true);
+                /* below upload_fill_pct the drive goes up at home; from upload_force_pct on also while moving */
+                int fill = storage_fill_pct();
+                bool stop = still && dev_ms() - still_since >= 15000 && fill >= cfg.upload_fill_pct;
+                bool force = cfg.upload_force_pct && fill >= cfg.upload_force_pct;
+                if (!v2x_window_open && (stop || force) && dev_ms() - last_window >= 120000) v2x_window_begin(true);
             }
 #endif
         }
