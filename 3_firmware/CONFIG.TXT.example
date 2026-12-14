@@ -58,3 +58,5 @@ car2x=0
 # with car2x=1: WLAN windows at stops on the road only once the flash buffer holds this many % waiting
 # lines (0 = at every stop); at home (car off) it always uploads
 upload_fill_pct=80
+# from this fill on also while driving (every two minutes, 2.4 GHz only, e.g. a phone hotspot); 0 = never
+upload_force_pct=90

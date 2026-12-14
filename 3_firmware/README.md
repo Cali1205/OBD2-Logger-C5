@@ -137,7 +137,7 @@ OBD only, normal WiFi, no Car2X Bluetooth service.
 
 With `car2x=1`, while the car moves the radio listens on the ITS-G5 control channel (5900 MHz, 802.11p,
 receive only). Standing still for 15 s, once the flash buffer is `upload_fill_pct` full (default 80 %; 0 = at
-every stop), it hands the radio to the WLAN for an upload (at most every two minutes, reusing one TLS keep-alive connection for all batches), then goes back. The own car's CAMs become
+every stop) - from `upload_force_pct` (default 90 %) also while moving - it hands the radio to the WLAN for an upload (at most every two minutes, reusing one TLS keep-alive connection for all batches), then goes back. The own car's CAMs become
 `V` lines, table `cam` (position, speed, heading, acceleration, yaw rate, curvature, steering wheel,
 brake/gas/ACC bits, lights, `tst` = GN time). The own car is the sender where OBD puts the car; it is
 followed through its pseudonym changes (`components/core/v2x.c`).
