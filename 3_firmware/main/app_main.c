@@ -262,6 +262,7 @@ static bool active(bool usb)
     /* On 12 V start Car2X at once; on USB wait until a car actually answers so probing does not toggle the radio */
     if (cfg.car2x && !usb) v2x_radio_start();
     int64_t still_since = -1, last_window = dev_ms();
+    bool v2x_window_open = false;
 #endif
     int64_t last_busy = dev_ms();
     int silent = 0;
@@ -302,18 +303,21 @@ static bool active(bool usb)
             keep_open(&sess);
 #ifdef CONFIG_LOGGER_V2X
             if (cfg.car2x) {
-                /* the own car is the sender where OBD puts the car; standing 15 s: a WLAN window, at most every two minutes */
+                /* the own car is the sender where OBD puts the car; standing 15 s: a WLAN window, at most every two
+                 * minutes. Only Car2X pauses for it: the rounds go on. */
                 v2x_car(x.has_gps ? x.lat : NAN, x.has_gps ? x.lon : NAN, x.has_speed ? x.speed : NAN);
                 bool still = x.has_speed && x.speed < 1;
                 if (!still) still_since = -1;
                 else if (still_since < 0) still_since = dev_ms();
-                if (still && dev_ms() - still_since >= 15000 && dev_ms() - last_window >= 120000) {
-                    v2x_window(25);
-                    last_window = dev_ms();
-                }
+                if (!v2x_window_open && still && dev_ms() - still_since >= 15000 && dev_ms() - last_window >= 120000)
+                    v2x_window_begin();
             }
 #endif
         }
+#ifdef CONFIG_LOGGER_V2X
+        /* an open WLAN window closes when its attempt is over; the two minutes count from then */
+        if (cfg.car2x && (v2x_window_open = v2x_window_poll())) last_window = dev_ms();
+#endif
         silent = answered ? 0 : silent + 1;
         if (sess_busy(&sess, dev_ms())) last_busy = dev_ms();
 

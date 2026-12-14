@@ -46,6 +46,8 @@ const char *storage_release_ota_slot(void);
 void net_start(const cfg_t *c, uint32_t epoch);
 /* Ask for an upload attempt now and wait for it to finish (or for the timeout). */
 void net_flush(int timeout_s);
+bool net_flush_done(void);                    /* the last net_flush request has been handled */
+bool net_release(void);                       /* net_hold(true) without waiting: true once the WLAN is off */
 void net_stop(void);
 void net_scan(void);                             /* the networks in sight go to the app ("wifi ..." lines) */
 const char *net_problem(void);                   /* why the last WiFi attempt failed, "" after a success */
@@ -91,6 +93,8 @@ void v2x_radio_start(void);
 void v2x_radio_stop(void);                 /* the radio back to the WLAN */
 void v2x_car(double lat, double lon, double kmh);   /* the car as OBD sees it, NAN if unknown: finds the own car's messages */
 int64_t v2x_window(int timeout_s);         /* radio to the WLAN for an upload, then back if it was on; ms it took */
+void v2x_window_begin(void);               /* the same without waiting: Car2X pauses, the caller goes on reading OBD */
+bool v2x_window_poll(void);                /* call every round: closes the window when the attempt is over; true while open */
 void v2x_wifi_scan(void);                  /* pause Car2X for an app-requested WiFi scan, then resume if it was on */
 size_t v2x_round_fields(char *line, size_t cap, size_t n);
 void v2x_coex_kick(void);                  /* BLE state changed: wake the Car2X/BLE radio scheduler at once */
