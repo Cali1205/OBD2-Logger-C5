@@ -220,6 +220,13 @@ uint32_t flog_waiting(const flog_t *f)
     return n;
 }
 
+unsigned flog_fill_pct(const flog_t *f)
+{
+    uint32_t n = 0;
+    for (uint32_t s = 0; s < f->nsect; s++) n += f->unsent[s] > 0;
+    return f->nsect ? (unsigned)(n * 100 / f->nsect) : 0;
+}
+
 bool flog_walk(const uint8_t *buf, uint32_t *seq, uint16_t *epoch, uint32_t *dict, flog_rec_fn fn, void *ctx)
 {
     flog_hdr_t h;

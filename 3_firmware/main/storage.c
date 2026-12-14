@@ -461,6 +461,11 @@ bool storage_pending(void)
     return card ? closed_files(names, 1) > 0 : buf_part ? flog_waiting(&flog) > 0 : ram.len > 0;
 }
 
+int storage_fill_pct(void)
+{
+    return card ? 0 : buf_part ? (int)flog_fill_pct(&flog) : ram.len ? 100 : 0;   /* RAM is lost with the sleep: out at once */
+}
+
 void storage_add_sync(uint32_t epoch, int64_t dev, int64_t utc)
 {
     if (!card) {

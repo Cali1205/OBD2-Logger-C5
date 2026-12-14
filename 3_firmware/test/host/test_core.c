@@ -338,7 +338,7 @@ static void test_flog(void)
     memset(nor, 0xFF, sizeof nor);
     f = (flog_t){ .read = nor_read, .write = nor_write, .erase = nor_erase, .nsect = 4 };
     flog_scan(&f);
-    CHECK(flog_waiting(&f) == 0 && flog_next(&f, 0) < 0 && flog_room(&f, 1) == 0, "empty");
+    CHECK(flog_waiting(&f) == 0 && flog_next(&f, 0) < 0 && flog_room(&f, 1) == 0 && flog_fill_pct(&f) == 0, "empty");
     uint32_t dropped = 9;
     CHECK(flog_open(&f, 1, 77, &dropped) && dropped == 0 && flog_room(&f, 1) == FLOG_SECT - FLOG_HDR - 3, "open");
     CHECK(flog_room(&f, 2) == 0, "another epoch needs its own sector");
@@ -348,6 +348,7 @@ static void test_flog(void)
     while (flog_room(&f, 1) >= sizeof rec) { rec[0] = (uint8_t)('0' + n); CHECK(flog_append(&f, rec, sizeof rec), "append %d", n); n++; }
     CHECK(n == 4 && flog_waiting(&f) == 4 && !flog_append(&f, rec, sizeof rec), "four 1000-byte records per sector");
     CHECK(flog_open(&f, 1, 77, &dropped) && flog_append(&f, rec, 10), "second sector");
+    CHECK(flog_fill_pct(&f) == 50, "two of four sectors waiting: 50 %%");
 
     static uint8_t sec[FLOG_SECT];
     walk_t w = {0};
@@ -355,7 +356,7 @@ static void test_flog(void)
     int s = flog_next(&f, 0);
     memcpy(sec, nor + s * FLOG_SECT, FLOG_SECT);
     CHECK(flog_walk(sec, &seq, &ep, &dict, walk_cb, &w) && seq == 1 && ep == 1 && dict == 77 && w.n == 4 && w.waiting == 4 && w.first[0] == '0', "walk the oldest");
-    CHECK(flog_mark(&f, s, seq, w.offs[0]) && flog_mark(&f, s, seq, w.offs[1]) && flog_waiting(&f) == 3, "two uploaded");
+    CHECK(flog_mark(&f, s, seq, w.offs[0]) && flog_mark(&f, s, seq, w.offs[1]) && flog_waiting(&f) == 3 && flog_fill_pct(&f) == 50, "two uploaded");
     CHECK(!flog_mark(&f, s, seq + 5, w.offs[2]), "a sector that was erased meanwhile is left alone");
 
     cut_after = 1;                                   /* power lost after the first byte of the length */

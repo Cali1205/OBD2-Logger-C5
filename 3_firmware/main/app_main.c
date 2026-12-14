@@ -309,7 +309,8 @@ static bool active(bool usb)
                 bool still = x.has_speed && x.speed < 1;
                 if (!still) still_since = -1;
                 else if (still_since < 0) still_since = dev_ms();
-                if (!v2x_window_open && still && dev_ms() - still_since >= 15000 && dev_ms() - last_window >= 120000)
+                if (!v2x_window_open && still && dev_ms() - still_since >= 15000 && dev_ms() - last_window >= 120000
+                    && storage_fill_pct() >= cfg.upload_fill_pct)   /* below that the drive goes up at home */
                     v2x_window_begin(true);
             }
 #endif
