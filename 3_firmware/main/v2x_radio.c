@@ -343,7 +343,7 @@ static void win_lock(void)
     xSemaphoreTake(win_mtx, portMAX_DELAY);
 }
 
-void v2x_window_begin(void)
+void v2x_window_begin(bool road)
 {
     win_lock();
     if (win_t0 < 0) {
@@ -352,7 +352,7 @@ void v2x_window_begin(void)
         bool was = wanted;
         if (was) v2x_radio_stop();
         storage_rotate();
-        net_flush(0);                                  /* only asks: the net task does the attempt */
+        if (road) net_flush_road(); else net_flush(0); /* only asks: the net task does the attempt */
         win_was = was;
         win_t0 = dev_ms();
     }
@@ -386,7 +386,7 @@ bool v2x_window_poll(void)
 int64_t v2x_window(int timeout_s)
 {
     int64_t t0 = dev_ms();
-    v2x_window_begin();
+    v2x_window_begin(false);
     while (v2x_window_poll() && dev_ms() - t0 < timeout_s * 1000LL) vTaskDelay(pdMS_TO_TICKS(200));
     win_lock();
     if (win_t0 >= 0) window_end();                     /* timed out: Car2X back, net_hold waits for the attempt */
