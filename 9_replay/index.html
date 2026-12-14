@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Drive replay</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="map"></div>
+
+  <div id="drop">
+    <p>Drop an exported trip (<code>.json</code>) here</p>
+    <p><label class="button">Choose file<input id="file" type="file" accept=".json,application/json"></label></p>
+    <p id="status" role="status"></p>
+  </div>
+
+  <aside id="hud" class="panel" hidden>
+    <div><output id="clock"></output></div>
+    <div id="speed"><output id="speed-value"></output> <small>km/h</small></div>
+    <dl id="values"></dl>
+    <div id="badges"></div>
+    <dl id="trip"></dl>
+  </aside>
+
+  <nav id="controls" class="panel" hidden>
+    <div class="row">
+      <button id="play" type="button">Play</button>
+      <span id="rates">
+        <button type="button" data-rate="1" aria-pressed="true">1×</button><button type="button" data-rate="5">5×</button><button type="button" data-rate="20">20×</button><button type="button" data-rate="60">60×</button>
+      </span>
+      <span id="cameras">
+        <button type="button" data-camera="chase" title="Key 1" aria-pressed="true">Chase</button><button type="button" data-camera="top" title="Key 2">Top</button><button type="button" data-camera="free" title="Key 3">Free</button>
+      </span>
+      <span>
+        <button type="button" data-color="speed" aria-pressed="true">Color: speed</button><button type="button" data-color="power">power</button>
+      </span>
+      <span id="legend"><span id="legend-min"></span><i></i><span id="legend-max"></span></span>
+      <label class="button">Open<input id="file2" type="file" accept=".json,application/json"></label>
+    </div>
+    <div id="timeline" tabindex="0" role="slider" aria-label="Position in the drive" aria-valuemin="0">
+      <canvas></canvas>
+      <div id="cursor"></div>
+    </div>
+  </nav>
+
+  <script src="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.js"></script>
+  <script src="https://unpkg.com/deck.gl@9.4.2/dist.min.js"></script>
+  <script src="track.js"></script>
+  <script src="replay.js"></script>
+</body>
+</html>
