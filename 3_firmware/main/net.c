@@ -27,6 +27,7 @@ static const cfg_t *cfg;
 static uint32_t epoch;
 static volatile uint32_t req_gen, done_gen, scan_gen, scan_done;
 static volatile bool stopping, wifi_up, held, busy;
+static volatile bool road_req;                  /* the next upload attempt searches 2.4 GHz only */
 /* With Car2X on, WLAN only gets short windows while the car stands: look briefly, then give the radio back */
 static int join_ms(void) { return cfg && cfg->car2x ? 8000 : 15000; }
 static int last_ap_ms(void) { return cfg && cfg->car2x ? 4000 : 6000; }
@@ -143,7 +144,7 @@ static bool join(int pick, const uint8_t *bssid, uint8_t chan, int wait_ms)
     return true;
 }
 
-static bool connect_known(void)
+static bool connect_known(bool road)
 {
     if (xEventGroupGetBits(eg) & BIT_IP) return true;
     if (last_pick >= 0 && cfg->wifi_ssid[last_pick][0]) {
@@ -161,7 +162,7 @@ static bool connect_known(void)
     uint16_t n = 0, seen = 0;
     int pick = -1, best = -1000;
     uint8_t bssid[6]; uint8_t chan = 0;
-    for (int b = 0; b < 2 && pick < 0; b++) {
+    for (int b = 0; b < (road ? 1 : 2) && pick < 0; b++) {   /* on the road: no 20 s for a hotspot on 5 GHz */
         wifi_ap_record_t *recs = scan(&n, &band[b]);
         if (!wifi_up) return false;
         seen += n;
@@ -279,12 +280,12 @@ static bool post_lp(const char *body, size_t len, void *ctx)
 
 static bool jolt_on(void) { return cfg->jolt_url[0] && cfg->jolt_token[0] && !jolt_refused; }
 
-static void run_once(void)
+static void run_once(bool road)
 {
     bool any = false;                                   /* network 1 may be empty while 3 is set */
     for (int k = 0; k < CFG_WIFI_MAX; k++) any = any || cfg->wifi_ssid[k][0];
     if (!any || (!cfg->influx_url[0] && !jolt_on())) return;
-    if (!connect_known() || !cfg->influx_url[0]) return;
+    if (!connect_known(road) || !cfg->influx_url[0]) return;
     static char url[320];
     const char *auth = influx_auth();
     influx_up_t u = { 0 };
@@ -306,7 +307,7 @@ static void run_once(void)
         else ESP_LOGI(TAG, "InfluxDB reachable, token %s (%d)", st == 403 ? "known" : "accepted", st);
     }
     if (last_sync_dev < 0) { ESP_LOGW(TAG, "server sends no Date header - cannot timestamp"); esp_http_client_cleanup(u.h); return; }
-    snprintf(url, sizeof url, "%s/api/v3/write_lp?db=%s&precision=millisecond", cfg->influx_url, cfg->influx_db);
+    snprintf(url, sizeof url, "%s/api/v3/write_lp?db=%s&precision=millisecond&no_sync=true", cfg->influx_url, cfg->influx_db);
     esp_http_client_set_url(u.h, url);
     esp_http_client_set_method(u.h, HTTP_METHOD_POST);
     esp_http_client_set_header(u.h, "Content-Type", "text/plain; charset=utf-8");
@@ -401,7 +402,9 @@ static void net_task(void *arg)
         if (req_gen != done_gen || dev_ms() >= next_upload) {
             uint32_t gen = req_gen;
             busy = true;
-            run_once();
+            bool road = road_req;
+            road_req = false;
+            run_once(road);
             busy = false;
             done_gen = gen;
             next_upload = dev_ms() + cfg->upload_every_s * 1000LL;
@@ -439,6 +442,12 @@ void net_flush(int timeout_s)
     uint32_t want = ++req_gen;
     xTaskNotifyGive(task);
     for (int i = 0; i < timeout_s * 5 && (int32_t)(done_gen - want) < 0; i++) vTaskDelay(pdMS_TO_TICKS(200));
+}
+
+void net_flush_road(void)
+{
+    road_req = true;
+    net_flush(0);
 }
 
 bool net_flush_done(void) { return !task || (int32_t)(done_gen - req_gen) >= 0; }

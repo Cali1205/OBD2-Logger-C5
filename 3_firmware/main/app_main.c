@@ -310,7 +310,7 @@ static bool active(bool usb)
                 if (!still) still_since = -1;
                 else if (still_since < 0) still_since = dev_ms();
                 if (!v2x_window_open && still && dev_ms() - still_since >= 15000 && dev_ms() - last_window >= 120000)
-                    v2x_window_begin();
+                    v2x_window_begin(true);
             }
 #endif
         }
