@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "esp_system.h"
 #include <strings.h>
 #include "esp_crt_bundle.h"
 #include "esp_event.h"
@@ -305,8 +306,8 @@ static void run_once(void)
     bool ok = storage_upload(cfg, post_lp, &u);
     esp_http_client_cleanup(u.h);
     if (ok) {
-        if (u.batches) ESP_LOGI(TAG, "upload complete (%d batches in %lld ms)", u.batches, (long long)(dev_ms() - t0));
-        else ESP_LOGI(TAG, "upload complete");
+        ESP_LOGI(TAG, "upload complete (%d batches in %lld ms, heap min %u kB)", u.batches, (long long)(dev_ms() - t0),
+                 (unsigned)(esp_get_minimum_free_heap_size() / 1024));
         last_ok_ms = dev_ms();
     }
 }
@@ -429,6 +430,17 @@ void net_flush(int timeout_s)
     uint32_t want = ++req_gen;
     xTaskNotifyGive(task);
     for (int i = 0; i < timeout_s * 5 && (int32_t)(done_gen - want) < 0; i++) vTaskDelay(pdMS_TO_TICKS(200));
+}
+
+bool net_flush_done(void) { return !task || (int32_t)(done_gen - req_gen) >= 0; }
+
+/* net_hold(true) without waiting: true once the WLAN is off */
+bool net_release(void)
+{
+    held = true;
+    if (!task) return true;
+    xTaskNotifyGive(task);
+    return !busy && !wifi_up;
 }
 
 void net_stop(void)
