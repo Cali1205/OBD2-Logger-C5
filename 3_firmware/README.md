@@ -264,6 +264,7 @@ All tables carry the `vehicle` tag.
 | `signals` | time of measurement | all values from the profile under their jolt names, plus `soc_bms_pct`, `soc_pct` (displayed state of charge, `bms·51/46−6.4`), `power_kw`, `vbat_v`. The car's GPS as `gps_lat`/`gps_lon` (6 decimals) and `gps_alt` (m above sea level) |
 | `trips` | start of trip | `duration_s`, `soc_start`, `soc_end`, `odo_start`, `odo_end`, `distance_km`, `energy_kwh` (net, from the energy counters), `recup_kwh`, `kwh_per_100km`, `speed_max_kmh`, `outside_temp_c`, with GPS `lat_start`, `lon_start`, `lat_end`, `lon_end` |
 | `charges` | start of charging | `duration_s`, `soc_start`, `soc_end`, `energy_kwh` (into the battery, from the charge counter), `power_max_kw`, `power_avg_kw`, `dc` (1 at > 12.5 kW), `outside_temp_c`, with GPS `lat`, `lon` (charging location) |
+| `uploads` | start of the upload | `batches`, `ms` (upload duration), `heap_min_kb`, `road` (1 = a WLAN window on the road). Arrives with the following upload |
 
 **GPS** comes from the car itself: telematics ECU (OCU, `17FC00BA`), `22 24 30`, two strings like
 `48°46'33.6"N`. Request and conversion are taken from jolt's current `meb.js`. A failure does no harm:

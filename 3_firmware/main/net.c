@@ -316,9 +316,19 @@ static void run_once(bool road)
     bool ok = storage_upload(cfg, post_lp, &u);
     esp_http_client_cleanup(u.h);
     if (ok) {
-        ESP_LOGI(TAG, "upload complete (%d batches in %lld ms, heap min %u kB)", u.batches, (long long)(dev_ms() - t0),
-                 (unsigned)(esp_get_minimum_free_heap_size() / 1024));
+        int64_t ms = dev_ms() - t0;
+        unsigned heap = (unsigned)(esp_get_minimum_free_heap_size() / 1024);
+        ESP_LOGI(TAG, "upload complete (%d batches in %lld ms, heap min %u kB)", u.batches, (long long)ms, heap);
         last_ok_ms = dev_ms();
+        /* the upload's own numbers go up with the next one; a single batch right after a recorded upload is
+         * mostly that record itself, and recording it again would upload every minute forever */
+        static bool recorded;
+        if (u.batches > 1 || (u.batches == 1 && !recorded)) {
+            char l[96];
+            snprintf(l, sizeof l, "U %lld batches=%di,ms=%lldi,heap_min_kb=%ui,road=%di",
+                     (long long)t0, u.batches, (long long)ms, heap, road ? 1 : 0);
+            recorded = storage_append(l);
+        } else recorded = false;
     }
 }
 

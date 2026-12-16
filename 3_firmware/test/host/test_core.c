@@ -147,6 +147,7 @@ static void test_text(void)
     char o[128];
     CHECK(line_to_lp("S 5000 soc_pct=73.4,speed_kmh=50\n", "idbuzz", p, 1, o, sizeof o) && !strcmp(o, "signals,vehicle=idbuzz soc_pct=73.4,speed_kmh=50 1700000005000\n"), "lp: %s", o);
     CHECK(line_to_lp("T 0 duration_s=5i", "x", p, 1, o, sizeof o) && !strncmp(o, "trips,vehicle=x ", 16), "trip lp");
+    CHECK(line_to_lp("U 0 batches=3i,ms=900i", "x", p, 1, o, sizeof o) && !strncmp(o, "uploads,vehicle=x batches=3i,ms=900i ", 37), "upload lp: %s", o);
     CHECK(line_to_lp("X 0 a=1", "x", p, 1, o, sizeof o) == 0 && line_to_lp("S abc", "x", p, 1, o, sizeof o) == 0 && line_to_lp("S 12 ", "x", p, 1, o, sizeof o) == 0, "bad lines");
     CHECK(line_to_lp("S 5 a=1", "x", p, 0, o, sizeof o) == 0, "no sync");
 }
