@@ -26,7 +26,10 @@ CONFIG_ESP_WIFI_RX_IRAM_OPT=n
 # memory). Not keeping the server's certificate chain after the handshake and at most two segments in flight
 # (lwIP and the WiFi driver each hold a copy) leave 7-10 kB.
 CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE=n
-CONFIG_LWIP_TCP_SND_BUF_DEFAULT=2880
+# Later RAM savings left 18-20 kB, so four segments in flight again: two cost a round trip per 3 kB and a
+# 6 kB batch took ~330 ms instead of ~140 ms (measured 17 Dec, heap min 16 kB). One TLS record per batch.
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=5760
+CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=6144
 CONFIG_FREERTOS_HZ=1000
 # Bluetooth LE for the app (NimBLE, peripheral only, one phone, bonds kept in NVS)
 CONFIG_BT_ENABLED=y
