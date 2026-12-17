@@ -168,7 +168,8 @@ static int read_round(uint32_t round, uint8_t *fail, bool *dropped, sample_t *x)
     x->dev_ms = dev_ms();
     for (size_t qi = 0; qi < p->nqueries; qi++) {
         const pf_query_t *q = &p->queries[qi];
-        if (dropped[qi] || (q->rarely && round % q->rarely != 0)) continue;
+        /* a dropped unit is asked again every 12th round: some only wake a while after the car starts */
+        if ((dropped[qi] && round % 12 != 0) || (q->rarely && round % q->rarely != 0)) continue;
         const uint8_t *pl; size_t pn;
         int r = can_query(&p->addrs[q->addr], q->req, (uint8_t)cfg.can_pad, &pl, &pn);
         if (r != Q_OK) {
@@ -176,13 +177,13 @@ static int read_round(uint32_t round, uint8_t *fail, bool *dropped, sample_t *x)
             /* The charge level is the first query. Without an answer to it the car is asleep or the
              * bus is not there: do not fire the other eighty at it. */
             if (q->required) return answered;
-            if (++fail[qi] >= 3) { dropped[qi] = true; ESP_LOGW(TAG, "%s: no answer three times - left out until the next start", q->vals[0].name); }
+            if (!dropped[qi] && ++fail[qi] >= 3) { dropped[qi] = true; ESP_LOGW(TAG, "%s: no answer three times - asked only once a minute now", q->vals[0].name); }
             if (mn < sizeof miss - 64)
                 mn += snprintf(miss + mn, sizeof miss - mn, "%s%s=%s%s", mn ? "," : "", q->vals[0].name,
                                r == Q_NEGATIVE ? "refused" : r == Q_TX_FAILED ? "txfail" : "none", dropped[qi] ? "-dropped" : "");
             continue;
         }
-        answered++; fail[qi] = 0;
+        answered++; fail[qi] = 0; dropped[qi] = false;
         for (uint8_t k = 0; k < q->nvals; k++) {
             double v;
             if (!pf_decode(&q->vals[k], pl, pn, &v)) continue;

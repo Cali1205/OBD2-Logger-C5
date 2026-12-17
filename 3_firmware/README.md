@@ -204,7 +204,7 @@ in ESP-IDF 5.5.6 (as used by github.com/pit711/V2X2MAP); an IDF update may chang
   touching the CAN bus, because every request wakes the car (the same reasoning as `ATRV` in jolt).
 - **Awake:** if the voltage is above `v_awake` (13.0 V, DC/DC running = car on or charging), it polls the due
   values every `interval_s` (5 s). State of charge first: if that does not answer, the round is aborted.
-  A request that does not answer three times is dropped until the next start (as in jolt).
+  A request that does not answer three times is then asked only every 12th round (about once a minute) until it answers again: some units wake a while after the car starts.
 - **Letting the car rest:** with no driving and no charging for `quiet_after_s` (5 min) it stops polling for
   `quiet_len_s` (3 min). If the voltage then drops, the car was only awake because of the logger → sleep.
   If it stays up, it carries on. **Nothing is recorded during these 3 minutes.**
@@ -268,7 +268,7 @@ All tables carry the `vehicle` tag.
 
 **GPS** comes from the car itself: telematics ECU (OCU, `17FC00BA`), `22 24 30`, two strings like
 `48°46'33.6"N`. Request and conversion are taken from jolt's current `meb.js`. A failure does no harm:
-if the OCU does not answer three times, the request is dropped until the next start.
+if the OCU does not answer three times, the request is asked only about once a minute until it answers again.
 The two bytes after the strings are the height above the WGS84 ellipsoid + 501 m (0 = none; as in evDash's ID.3
 decoder). `gps_alt` subtracts the EGM96 geoid (~48 m in southern Germany) from a 2° table, like a GPS chip does:
 error of the table ≤ 3 m in Germany, ≤ 9 m in Europe; the GPS height itself is good to about ±10 m.
