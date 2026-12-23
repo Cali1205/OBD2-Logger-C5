@@ -16,9 +16,11 @@ a second, independent check confirms a continuous ground plane. Before ordering,
 | `fab/obd2logger_BOM_JLCPCB.csv`, `fab/obd2logger_CPL_JLCPCB.csv` | bill of materials and placement data (JLCPCB format, top side only) |
 | `fab/obd2logger_netlist.txt` | netlist (replaces the schematic, see below) |
 | `fab/preview_*.png` | views of both sides |
-| `gen_pcb.py`, `route_pcb.py`, `check_gnd.py`, `make_outputs.py` | the scripts that generated everything |
+| `Loetanleitung_v1.pdf` | printable assembly guide (German) with schematic, position maps and tests |
+| `gen_pcb.py`, `route_pcb.py`, `check_gnd.py`, `make_outputs.py` | the scripts that generated the board and `fab/` |
+| `make_guide.py`, `schematic.py` | generate the guide: `python make_guide.py .` (needs `reportlab`, `pillow`) |
 
-The case is in `../2_case_3d_print/`, the firmware in `../3_firmware/`.
+The case is in `../2_case_3d_print/`, the firmware in `../3_firmware/`. `../10_pcb_v1_1/` is the improved, hand-solderable version of this board.
 
 There is **no KiCad schematic** (`.kicad_sch`). The circuit is defined as a netlist in `gen_pcb.py`, and the board
 was generated directly from it. A custom grid router (`route_pcb.py`) did the routing, not KiCad.
@@ -65,8 +67,6 @@ Source these yourself:
 | 1 | Waveshare ESP32-C5-Zero | solder the version without headers (castellated) flat; with headers works too |
 | 1 | OBD2 plug J1962 type A, male, 16 pins, **straight solder tails** | 4.0 mm pitch, 8.6 mm row spacing |
 | 1 | microSD card | "Industrial"/"High Endurance", because of the temperature in a car |
-| 2 | screw 2.5 × 10 mm for plastic | case |
-| 1 | cable tie 2.5 mm | groove at the front of the case |
 | – | Kapton tape | between the Zero and the carrier board |
 
 ## Assembly
@@ -81,10 +81,10 @@ Source these yourself:
    pins 4/5/6 onto the pads on the Zero side, 14/16 onto the component side. Solder.
 5. Check continuity: OBD 16 → F1, OBD 4/5 → GND, no short 16 ↔ 4. Test on a bench supply first (12 V,
    current limit 100 mA): +5V rail ≈ 5.2 V.
-6. Case: put the plug into the lower shell (secure with 2K glue if it has little shoulder), put the upper shell on,
-   screw together, cable tie at the front.
+6. Case: put the plug into the lower shell (secure with 2K glue if it has little shoulder), press the upper shell on
+   until all hooks click (no screws, see `../2_case_3d_print/PRINTING.md`).
 
-Case size about 45 × 56 × 22 mm, of which about 54 mm stick out of the socket. Print: both shells open side up,
+Case size about 46 × 58 × 23 mm. Print: both shells open side up,
 no supports; PETG or ASA (PLA gets soft in a car in summer). Light/translucent material lets the RGB LED shine through.
 
 ## Check before ordering
@@ -111,7 +111,7 @@ no supports; PETG or ASA (PLA gets soft in a car in summer). Light/translucent m
 - Layout routed by script: electrically correct according to DRC, but not EMC-optimised. Power nets 0.4 mm,
   0.2 mm at a few narrow spots (+5V, max ~0.3 A – not critical).
 - CAN only (ISO 15765, all cars from about 2008). No K-line.
-- The firmware (`../3_firmware/`) has not been tested on a vehicle yet; details in its README.
+- The firmware (`../3_firmware/`) runs in the car on a mock-up, not on this board yet; details in its README.
 
 ## Regenerating
 

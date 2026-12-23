@@ -90,7 +90,7 @@ void ota_cancel(void);
 bool ota_running(void);
 void ota_confirm(void);                    /* a freshly updated image made it to app_main: keep it */
 
-#ifdef CONFIG_LOGGER_V2X              /* v2x_radio.c: Car2X test build */
+#ifdef CONFIG_LOGGER_V2X              /* v2x_radio.c: Car2X */
 void v2x_radio_start(void);
 void v2x_radio_stop(void);                 /* the radio back to the WLAN */
 void v2x_car(double lat, double lon, double kmh);   /* the car as OBD sees it, NAN if unknown: finds the own car's messages */

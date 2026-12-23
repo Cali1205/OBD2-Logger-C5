@@ -62,16 +62,6 @@ class Router:
                     bb = z.GetBoundingBox(); out.append((ToMM(bb.GetLeft()), ToMM(bb.GetTop()), ToMM(bb.GetRight()), ToMM(bb.GetBottom())))
         return sorted(out)
 
-    def _unused(self):
-        if 0:
-            pass
-        # copper of routed nets: per layer, per (net) -> bool raster of track centre cells, by half width
-        self.trk = {}           # (layer, net, hw) -> bool grid
-        self.vias = []          # (ix, iy, net)
-        self.segs = []          # (layer, net, w, [(x,y)...])
-        inside = np.zeros((NY, NX), bool)
-        self.inside_rects = [(0, 0, G.W, G.BAR), (G.NOTCH_X, 0, G.W, G.H)]
-
     def allowed(self, margin):
         a = np.zeros((NY, NX), bool)
         for (x0, y0, x1, y1) in self.inside_rects:
@@ -324,13 +314,11 @@ if __name__ == '__main__':
     b = pcbnew.LoadBoard(NAME + '.kicad_pcb')
     pads = Router.read_pads(b)
     # argv[2] = number of net orderings to try, argv[3] = use exactly this ordering (reproducible build)
-    import os, json
     seeds = [int(sys.argv[3])] if len(sys.argv) > 3 else range(int(sys.argv[2]) if len(sys.argv) > 2 else 8)
     with Pool(min(len(seeds), 8)) as pool:
         res = pool.map(attempt, [(pads, Router.read_keepouts(b), s) for s in seeds])
     for r in sorted(res, key=lambda r: r[0]): print('seed %2d score %4d fails %s  vias %d' % (r[1], r[0], r[2], len(r[4])))
     score, seed, fails, segs, vias, gnd_ok = min(res, key=lambda r: (r[0], len(r[4])))
-    import json
     write_routes(b, segs, vias)
     add_zones(b)
     # tie every pour island to the opposite plane (uses the real filled polygons)

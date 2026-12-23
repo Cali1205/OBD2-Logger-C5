@@ -1,6 +1,6 @@
-/* Car2X test build (CONFIG_LOGGER_V2X): the radio listens on the ITS-G5 control channel (5900 MHz, 802.11p)
+/* Car2X (CONFIG_LOGGER_V2X, switched at runtime by car2x=0/1): the radio listens on the ITS-G5 control channel (5900 MHz, 802.11p)
  * while the car moves and hands itself to the WLAN for an upload when the car stands.
- *  - every ITS-G5 frame goes into the unused firmware slot as a pcap (radiotap with RSSI), kept across
+ *  - capture build only (CONFIG_LOGGER_V2X_CAPTURE): every ITS-G5 frame goes into the unused firmware slot as a pcap (radiotap with RSSI), kept across
  *    power-ons until the slot is full; read it with tools/v2x_dump.py
  *  - the own car's CAMs become V lines (table cam)
  *  - counters go into each round's S line (v2x_*), so a drive without a laptop still tells how it went

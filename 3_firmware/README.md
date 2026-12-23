@@ -5,9 +5,9 @@ as soon as a known WiFi (home network or phone hotspot) is in range.
 
 Plus an iOS app over Bluetooth: current values, configuration, firmware update (`../7_ios_app/`).
 
-**Status:** all variants build with ESP-IDF v5.5.6 without warnings, the host tests pass. On a mock-up (Zero +
-transceiver board, no card) boot, Bluetooth pairing with PIN, configuration and the update over Bluetooth were tested
-from a PC. The logger has **not been tested on a vehicle or with an iPhone yet**. What is checked and what is not
+**Status:** all variants build with ESP-IDF v5.5.6 without warnings, the host tests pass. A mock-up (Zero +
+transceiver board, USB powered, no card) records real drives in the car, with the iPhone app and uploads over WiFi.
+The **carrier board, the microSD path and sleep/wake by the 12 V voltage are not tested yet**. What is checked and what is not
 is listed under "Test status".
 
 ## Layout
@@ -28,14 +28,18 @@ main/
   power.c, led.c        voltage measurement, deep sleep, status LED
   ble.c                 Bluetooth LE for the app: values, state, configuration (protocol: ../7_ios_app/PROTOCOL.md)
   ota.c                 firmware update over Bluetooth, with fallback to the old version
+  v2x_radio.c           Car2X reception, shares the radio with WiFi and Bluetooth
+  webtest.c             CAN test build (sdkconfig.cantest): live status page on the chip's own WLAN
   sniff_ble.c           sniffer in the logger: listen only, every frame to the app over Bluetooth
   sniff.c, sniff.html   separate sniffer build: listen only (Y-cable), its own WiFi with a web page
+components/core/v2x.c    Car2X decoder: ITS-G5 frames, CAM, following the own car (tested on the PC)
 components/core/store.c  packed lines and the flash ring for a logger without card (tested on the PC)
 partitions.csv          4 MB: two app slots of 1.69 MB each (update; the idle one extends "buf"), NVS, 512 kB flash buffer "buf"
 tools/gen_profile.js    jolt profile → C
 tools/gen_signals_swift.js  jolt profile → names/units for the app
 tools/local_vals.js     readings added on top of jolt's profile (gps_alt), used by both generators
 tools/gen_geoid.py      EGM96 (GeographicLib egm96-15.pgm) → components/core/geoid.c
+tools/v2x_dump.py       reads the capture of the Car2X debug build off the logger
 tools/ble_check.py      Bluetooth test from a PC: pair with PIN, status, config, update
 test/host/              host tests against jolt's decoder baseline
 CONFIG.TXT.example      settings for the SD card
@@ -303,23 +307,17 @@ starts when more than 1 A flows into the battery for two rounds while standing s
   Swift toolchain on the PC: `sh ../7_ios_app/pc_check/typecheck.sh`. The app itself is built and tested by GitHub Actions.
 - On the mock-up: boot without a card, 0 V detection, transceiver detection, pairing with PIN, saving settings to
   NVS across a restart, update over Bluetooth with confirmation of the new version.
+- In the car, with the mock-up on USB: polling, GPS, trips, uploads over WiFi, Car2X, the iPhone app. `current_a` is negative
+  when driving and positive when recuperating, as charge detection (`CHARGE_A` in `core.c`) assumes.
 
-**Not checked – watch out on the first build and drive**
+**Not checked – watch out with the carrier board**
 
-1. **Bluetooth with an iPhone.** Advertising, pairing with PIN, notifications with the iOS MTU, configuring, update.
-   Bench mode (USB only) is enough for the first test: pairing is always open there.
-2. **GPS in the car.** That the ID. Buzz's OCU answers `22 24 30` is confirmed in jolt, not here.
-3. **Current direction.** Charge detection assumes `current_a` > 0 = charging (jolt's MEB docs: negative = discharging).
-   If it is the other way round in the car, no charging sessions appear. Check on the first charging session in `signals`;
-   the threshold is in `core.c` (`CHARGE_A`).
-4. **CAN details in the car.** Padding byte `0x55` (configurable), flow control `30 00 00`, 300 ms response time.
-   Your ELM dongle has hidden these so far. The 11-bit ECUs (climate, `AKKU11`, charger) are already marked as
-   unconfirmed in jolt.
-5. **Wake and sleep behaviour.** `v_awake` and the rest times are assumptions. If the car does not fall asleep with the
+1. **11-bit ECUs** (climate, `AKKU11`, charger): marked as unconfirmed in jolt.
+2. **Wake and sleep behaviour.** `v_awake` and the rest times are assumptions. If the car does not fall asleep with the
    logger plugged in: lower `quiet_after_s`, raise `quiet_len_s`. Watch the 12 V battery during the first days.
-6. **SD upload path** (files, pointer, rotation) and rewriting `CONFIG.TXT` on the card only run
+3. **SD upload path** (files, pointer, rotation) and rewriting `CONFIG.TXT` on the card only run
    on the device and are untested.
-7. **Stricter parsing.** A value out of range (e.g. `interval_s=0`) used to be clamped to the limit;
+4. **Stricter parsing.** A value out of range (e.g. `interval_s=0`) used to be clamped to the limit;
    now the default stays and the log reports the line.
 
 ## Deliberately left out

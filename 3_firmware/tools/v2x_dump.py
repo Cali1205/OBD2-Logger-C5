@@ -1,6 +1,6 @@
-"""Reads the Car2X capture of the test build (CONFIG_LOGGER_V2X) off a logger on USB.
+"""Reads the Car2X capture of the debug build (CONFIG_LOGGER_V2X_CAPTURE) off a logger on USB.
 
-The test build writes every ITS-G5 frame into the firmware slot it is not running from, as a pcap
+That build writes every ITS-G5 frame into the firmware slot it is not running from, as a pcap
 (radiotap with the RSSI, timestamps = device clock). This finds that slot, reads it and cuts the
 file behind the last record. Open it in Wireshark, or check it: test_v2x <file>.
 

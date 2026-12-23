@@ -10,6 +10,11 @@ CONFIG.BAK
 7_ios_app/*.xcodeproj/
 DerivedData/
 *.p8
+# exported drives hold positions
+9_replay/*.json
+# KiCad: local view state, regenerated DRC reports
+*.kicad_prl
+*_drc.rpt
 # editors and OS
 .history/
 .DS_Store

@@ -96,5 +96,4 @@ Step-by-step bring-up works on the board too:
 4. Only then: behaviour when locking the car (does the logger fall asleep, does the car fall asleep?) – measure the quiescent current.
 
 Status: the firmware builds with ESP-IDF 5.5.6 and passes the host tests (decoding against jolt: 1854 checks without
-errors). It runs on a mock-up (Zero + SN65HVD230, no card, no divider) including Bluetooth and update over Bluetooth,
-but **has not run on a car yet**.
+errors). Way A without card and divider, powered over USB, records real drives in the car. Card, divider and way B are untested.

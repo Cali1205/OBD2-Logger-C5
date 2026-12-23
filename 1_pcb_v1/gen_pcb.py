@@ -8,7 +8,7 @@ KiCad view convention: F.Cu = SMD assembly side = physical BOTTOM of the dongle
 (OBD pin row 9..16).  B.Cu = side carrying the ESP32-C5-Zero (OBD pin row 1..8).
 Connector edge is y = 0.
 """
-import json, sys, re
+import json, sys
 import pcbnew
 from pcbnew import FromMM, VECTOR2I
 
@@ -207,9 +207,6 @@ def build():
     ds.m_ViasMinSize = FromMM(0.5); ds.m_MinThroughDrill = FromMM(0.3)
     ds.m_CopperEdgeClearance = FromMM(0.3)
     return b
-
-def nets_all(b):
-    return [n for n in (str(x) for x in b.GetNetsByName().keys()) if n]
 
 def write_project(path):
     base = dict(bus_width=12, diff_pair_gap=0.25, diff_pair_via_gap=0.25, diff_pair_width=0.2, line_style=0,

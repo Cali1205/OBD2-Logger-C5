@@ -4,7 +4,7 @@ A plain SwiftUI app (iOS 17). It connects to the logger over Bluetooth, shows th
 and changes the configuration. The protocol is described in [PROTOCOL.md](PROTOCOL.md).
 
 **Status:** GitHub Actions builds the app and runs the protocol tests on every push. The protocol part is also
-checked on the PC (`pc_check/`, 21 checks). The app has not run against a real logger on an iPhone yet.
+checked on the PC (`pc_check/`). The app runs from TestFlight on an iPhone against the logger mock-up in the car.
 
 ## What the app does
 
@@ -39,7 +39,7 @@ checked on the PC (`pc_check/`, 21 checks). The app has not run against a real l
   iPhone. Every session is saved as a candump file (Files app → OBD2 Logger → Sniffs), which SavvyCAN or
   the WLAN sniffer's panel open too. The app keeps recording in the background, so OBDeleven can be in front.
 
-- **Car2X** (only with the logger's Car2X build): a live map of everything the logger hears over ITS-G5:
+- **Car2X** (only with `car2x=1`, *Settings → Car2X*): a live map of everything the logger hears over ITS-G5:
   cars with heading, brake and indicators, emergency vehicles, hazard warnings, traffic lights. The own car is
   marked (the logger knows it from OBD). Tapping a sender shows every decoded value. The decoder comes from
   [v2x2map-ios](https://github.com/Cali1205/v2x2map-ios) (MIT, `OBD2Logger/Car2X/LICENSE-v2x2map.txt`); that
@@ -107,6 +107,7 @@ From then on it works over Bluetooth.
 | `OBD2Logger/Link/GitHubFirmware.swift` | newest firmware release on GitHub and its download |
 | `OBD2Logger/Link/DataLog.swift` | the day files in Documents/Logs and the kept trips and charges |
 | `OBD2Logger/Link/Sniffer.swift` | a sniffer session: decoding in batches, recording file, notes, names |
-| `OBD2Logger/Views/` | the five tabs and the sniffer |
+| `OBD2Logger/Car2X/` | the ITS-G5 decoder and the frame stream behind the Car2X tab |
+| `OBD2Logger/Views/` | the tabs and the sniffer |
 | `OBD2LoggerTests/` | XCTest for the protocol part (in Xcode: Cmd-U) |
 | `pc_check/` | the same checks without Xcode (also the sniffer decoder against the panel's test capture), plus the type check of the connection and the sniffer session |
