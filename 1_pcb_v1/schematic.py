@@ -13,9 +13,10 @@ class Sheet:
     def __init__(self):
         self.d = Drawing(W * mm, H * mm)
         self.d.hAlign = "CENTER"
+        self.oy = 0  # shifts everything drawn from now on down
 
     def P(self, x, y):
-        return x * mm, (H - y) * mm
+        return x * mm, (H - y - self.oy) * mm
 
     def wire(self, *pts, color=INK, width=0.9):
         for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
@@ -165,7 +166,11 @@ def sheet1():
     s.text(60, 70, "Ausgang = 0,765 V x (1 + R2/R3) = 5,16 V;  VBAT = U(GP1) x 9,39", 6)
     s.text(60, 75, "SHDN offen = Regler an (interner Pull-up, laut TI-Datenblatt zulässig)", 5.5)
 
-    # ---------- CAN ----------
+    can(s)
+    return s.d
+
+
+def can(s, esd="NUP2105L"):
     s.title(90, "CAN-Transceiver")
     u2 = s.ic(62, 100, 34, 40, "U2", "TJA1042T/3",
               left=(("TXD", 1, 4), ("RXD", 4, 12), ("STB", 8, 20), ("VIO", 5, 28), ("GND", 2, 36)),
@@ -183,11 +188,10 @@ def sheet1():
     s.dot(118, yh); s.dot(126, yl)
     s.wire((118, yh), (118, 136)); s.wire((126, yl), (126, 136))
     s.rect(114, 136, 16, 7); s.text(122, 140.5, "D4 ESD", 6, "middle", True)
-    s.text(132, 141, "NUP2105L", 6)
+    s.text(132, 141, esd, 6)
     s.wire((122, 143), (122, 145)); s.gnd(122, 145)
     s.text(0, 155, "Kein Abschlusswiderstand: ein Diagnosegerät darf den Bus nicht terminieren. "
            "STB high = Standby, RXD meldet Busaktivität (Wake-up aus Deep-Sleep).", 6)
-    return s.d
 
 
 def sheet2():
@@ -226,10 +230,10 @@ def sheet2_full():
     # ---------- Zero + OBD ----------
     s.title(92, "ESP32-C5-Zero und OBD2-Stecker")
     names_l = ["5V", "GND", "3V3", "GP0", "GP1", "GP2", "GP3", "GP4", "GP5"]
-    names_r = ["GP6", "GP7", "GP8", "GP9", "GP10", "TX", "RX"]
+    pins_r = {"GP6": 10, "GP7": 11, "GP8": 12, "GP9": 13, "GP10": 14, "TX": 18, "RX": 17}
     m1 = s.ic(58, 102, 30, 76, "M1", "Waveshare ESP32-C5-Zero",
               left=[(n, i + 1, 6 + 8 * i) for i, n in enumerate(names_l)],
-              right=[(n, 18 - i, 6 + 8 * i) for i, n in enumerate(names_r)])
+              right=[(n, num, 6 + 8 * i) for i, (n, num) in enumerate(pins_r.items())])
     x, y = m1["5V"]; s.wire((x, y), (44, y)); s.diode(32, y, 44, y, "D3", "B5819W")
     s.wire((32, y), (20, y)); s.net(20, y, "+5V", "end")
     s.text(38, y + 5, "Buck <-> USB entkoppelt", 5.5, "middle")

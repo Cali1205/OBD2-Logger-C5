@@ -75,7 +75,8 @@ Source these yourself:
 2. Put Kapton tape on the Zero side (the area under the module, keep the pads free). There are vias under the
    Zero and the module has test points underneath – solder mask alone is not enough insulation.
 3. Solder the Zero: USB socket towards the board edge, antenna over the cut-out.
-4. On the OBD plug bend the five tails needed (4, 5, 6, 14, 16) about 20° inwards, cut the others flush.
+4. Kapton tape on the strip between the board edge and the pads of pins 16, 14 (component side) and 6 (Zero side): ground copper lies
+   under these tails, separated only by solder mask, and pin 16 is unfused battery voltage. On the OBD plug bend the five tails needed (4, 5, 6, 14, 16) about 20° inwards, cut the others flush.
    Slide the board between the two rows (edge about 1.5 mm behind the plug body):
    pins 4/5/6 onto the pads on the Zero side, 14/16 onto the component side. Solder.
 5. Check continuity: OBD 16 → F1, OBD 4/5 → GND, no short 16 ↔ 4. Test on a bench supply first (12 V,

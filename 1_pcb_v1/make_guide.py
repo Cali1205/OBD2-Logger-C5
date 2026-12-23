@@ -92,7 +92,15 @@ def board_view(highlight, pin1=(), extra_pads=(), scale=S_MM, show_done=()):
         if hot:
             fp = [p for p in f["pads"] if p[5]]
             left = min(p[1] - p[3] / 2 for p in fp); cy = sum(p[2] for p in fp) / len(fp)
-            labels.append((X(left) - 1 * mm, Y(cy) - 1.1 * mm, ref))
+            w = len(ref) * 1.75 * mm
+            lx, ly = X(left) - 1 * mm, Y(cy) - 1.1 * mm
+            # left of the part, but centred on it if the tag would touch another highlighted part (then it is ambiguous)
+            if any(X(p[1] - p[3] / 2) < lx + 1 * mm and X(p[1] + p[3] / 2) > lx - w - 1 * mm
+                   and Y(p[2] + p[4] / 2) < ly + 3.2 * mm and Y(p[2] - p[4] / 2) > ly - 0.6 * mm
+                   for o in highlight if o != ref for p in FP[o]["pads"] if p[5]):
+                right = max(p[1] + p[3] / 2 for p in fp)
+                lx = (X(left) + X(right) + w) / 2
+            labels.append((lx, ly, ref))
     for x, y, ref in labels:  # label left of the part, on a white tag so neighbours stay readable
         w = len(ref) * 1.75 * mm
         d.add(Rect(x - w - 0.4 * mm, y - 0.6 * mm, w + 0.8 * mm, 3.8 * mm, fillColor=colors.white, strokeColor=None))
@@ -196,7 +204,7 @@ s += [Paragraph("Werkzeug und Material", H2),
             ["", "Flussmittel (Gel), Entlötlitze, Pinzette, Lupe", "Brücken, Kontrolle"],
             ["", "Multimeter", "Durchgang, Spannungen"],
             ["", "Labornetzteil mit Strombegrenzung", "erster Test mit 12 V / 100 mA"],
-            ["", "Kapton-Band", "zwischen Zero und Platine"],
+            ["", "Kapton-Band", "zwischen Zero und Platine, unter den Lötfahnen des Steckers"],
             ["", Paragraph("Waveshare ESP32-C5-Zero, OBD2-Stecker J1962 male (gerade Lötfahnen)", T), "kommen zuletzt"]],
            [8 * mm, 96 * mm, FULL - 104 * mm]),
       Spacer(1, 3 * mm),
@@ -274,9 +282,16 @@ s += [Paragraph("Schritt H – OBD2-Stecker", H2),
             ["übrige", "–", "bündig abkneifen"]],
            [20 * mm, 40 * mm, FULL - 60 * mm]),
       Spacer(1, 2 * mm),
-      checklist(["Lötfahnen 4, 5, 6, 14 und 16 ca. 20° nach innen gebogen, alle anderen bündig abgeknipst.",
+      box("<b>Kurzschlussgefahr:</b> Zwischen Platinenkante und Pad liegt unter den Lötfahnen Massefläche, nur durch Lötstopplack getrennt. "
+          "Pin 16 führt ungesicherte Batteriespannung: Ein Kratzer im Lack wäre ein Kurzschluss <b>vor</b> der Sicherung F1. "
+          "Deshalb isolieren, bevor der Stecker aufgesetzt wird.", RED),
+      Spacer(1, 2 * mm),
+      checklist(["Kapton-Band auf den Streifen zwischen Platinenkante und Pad geklebt: Pin <b>16</b> und 14 (Bauteilseite), Pin 6 (Rückseite). "
+                 "Die Pads selbst bleiben frei.",
+                 "Lötfahnen 4, 5, 6, 14 und 16 ca. 20° nach innen gebogen, alle anderen bündig abgeknipst.",
                  "Platine zwischen die beiden Stiftreihen geschoben, Kante ca. 1,5 mm hinter dem Steckerkörper.",
-                 "4 / 5 / 6 auf der Rückseite, 14 / 16 auf der Bauteilseite verlötet (viel Wärme, große Pads)."])]
+                 "4 / 5 / 6 auf der Rückseite, 14 / 16 auf der Bauteilseite verlötet (viel Wärme, große Pads).",
+                 "Multimeter: <b>kein</b> Durchgang von Pin 16, 14 und 6 zu GND (Pin 4)."])]
 
 s += [Paragraph("Schritt I – Gesamttest, bevor es ins Auto geht", H2),
       checklist(["Durchgang OBD 16 zu F1, OBD 4 und OBD 5 zu GND.",
