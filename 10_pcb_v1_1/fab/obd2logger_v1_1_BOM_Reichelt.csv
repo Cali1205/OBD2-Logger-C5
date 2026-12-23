@@ -1,0 +1,22 @@
+﻿Qty;Reichelt article;Value;Type;Designator;Footprint;Purpose
+1;SMD1812P050TF60;PTC 0.5A/60V;SMD1812P050TF/60;F1;Fuse_1812_4532Metric;resettable fuse
+1;P6SMB 26A SMD;SMBJ26A;SMBJ26A;D5;D_SMB;TVS, clamps at 42 V
+3;SK 26A SMD;SK26A;SK26A / SS26 (60 V, 2 A, SMA);D1, D2, D3;D_SMA;reverse polarity protection, freewheel diode, decouples buck and USB
+1;TPS 54560 DDA;TPS54560;TPS54560DDA;U1;TI_SO-PowerPAD-8;"buck 4.5-60 V, Iq 146 uA; EN left open = on"
+3;12065C475K4Z2A;4.7uF/50V;12065C475K4Z2A (X7R);C1, C2, C11;C_1206_3216Metric;buck input, card supply, small on purpose: inrush from the 3.3 V of the Zero
+6;X7R-G0805 100N;100nF/50V;X7R 0805;C4, C7, C8, C9, C10, C12;C_0805_2012Metric;bootstrap, U2 VCC, U2 VIO, divider, soft start, card supply
+1;L-242418FPS 22µ;22uH;242418FPS-220M-01;L1;L_Fastron_242418FPS;22 uH, 1.9 A, shielded
+3;X7R-G1206 22/10;22uF/10V;GRM31CR71A226KE15L (X7R);C5, C6, C3;C_1206_3216Metric;buck output
+2;SMD-0805 180K;180k;0805 1 %;R8, R2;R_0805_2012Metric;538 kHz, FB upper
+1;SMD-0805 33,0K;33k;0805 1 %;R3;R_0805_2012Metric;FB lower
+1;SMD-0805 4,70K;4.7k;0805 1 %;R9;R_0805_2012Metric;loop compensation
+1;X7R-G0805 22N;22nF/50V;X7R 0805;C13;C_0805_2012Metric;loop compensation
+1;NPO-G0805 100P;100pF/50V;NP0 0805;C14;C_0805_2012Metric;loop compensation
+1;TJA1042T/3;TJA1042T/3;TJA1042T/3;U2;SOIC-8_3.9x4.9mm_P1.27mm;CAN transceiver, VIO 3.3 V, standby with bus wake
+1;PESD 1CAN;PESD1CAN;PESD1CAN,215;D4;SOT-23;CAN ESD protection
+1;SMD-0805 470K;470k;0805 1 %;R4;R_0805_2012Metric;divider
+1;SMD-0805 56,0K;56k;0805 1 %;R5;R_0805_2012Metric;divider
+1;MOLEX 5033981892;microSD;503398-1892;J2;microSD_Molex_503398-1892;microSD push-push
+1;IRLML 6402;IRLML6402;IRLML6402PBF;Q1;SOT-23;switches the card supply
+1;SMD-0805 1,00M;1M;0805 1 %;R6;R_0805_2012Metric;gate pull-up
+3;VIS CRCW08 47K;47k;0805 1 %;R7, R11, R12;R_0805_2012Metric;soft start, pull-up DAT1, pull-up DAT2

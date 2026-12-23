@@ -10,5 +10,6 @@
 | `6_sniffer/` | Sniffer that listens to another diagnostic tool: Zero + MCP2515 module, wiring diagram, case | firmware builds, not tested |
 | `7_ios_app/` | iOS app (SwiftUI): live values, trips, settings, firmware update; protocol in `PROTOCOL.md` | built and tested by GitHub Actions, TestFlight via `TESTFLIGHT.md` |
 | `8_grafana/` | Grafana dashboard for the InfluxDB 3 data (SQL data source): charge, power, temperatures, 12 V, route map, trips, charges. Import `obd2logger.json`, pick the data source for the logger's database; `make_dashboard.py` rebuilds it | imported, needs data from a card upload |
+| `10_pcb_v1_1/` | Improved base board, same size, case and firmware as v1: hand-solderable, parts from Reichelt, stronger 5 V supply. KiCad 10, Gerber, parts list | design, not built |
 
 Nothing has run on a car yet. The open risks are listed in the README of each folder.
