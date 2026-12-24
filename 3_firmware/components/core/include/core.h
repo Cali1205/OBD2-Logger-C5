@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include "profile.h"
 
-/* ---------------------------------------------------------------- ISO-TP (ISO 15765-2), receive side */
+/* ---------------------------------------------------------------- isotp.c: ISO-TP (ISO 15765-2), receive side */
 #define ISOTP_MAX 512
 typedef struct {
     uint8_t buf[ISOTP_MAX];
@@ -22,18 +22,18 @@ void isotp_build_single(uint8_t out[8], const uint8_t *payload, uint8_t n, uint8
 /* flow control: continue, no block limit, no separation time */
 void isotp_build_fc(uint8_t out[8], uint8_t pad);
 
-/* ---------------------------------------------------------------- UDS */
+/* ---------------------------------------------------------------- isotp.c: UDS */
 enum { UDS_OK = 0, UDS_PENDING = 1, UDS_NEGATIVE = -1, UDS_MISMATCH = -2 };
 /* Checks a complete response against the request; on UDS_OK *payload points behind the acknowledgement. */
 int uds_check(const uint8_t *resp, size_t n, const uint8_t req[3], const uint8_t **payload, size_t *plen);
 
-/* ---------------------------------------------------------------- decoding */
+/* ---------------------------------------------------------------- decode.c (geoid.c) */
 /* false = no usable value (too short, or outside the plausibility bounds) */
 bool pf_decode(const pf_val_t *v, const uint8_t *b, size_t n, double *out);
 /* EGM96 height of sea level above the WGS84 ellipsoid (geoid.c, generated) */
 double geoid_height_m(double lat, double lon);
 
-/* ---------------------------------------------------------------- time */
+/* ---------------------------------------------------------------- text.c: clock references, RAM ring, dates, line protocol */
 typedef struct { int64_t dev_ms, utc_ms; } sync_pt_t;
 /* Device clock -> UTC from the sync points of one epoch (sorted by dev_ms); linear between two points,
  * constant offset outside. false if there is no point. */
@@ -43,68 +43,25 @@ bool timefix_map(const sync_pt_t *pts, size_t n, int64_t dev_ms, int64_t *utc_ms
 typedef struct { char *buf; size_t cap, len; uint64_t gone; } ring_t;
 bool ring_put(ring_t *r, const char *line);       /* drops the oldest lines for room; false if line > cap */
 void ring_drop(ring_t *r, uint64_t upto);         /* forgets everything before stream offset upto */
-/* ---------------------------------------------------------------- packed lines (store.c) */
-/* A stored line "S <dev_ms> name=value,..." made smaller for the flash buffer: the header stays text,
- * a known field name becomes one byte (0x80 + its index), and a value equal to the one before in the
- * same sector is left out. Unknown fields stay text behind a ','. State starts empty in every sector. */
-#define PK_MAX 127                   /* codes 0x80..0xFE */
-#define PK_VAL 16                    /* longer values are always written out */
-typedef struct { char prev[PK_MAX][PK_VAL]; } pk_state_t;
-void pk_reset(pk_state_t *s);
-uint32_t pk_dict_id(void);           /* changes when the field list does: older sectors cannot be read */
-size_t pk_pack(pk_state_t *s, const char *line, uint8_t *out, size_t cap);              /* 0: cannot */
-size_t pk_unpack(pk_state_t *s, const uint8_t *in, size_t n, char *out, size_t cap);    /* 0: corrupt */
-
-/* ---------------------------------------------------------------- flash buffer (store.c) */
-/* A ring of 4 kB sectors on NOR flash (writes only clear bits). Sector: 16-byte header (magic, sequence,
- * epoch, dictionary), then records [state][length lo][length hi][packed line]. state 0xFF: written but
- * not committed (power lost), 0xFE: waiting for upload, 0x00: uploaded. Each power-on starts a new
- * sector; when all are used the oldest is erased, waiting or not. */
-#define FLOG_SECT 4096
-#define FLOG_HDR 16
-#define FLOG_MAXS 560
-typedef struct {
-    bool (*read)(void *ctx, uint32_t off, void *buf, size_t n);
-    bool (*write)(void *ctx, uint32_t off, const void *buf, size_t n);
-    bool (*erase)(void *ctx, uint32_t off);              /* one sector */
-    void *ctx;
-    uint32_t nsect;
-    uint32_t seq[FLOG_MAXS];         /* 0: empty */
-    uint16_t epoch[FLOG_MAXS];
-    uint16_t unsent[FLOG_MAXS];
-    int cur;                         /* sector being written, -1: none yet */
-    uint32_t off;                    /* write position in it */
-    uint32_t ext_first;              /* first sector in the free firmware slot, 0: none */
-    uint32_t ext_min_seq;            /* sectors from ext_first on that are older are left-overs: empty */
-} flog_t;
-void flog_scan(flog_t *f);           /* after a start: what the sectors hold */
-size_t flog_room(const flog_t *f, uint16_t epoch);   /* largest record the open sector takes for this epoch */
-/* opens the next sector for this epoch; *dropped = records erased before they went out */
-bool flog_open(flog_t *f, uint16_t epoch, uint32_t dict, uint32_t *dropped);
-bool flog_append(flog_t *f, const uint8_t *rec, size_t n);         /* false: sector closed, open the next */
-int flog_next(const flog_t *f, uint32_t after_seq);  /* oldest sector after after_seq with waiting records */
-bool flog_mark(flog_t *f, int s, uint32_t seq, uint32_t off);      /* record at off uploaded */
-uint32_t flog_waiting(const flog_t *f);
-unsigned flog_fill_pct(const flog_t *f);   /* share of sectors that still hold waiting records */
-/* walks a sector read into buf: calls back for every committed record, in order */
-typedef void (*flog_rec_fn)(void *ctx, uint32_t off, bool waiting, const uint8_t *rec, size_t n);
-bool flog_walk(const uint8_t *buf, uint32_t *seq, uint16_t *epoch, uint32_t *dict, flog_rec_fn fn, void *ctx);
-
 /* "Wed, 11 Nov 2026 13:14:15 GMT" -> seconds since 1970; -1 if unreadable */
 int64_t http_date_parse(const char *s);
 /* OCU answer to 22 22 B3 (behind 62 22 B3): ?? YY MM DD hh mm ss, binary, UTC (sniffed 2026-12-09)
  * -> ms since 1970 in the middle of that second; -1 if implausible */
 int64_t meb_car_utc_ms(const uint8_t *pl, size_t pn);
 
-/* ---------------------------------------------------------------- text helpers */
 /* appends "name=value" (comma first if the buffer is not empty); value with up to 3 decimals, no trailing zeros */
 size_t lp_field(char *buf, size_t cap, size_t len, const char *name, double v);
 size_t lp_field_prec(char *buf, size_t cap, size_t len, const char *name, double v, int decimals);
 size_t lp_field_int(char *buf, size_t cap, size_t len, const char *name, int64_t v);
 /* tag value: escapes comma, space, equals */
 void lp_escape_tag(char *out, size_t cap, const char *in);
+void url_encode(char *out, size_t cap, const char *in);      /* for a query value */
+/* InfluxDB's answer arrives in pieces: seen (0 at first) goes through influx_scan for each of them, then
+ * influx_written says whether the batch is done with. */
+size_t influx_scan(size_t seen, const char *data, size_t n);
+bool influx_written(int status, size_t seen, const char *start);     /* start: the first bytes of the answer */
 
-/* ---------------------------------------------------------------- configuration (key=value lines) */
+/* ---------------------------------------------------------------- cfg.c: configuration (key=value lines) */
 #define CFG_WIFI_MAX 4
 typedef struct {
     char wifi_ssid[CFG_WIFI_MAX][33], wifi_pass[CFG_WIFI_MAX][65];
@@ -157,7 +114,7 @@ size_t cfg_get(const cfg_t *c, const cfg_field_t *f, char *out, size_t cap, bool
  * current value, missing keys that differ from the default are appended. 0 if out is too small. */
 size_t cfg_rewrite(const cfg_t *c, const char *old_text, char *out, size_t cap);
 
-/* ---------------------------------------------------------------- trips and charges */
+/* ---------------------------------------------------------------- session.c: trips and charges */
 typedef struct {
     int64_t dev_ms;
     bool has_soc, has_odo, has_speed, has_current, has_voltage, has_dis, has_chg, has_temp, has_gps;
@@ -194,3 +151,91 @@ bool sess_busy(const sess_t *s, int64_t now_ms);   /* driving or charging right 
  * Returns the length, 0 if the line is unusable. */
 size_t line_to_lp(const char *line, const char *vehicle_tag, const sync_pt_t *pts, size_t npts,
                   char *out, size_t cap);
+
+/* ---------------------------------------------------------------- syncs.c: sync points */
+/* Appends a point to a list kept strictly ascending in dev_ms and returns the new count. A point that goes
+ * backwards with another offset to real time means the epoch number was used before: the list starts over. */
+size_t sync_pt_add(sync_pt_t *pts, size_t n, size_t max, int64_t dev_ms, int64_t utc_ms);
+/* the same for a SYNC.CSV line "EEE,dev_ms,utc_ms", if it belongs to this epoch */
+size_t sync_pt_line(sync_pt_t *pts, size_t n, size_t max, uint32_t epoch, const char *line);
+/* The list without a card, stored in NVS as it is (don't change the layout). */
+typedef struct { uint16_t epoch; int64_t dev, utc; } nsync_t;
+typedef bool (*sync_waiting_fn)(void *ctx, uint16_t epoch);      /* lines of this epoch still wait for upload */
+/* false: nothing new. When full, the epoch being added keeps its points. */
+bool sync_list_add(nsync_t *list, size_t *n, size_t max, uint16_t epoch, int64_t dev, int64_t utc,
+                   sync_waiting_fn waiting, void *ctx);
+size_t sync_list_points(const nsync_t *list, size_t n, uint16_t epoch, sync_pt_t *pts, size_t max);
+
+/* ---------------------------------------------------------------- round.c: one read round */
+void round_value(sample_t *x, double *soc_raw, const char *name, double v);    /* one decoded value */
+/* soc_bms_pct, soc_pct and power_kw appended to the line; only with a soc_raw */
+size_t round_derived(char *line, size_t cap, size_t len, sample_t *x, double soc_raw);
+
+/* ---------------------------------------------------------------- status_json.c: the app's status */
+typedef struct {
+    const char *state, *ssid, *fw, *vehicle, *wifi_err, *store;   /* ssid, vehicle and wifi_err are escaped */
+    double vbat;
+    bool pending, pairing, card;
+    int64_t upload_s, jolt_s, trip_s, charge_s, uptime_s;          /* the first four: -1 = none */
+    uint32_t rounds, heap;
+} logger_status_t;
+size_t json_str(char *out, size_t cap, const char *in);            /* JSON string body, cut to fit */
+size_t status_json(char *out, size_t cap, const logger_status_t *s);       /* 0: does not fit */
+
+/* ---------------------------------------------------------------- kept.c: summaries kept for the app */
+size_t kept_format(char *out, size_t cap, uint32_t epoch, const char *stored);  /* "<epoch> T|C <start_ms> <fields>" */
+/* A kept text of len bytes (with the zero) back into "trip"/"charge", "<start_ms> <fields>" and the seconds
+ * since it began, -1 if that was in another power-on. false: not one. */
+bool kept_parse(const char *v, size_t len, uint32_t boot_epoch, int64_t now_ms,
+                const char **word, const char **body, int64_t *ago_s);
+
+/* ---------------------------------------------------------------- jolt.c: live report */
+typedef struct { bool fresh, has_speed, has_temp, charging; int64_t dev_ms; double lat, lon, soc, speed, temp; } report_t;
+size_t jolt_body(char *out, size_t cap, const char *token, const report_t *r);   /* 0: does not fit */
+
+/* ---------------------------------------------------------------- store.c: packed lines */
+/* A stored line "S <dev_ms> name=value,..." made smaller for the flash buffer: the header stays text,
+ * a known field name becomes one byte (0x80 + its index), and a value equal to the one before in the
+ * same sector is left out. Unknown fields stay text behind a ','. State starts empty in every sector. */
+#define PK_MAX 127                   /* codes 0x80..0xFE */
+#define PK_VAL 16                    /* longer values are always written out */
+typedef struct { char prev[PK_MAX][PK_VAL]; } pk_state_t;
+void pk_reset(pk_state_t *s);
+uint32_t pk_dict_id(void);           /* changes when the field list does: older sectors cannot be read */
+size_t pk_pack(pk_state_t *s, const char *line, uint8_t *out, size_t cap);              /* 0: cannot */
+size_t pk_unpack(pk_state_t *s, const uint8_t *in, size_t n, char *out, size_t cap);    /* 0: corrupt */
+
+/* ---------------------------------------------------------------- store.c: flash buffer */
+/* A ring of 4 kB sectors on NOR flash (writes only clear bits). Sector: 16-byte header (magic, sequence,
+ * epoch, dictionary), then records [state][length lo][length hi][packed line]. state 0xFF: written but
+ * not committed (power lost), 0xFE: waiting for upload, 0x00: uploaded. Each power-on starts a new
+ * sector; when all are used the oldest is erased, waiting or not. */
+#define FLOG_SECT 4096
+#define FLOG_HDR 16
+#define FLOG_MAXS 560
+typedef struct {
+    bool (*read)(void *ctx, uint32_t off, void *buf, size_t n);
+    bool (*write)(void *ctx, uint32_t off, const void *buf, size_t n);
+    bool (*erase)(void *ctx, uint32_t off);              /* one sector */
+    void *ctx;
+    uint32_t nsect;
+    uint32_t seq[FLOG_MAXS];         /* 0: empty */
+    uint16_t epoch[FLOG_MAXS];
+    uint16_t unsent[FLOG_MAXS];
+    int cur;                         /* sector being written, -1: none yet */
+    uint32_t off;                    /* write position in it */
+    uint32_t ext_first;              /* first sector in the free firmware slot, 0: none */
+    uint32_t ext_min_seq;            /* sectors from ext_first on that are older are left-overs: empty */
+} flog_t;
+void flog_scan(flog_t *f);           /* after a start: what the sectors hold */
+size_t flog_room(const flog_t *f, uint16_t epoch);   /* largest record the open sector takes for this epoch */
+/* opens the next sector for this epoch; *dropped = records erased before they went out */
+bool flog_open(flog_t *f, uint16_t epoch, uint32_t dict, uint32_t *dropped);
+bool flog_append(flog_t *f, const uint8_t *rec, size_t n);         /* false: sector closed, open the next */
+int flog_next(const flog_t *f, uint32_t after_seq);  /* oldest sector after after_seq with waiting records */
+bool flog_mark(flog_t *f, int s, uint32_t seq, uint32_t off);      /* record at off uploaded */
+uint32_t flog_waiting(const flog_t *f);
+unsigned flog_fill_pct(const flog_t *f);   /* share of sectors that still hold waiting records */
+/* walks a sector read into buf: calls back for every committed record, in order */
+typedef void (*flog_rec_fn)(void *ctx, uint32_t off, bool waiting, const uint8_t *rec, size_t n);
+bool flog_walk(const uint8_t *buf, uint32_t *seq, uint16_t *epoch, uint32_t *dict, flog_rec_fn fn, void *ctx);

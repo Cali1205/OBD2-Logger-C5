@@ -315,13 +315,15 @@ void v2x_radio_start(void)
 void v2x_radio_stop(void)
 {
     win_t0 = -1;                                       /* stopped from outside: an open window must not restart it */
-    if (!radio_mtx || !wanted) return;
-    xSemaphoreTake(radio_mtx, portMAX_DELAY);
-    wanted = false;
-    phy_down();
-    xSemaphoreGive(radio_mtx);
-    v2x_coex_kick();
-    net_hold(false);
+    if (!radio_mtx) return;
+    if (wanted) {
+        xSemaphoreTake(radio_mtx, portMAX_DELAY);
+        wanted = false;
+        phy_down();
+        xSemaphoreGive(radio_mtx);
+        v2x_coex_kick();
+    }
+    net_hold(false);                 /* also with Car2X already off: an open window may hold the WLAN */
 }
 
 void v2x_car(double lat, double lon, double kmh)

@@ -54,7 +54,7 @@ void sniff_ble(double v_off)
     int64_t t0 = esp_timer_get_time(), flushed = t0, checked = t0, gone_since = 0, low_since = 0;
     can_diag_t d; candrv_diag(&d);
     uint32_t rx0 = d.rx_total, sent = 0, lost_told = 0, test_left = 0;
-    while (ble_sniff_wanted()) {
+    while (ble_sniff_wanted() && !ble_reboot_pending()) {
         can_frame_t f;
         bool got = xQueueReceive(q, &f, test_left ? 0 : pdMS_TO_TICKS(n ? 5 : 100)) == pdTRUE;
         if (!got && (test_left || (test_left = ble_sniff_test_frames()))) {

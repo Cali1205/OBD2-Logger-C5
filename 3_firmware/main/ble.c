@@ -4,8 +4,8 @@
  * lines to RX, the logger answers and reports on TX by notification. Every message ends with '\n'
  * and may span several notifications; the protocol is in ../../7_ios_app/PROTOCOL.md.
  *
- * Writing commands needs an encrypted, authenticated link (LE Secure Connections with the six-digit
- * ble_pin from CONFIG.TXT). A phone can pair only in the minutes after the logger was plugged in, or
+ * Writing commands, subscribing and receiving need an encrypted, authenticated link (LE Secure Connections
+ * with the six-digit ble_pin from CONFIG.TXT). A phone can pair only in the minutes after the logger was plugged in, or
  * on the bench; bonded phones reconnect at any time. */
 #include <stdarg.h>
 #include <stdio.h>
@@ -70,7 +70,7 @@ static bool staged_valid;
 static cfg_t saved;                    /* saved since boot, applies after the restart: the app shows this, not active */
 static bool saved_valid;
 static uint16_t conn = BLE_HS_CONN_HANDLE_NONE, tx_handle;
-static volatile bool subscribed, encrypted, running;
+static volatile bool subscribed, running;
 static uint8_t own_addr_type;
 static int64_t pair_until_us;          /* INT64_MAX = always (bench), 0 = never */
 static SemaphoreHandle_t tx_mtx;
@@ -89,10 +89,17 @@ static void advertise(void);
 
 /* ------------------------------------------------------------------ sending */
 
+/* encrypted and authenticated: nothing goes to anyone else. A restored bond brings "authenticated" with it. */
+static bool secured(uint16_t c)
+{
+    struct ble_gap_conn_desc d;
+    return ble_gap_conn_find(c, &d) == 0 && d.sec_state.encrypted && d.sec_state.authenticated;
+}
+
 /* keep: buffers left for everything but the sniffer stream, so the app's commands still get through */
 static void tx_raw(const char *p, size_t n, int keep)
 {
-    if (conn == BLE_HS_CONN_HANDLE_NONE || !subscribed) return;
+    if (conn == BLE_HS_CONN_HANDLE_NONE || !subscribed || !secured(conn)) return;
     size_t chunk = ble_att_mtu(conn);
     chunk = chunk > 3 ? chunk - 3 : 20;
     while (n) {
@@ -112,23 +119,28 @@ static void tx_raw(const char *p, size_t n, int keep)
     }
 }
 
+static char txbuf[sizeof last_round + 32];       /* the message going out; tx_mtx */
+
+/* txbuf holds a message of n bytes; tx_mtx held */
+static void tx_send(int n)
+{
+    if (n <= 0) return;
+    if ((size_t)n > sizeof txbuf - 2) n = sizeof txbuf - 2;
+    txbuf[n++] = '\n';
+#ifdef CONFIG_LOGGER_V2X
+    tx_active = true;
+#endif
+    tx_raw(txbuf, (size_t)n, 0);
+#ifdef CONFIG_LOGGER_V2X
+    tx_active = false;
+#endif
+}
+
 static void tx_vline(const char *fmt, va_list ap)
 {
-    static char buf[sizeof last_round + 32];
     if (!subscribed) return;
     xSemaphoreTake(tx_mtx, portMAX_DELAY);
-    int n = vsnprintf(buf, sizeof buf - 1, fmt, ap);
-    if (n > 0) {
-        if ((size_t)n > sizeof buf - 2) n = sizeof buf - 2;
-        buf[n++] = '\n';
-#ifdef CONFIG_LOGGER_V2X
-        tx_active = true;
-#endif
-        tx_raw(buf, (size_t)n, 0);
-#ifdef CONFIG_LOGGER_V2X
-        tx_active = false;
-#endif
-    }
+    tx_send(vsnprintf(txbuf, sizeof txbuf - 1, fmt, ap));
     xSemaphoreGive(tx_mtx);
 }
 
@@ -137,40 +149,28 @@ static void tx_line(const char *fmt, ...) { va_list ap; va_start(ap, fmt); tx_vl
 
 void ble_say(const char *fmt, ...) { va_list ap; va_start(ap, fmt); tx_vline(fmt, ap); va_end(ap); }
 
-/* JSON string body: quotes, backslashes and control characters escaped */
-static void json_str(char *out, size_t cap, const char *in)
-{
-    size_t o = 0;
-    for (; *in && o + 7 < cap; in++) {
-        unsigned char c = (unsigned char)*in;
-        if (c == '"' || c == '\\') { out[o++] = '\\'; out[o++] = (char)c; }
-        else if (c < 0x20) o += (size_t)snprintf(out + o, cap - o, "\\u%04x", c);
-        else out[o++] = (char)c;
-    }
-    out[o] = 0;
-}
-
 static int64_t trip_ms = -1, charge_ms = -1;     /* start of the running trip/charge, -1: none */
 
 static void send_status(void)
 {
-    char ssid[33], ssid_j[80], problem_j[180];
+    if (!subscribed) return;
+    char ssid[33];
     int64_t up_ms, jolt_ms;
     net_status(ssid, sizeof ssid, &up_ms, &jolt_ms);
-    json_str(ssid_j, sizeof ssid_j, ssid);
-    json_str(problem_j, sizeof problem_j, net_problem());
     int64_t now = dev_ms();
-    tx_line("status {\"state\":\"%s\",\"vbat\":%.2f,\"pending\":%s,\"wifi\":\"%s\",\"upload_s\":%lld,\"jolt_s\":%lld,"
-            "\"uptime_s\":%lld,\"rounds\":%lu,\"fw\":\"%s\",\"heap\":%lu,\"pairing\":%s,\"vehicle\":\"%s\",\"card\":%s,"
-            "\"trip_s\":%lld,\"charge_s\":%lld,\"wifi_err\":\"%s\",\"store\":\"%s\"}",
-            state_name, vbat_last, storage_pending() ? "true" : "false", ssid_j,
-            up_ms < 0 ? -1LL : (long long)((now - up_ms) / 1000), jolt_ms < 0 ? -1LL : (long long)((now - jolt_ms) / 1000),
-            (long long)(now / 1000), (unsigned long)rounds,
-            esp_app_get_description()->version, (unsigned long)esp_get_free_heap_size(),
-            esp_timer_get_time() < pair_until_us ? "true" : "false", active->vehicle,
-            storage_has_card() ? "true" : "false",
-            trip_ms < 0 ? -1LL : (long long)((now - trip_ms) / 1000), charge_ms < 0 ? -1LL : (long long)((now - charge_ms) / 1000), problem_j,
-            storage_has_card() ? "card" : storage_durable() ? "flash" : "ram");
+    logger_status_t s = {
+        .state = state_name, .vbat = vbat_last, .pending = storage_pending(), .ssid = ssid,
+        .upload_s = up_ms < 0 ? -1 : (now - up_ms) / 1000, .jolt_s = jolt_ms < 0 ? -1 : (now - jolt_ms) / 1000,
+        .uptime_s = now / 1000, .rounds = rounds, .fw = esp_app_get_description()->version,
+        .heap = esp_get_free_heap_size(), .pairing = esp_timer_get_time() < pair_until_us, .vehicle = active->vehicle,
+        .card = storage_has_card(), .trip_s = trip_ms < 0 ? -1 : (now - trip_ms) / 1000,
+        .charge_s = charge_ms < 0 ? -1 : (now - charge_ms) / 1000, .wifi_err = net_problem(),
+        .store = storage_has_card() ? "card" : storage_durable() ? "flash" : "ram" };
+    xSemaphoreTake(tx_mtx, portMAX_DELAY);
+    memcpy(txbuf, "status ", 7);
+    size_t n = status_json(txbuf + 7, sizeof txbuf - 8, &s);
+    if (n) tx_send((int)n + 7);
+    xSemaphoreGive(tx_mtx);
 }
 
 static const char *type_name(cf_type_t t) { return t == CF_STR ? "str" : t == CF_INT ? "int" : "real"; }
@@ -195,23 +195,22 @@ static void send_config(void)
  * card and with the phone out of range when they ended. Slot "sN" holds "<epoch> T|C <start_ms> <fields>". */
 #define KEPT 8
 
-static void keep_summary(uint32_t epoch, const char *stored)
+void ble_keep(uint32_t epoch, const char *stored)
 {
     nvs_handle_t h; uint8_t next = 0; char key[4];
     if (nvs_open("sums", NVS_READWRITE, &h) != ESP_OK) return;
     nvs_get_u8(h, "next", &next);
     snprintf(key, sizeof key, "s%u", (unsigned)(next % KEPT));
-    char *v = malloc(strlen(stored) + 8);
+    size_t cap = strlen(stored) + 8;
+    char *v = malloc(cap);
     if (v) {
-        sprintf(v, "%03X %s", (unsigned)(epoch & 0xFFF), stored);
+        kept_format(v, cap, epoch, stored);
         if (nvs_set_str(h, key, v) == ESP_OK) nvs_set_u8(h, "next", (uint8_t)((next + 1) % KEPT));
         nvs_commit(h);
         free(v);
     }
     nvs_close(h);
 }
-
-void ble_keep(uint32_t epoch, const char *stored) { keep_summary(epoch, stored); }
 
 /* oldest first; "ago_s" tells the app when it began, which only this power-on's clock can say */
 static void replay_summaries(void)
@@ -223,13 +222,10 @@ static void replay_summaries(void)
     for (unsigned i = 0; i < KEPT; i++) {
         size_t len = sizeof v;
         snprintf(key, sizeof key, "s%u", (next + i) % KEPT);
-        if (nvs_get_str(h, key, v, &len) != ESP_OK || len < 7 || v[3] != ' ' || v[5] != ' ') continue;
-        const char *word = v[4] == 'T' ? "trip" : v[4] == 'C' ? "charge" : NULL;
-        if (!word) continue;
-        unsigned epoch = (unsigned)strtoul(v, NULL, 16);
-        long long start = strtoll(v + 6, NULL, 10);
-        if (epoch == boot_epoch && start <= dev_ms()) tx_line("%s %s,ago_s=%lld", word, v + 6, (dev_ms() - start) / 1000);
-        else tx_line("%s %s", word, v + 6);
+        const char *word, *body; int64_t ago;
+        if (nvs_get_str(h, key, v, &len) != ESP_OK || !kept_parse(v, len, boot_epoch, dev_ms(), &word, &body, &ago)) continue;
+        if (ago >= 0) tx_line("%s %s,ago_s=%lld", word, body, (long long)ago);
+        else tx_line("%s %s", word, body);
     }
     nvs_close(h);
 }
@@ -299,6 +295,7 @@ static void run_cmd(char *s)
     else if (!strcmp(s, "reboot")) {
         tx_line("ok reboot");
         reboot_at_us = esp_timer_get_time() + 15000000;
+        if (main_task) xTaskNotifyGive(main_task);        /* it closes what is open; the 15 s are the fallback */
     }
     else if (!strcmp(s, "sniff start")) {
         /* 15-30 ms instead of iOS's usual 30: more frames per second (Apple's accessory guidelines allow it) */
@@ -385,7 +382,8 @@ static const struct ble_gatt_svc_def services[] = {
           { .uuid = &RX_UUID.u, .access_cb = chr_access,
             .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP | BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_WRITE_AUTHEN },
           { .uuid = &TX_UUID.u, .access_cb = chr_access, .val_handle = &tx_handle,
-            .flags = BLE_GATT_CHR_F_NOTIFY | BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC | BLE_GATT_CHR_F_READ_AUTHEN },
+            .flags = BLE_GATT_CHR_F_NOTIFY | BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC | BLE_GATT_CHR_F_READ_AUTHEN |
+                     BLE_GATT_CHR_F_NOTIFY_INDICATE_ENC | BLE_GATT_CHR_F_NOTIFY_INDICATE_AUTHEN },   /* the CCCD too */
           { .uuid = &OTA_UUID.u, .access_cb = ota_access,
             .flags = BLE_GATT_CHR_F_WRITE_NO_RSP | BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_WRITE_AUTHEN },
           { 0 } } },
@@ -396,7 +394,8 @@ static const struct ble_gatt_svc_def services[] = {
 static const struct ble_gatt_svc_def v2x_services[] = {
     { .type = BLE_GATT_SVC_TYPE_PRIMARY, .uuid = &V2X_SVC_UUID.u,
       .characteristics = (struct ble_gatt_chr_def[]) {
-          { .uuid = &V2X_STREAM_UUID.u, .access_cb = v2x_access, .val_handle = &v2x_handle, .flags = BLE_GATT_CHR_F_NOTIFY },
+          { .uuid = &V2X_STREAM_UUID.u, .access_cb = v2x_access, .val_handle = &v2x_handle,
+            .flags = BLE_GATT_CHR_F_NOTIFY | BLE_GATT_CHR_F_NOTIFY_INDICATE_ENC | BLE_GATT_CHR_F_NOTIFY_INDICATE_AUTHEN },
           { .uuid = &V2X_MAC_UUID.u, .access_cb = v2x_access,
             .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC | BLE_GATT_CHR_F_READ_AUTHEN },
           { 0 } } },
@@ -413,7 +412,7 @@ static int on_gap(struct ble_gap_event *ev, void *arg)
     switch (ev->type) {
     case BLE_GAP_EVENT_CONNECT:
         if (ev->connect.status) { advertise(); break; }
-        conn = ev->connect.conn_handle; encrypted = false;
+        conn = ev->connect.conn_handle;
         ESP_LOGI(TAG, "phone connected");
         /* longer packets and the 2 Mbit radio, where the phone has them: the sniffer streams a lot */
         ble_gap_set_data_len(conn, 251, 2120);
@@ -433,7 +432,7 @@ static int on_gap(struct ble_gap_event *ev, void *arg)
         break;
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGI(TAG, "phone gone (reason 0x%x)", ev->disconnect.reason);
-        conn = BLE_HS_CONN_HANDLE_NONE; subscribed = false; encrypted = false;
+        conn = BLE_HS_CONN_HANDLE_NONE; subscribed = false;
 #ifdef CONFIG_LOGGER_V2X
         v2x_subscribed = false;
         conn_at_us = sub_at_us = 0;
@@ -464,8 +463,8 @@ static int on_gap(struct ble_gap_event *ev, void *arg)
 #endif
         break;
     case BLE_GAP_EVENT_ENC_CHANGE:
-        encrypted = ev->enc_change.status == 0;
-        ESP_LOGI(TAG, "link %s", encrypted ? "encrypted" : "NOT encrypted");
+        ESP_LOGI(TAG, "link %s%s", ev->enc_change.status == 0 ? "encrypted" : "NOT encrypted",
+                 secured(ev->enc_change.conn_handle) ? ", authenticated" : "");
         break;
     case BLE_GAP_EVENT_PASSKEY_ACTION:
         if (ev->passkey.params.action == BLE_SM_IOACT_DISP && esp_timer_get_time() < pair_until_us) {
@@ -662,7 +661,7 @@ void ble_send_round(const char *stored)
     if (!stored[0] || stored[1] != ' ') return;
     const char *word = stored[0] == 'S' ? "live" : stored[0] == 'T' ? "trip" : stored[0] == 'C' ? "charge" : NULL;
     if (!word) return;
-    if (stored[0] != 'S') keep_summary(boot_epoch, stored);
+    if (stored[0] != 'S') ble_keep(boot_epoch, stored);
     if (!running) return;
     if (stored[0] == 'S') {
         rounds++;
@@ -700,7 +699,7 @@ bool ble_v2x_busy(void)
 bool ble_v2x_frame(int64_t dev_ms, const uint8_t *b, size_t n)
 {
     uint16_t c = conn;
-    if (!v2x_subscribed || !encrypted || c == BLE_HS_CONN_HANDLE_NONE || !v2x_tx_q) return true;
+    if (!v2x_subscribed || c == BLE_HS_CONN_HANDLE_NONE || !v2x_tx_q || !secured(c)) return true;
     if (n > 1600) return false;
     v2x_q_t *f = malloc(sizeof *f + 14 + n);
     if (!f) return false;
@@ -725,7 +724,7 @@ uint32_t ble_v2x_drain(int max_ms)
         if (os_msys_num_free() < 10 && deadline - esp_timer_get_time() < 20000) break;
         if (xQueueReceive(v2x_tx_q, &f, 0) != pdTRUE) break;
         uint16_t c = conn;
-        if (!v2x_subscribed || !encrypted || c == BLE_HS_CONN_HANDLE_NONE) { free(f); continue; }
+        if (!v2x_subscribed || c == BLE_HS_CONN_HANDLE_NONE || !secured(c)) { free(f); continue; }
         size_t chunk = ble_att_mtu(c);
         chunk = chunk > 23 ? chunk - 3 : 20;
         bool ok = true;

@@ -88,7 +88,7 @@ const char *ota_begin(size_t size, const char *sha256_hex);   /* NULL = started,
 bool ota_feed(const uint8_t *data, size_t n);
 void ota_cancel(void);
 bool ota_running(void);
-void ota_confirm(void);                    /* a freshly updated image made it to app_main: keep it */
+void ota_confirm(void);                    /* a freshly updated image came up with storage, network and BLE: keep it */
 
 #ifdef CONFIG_LOGGER_V2X              /* v2x_radio.c: Car2X */
 void v2x_radio_start(void);

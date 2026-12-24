@@ -10,8 +10,6 @@
 
 #define V2X_ETHERTYPE 0x8947
 #define V2X_PORT_CAM 2001
-#define V2X_PORT_DENM 2002
-#define V2X_PORT_SPATEM 2004
 
 typedef struct {
     uint8_t mac[6];          /* 802.11 sender; changes with the pseudonym every few minutes */
@@ -35,9 +33,6 @@ typedef struct {
 /* false: not an ITS-G5 frame, or too short to read */
 bool v2x_decode(const uint8_t *frame, size_t n, v2x_msg_t *m);
 
-/* GN timestamp -> ms since 1970 UTC. near_utc_ms: any UTC within ±24 days of the real one (2^32 ms wrap). */
-int64_t v2x_tst_utc_ms(uint32_t tst, int64_t near_utc_ms);
-
 /* The own car. It is the sender at the car's position (from OBD) with its speed; afterwards it is
  * followed through its pseudonym changes: the old address falls silent, a new one carries on where it
  * stopped. A new address counts only once the old one has been quiet, so a car alongside is not taken;
@@ -51,7 +46,7 @@ typedef struct {
     uint8_t cand_mac[6];
     double cand_d;                   /* its first distance from where the own car was last heard */
     int cand_n;
-    uint32_t frames, changes, locks;
+    uint32_t changes, locks;
 } v2x_ego_t;
 /* true if m comes from the own car. car_*: the newest OBD values, NAN if unknown. */
 bool v2x_ego_feed(v2x_ego_t *e, const v2x_msg_t *m, int64_t now_ms, double car_lat, double car_lon, double car_kmh);

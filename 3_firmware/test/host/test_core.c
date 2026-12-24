@@ -150,6 +150,143 @@ static void test_text(void)
     CHECK(line_to_lp("U 0 batches=3i,ms=900i", "x", p, 1, o, sizeof o) && !strncmp(o, "uploads,vehicle=x batches=3i,ms=900i ", 37), "upload lp: %s", o);
     CHECK(line_to_lp("X 0 a=1", "x", p, 1, o, sizeof o) == 0 && line_to_lp("S abc", "x", p, 1, o, sizeof o) == 0 && line_to_lp("S 12 ", "x", p, 1, o, sizeof o) == 0, "bad lines");
     CHECK(line_to_lp("S 5 a=1", "x", p, 0, o, sizeof o) == 0, "no sync");
+    CHECK(line_to_lp("S 5 a=1\xff\n", "x", p, 1, o, sizeof o) == 0 && line_to_lp("S 5 a=1\x01" "b=2", "x", p, 1, o, sizeof o) == 0, "a damaged line");
+    CHECK(line_to_lp("S 5 a=1\r\n", "B\xc3\xbcssle", p, 1, o, sizeof o) && !strncmp(o, "signals,vehicle=B\xc3\xbcssle a=1 ", 28), "a UTF-8 vehicle tag is fine: %s", o);
+
+    n = lp_field(b, 16, 0, "a", 1);
+    CHECK(lp_field(b, 16, n, "a_long_name_here", 2) == n && !strcmp(b, "a=1"), "no half field left: %s", b);
+    CHECK(lp_field_int(b, 16, n, "a_long_name_here", 2) == n && !strcmp(b, "a=1"), "no half integer left: %s", b);
+    lp_escape_tag(t, sizeof t, "car\\");
+    CHECK(!strcmp(t, "car_"), "trailing backslash: %s", t);
+    lp_escape_tag(t, sizeof t, "a\\b\\\\");
+    CHECK(!strcmp(t, "a\\b__"), "only those at the end: %s", t);
+    url_encode(t, sizeof t, "my db&x=1/\xc3\xa4");
+    CHECK(!strcmp(t, "my%20db%26x%3D1%2F%C3%A4"), "url: %s", t);
+    url_encode(t, sizeof t, "car_logs-2.x~");
+    CHECK(!strcmp(t, "car_logs-2.x~"), "url unchanged: %s", t);
+    url_encode(t, 5, "a b");
+    CHECK(!strcmp(t, "a%20"), "url cut at a whole escape: %s", t);
+    #define SCAN(seen, s) influx_scan(seen, s, strlen(s))
+    size_t yes = SCAN(0, "{\"error\":\"partial write of line protocol occurred\",\"data\":[]}");
+    size_t late = SCAN(SCAN(0, "{\"data\":[{\"original_line\":\"a ppar\"}],\"error\":\"parti"), "al write of line protocol\"}");
+    size_t no = SCAN(0, "{\"error\":\"invalid database name\"}");
+    CHECK(influx_written(204, 0, "") && influx_written(400, yes, "") && influx_written(400, late, "") && !influx_written(400, no, "") &&
+          !influx_written(400, 0, "") && !influx_written(401, yes, "") && !influx_written(-1, 0, ""), "which answers finish a batch");
+    CHECK(influx_written(400, 0, "{\"error\":\"parsing failed for write_lp endpoint\"") && !influx_written(500, 0, "parsing failed"), "a batch without a good line");
+    CHECK(influx_written(400, SCAN(0, "ppartial write"), ""), "a repeated first letter");
+    #undef SCAN
+}
+
+static void test_cfg_blanks(void)
+{
+    static const char *vals[] = { " leading", "trailing ", " both ", "\"quoted\"", "\" quoted \"", "\"\"", "\"", "a \"b\"", "plain" };
+    for (size_t i = 0; i < sizeof vals / sizeof vals[0]; i++) {
+        cfg_t a, b; cfg_defaults(&a); cfg_defaults(&b);
+        char out[2048];
+        CHECK(cfg_set(&a, "wifi1_pass", vals[i]) == CFG_OK && cfg_rewrite(&a, "wifi1_pass=x\r\n", out, sizeof out), "write [%s]", vals[i]);
+        for (char *l = strtok(out, "\n"); l; l = strtok(NULL, "\n")) cfg_line(&b, l);
+        CHECK(!strcmp(b.wifi_pass[0], vals[i]), "[%s] read back as [%s]", vals[i], b.wifi_pass[0]);
+    }
+    cfg_t c; cfg_defaults(&c);
+    CHECK(cfg_line(&c, "wifi1_ssid = Home \r\n") && !strcmp(c.wifi_ssid[0], "Home"), "hand-written: trimmed");
+    CHECK(cfg_line(&c, "wifi1_ssid = \" Home \" \r\n") && !strcmp(c.wifi_ssid[0], " Home "), "quoted blanks");
+    CHECK(cfg_line(&c, "wifi1_pass=\"abc\"") && !strcmp(c.wifi_pass[0], "\"abc\""), "other quotes stay");
+    char out[256];
+    CHECK(cfg_rewrite(&c, "wifi1_ssid=x", out, sizeof out) && !strncmp(out, "wifi1_ssid=\" Home \"\n", 20) &&
+          strstr(out, "wifi1_pass=\"abc\"\n"), "quotes only where needed:\n%s", out);
+}
+
+/* sync points: utc = T0 + dev within one life of an epoch number */
+#define T0 1800000000000LL
+static bool is_waiting(void *ctx, uint16_t epoch) { return (*(const uint32_t *)ctx >> epoch) & 1; }
+
+static void test_syncs(void)
+{
+    sync_pt_t p[4]; size_t n = 0;
+    n = sync_pt_line(p, n, 4, 0x01A, "01A,1000,1800000001000\n");
+    n = sync_pt_line(p, n, 4, 0x01A, "01B,2000,1800000002000\n");
+    n = sync_pt_line(p, n, 4, 0x01A, "01A,3000\n");
+    CHECK(n == 1 && p[0].dev_ms == 1000 && p[0].utc_ms == T0 + 1000, "lines of this epoch only");
+    n = sync_pt_add(p, n, 4, 500000, T0 + 500000);
+    n = sync_pt_add(p, n, 4, 499000, T0 + 499400);
+    CHECK(n == 2 && p[1].dev_ms == 500000, "a late writer changes nothing");
+    for (int i = 6; i <= 9; i++) n = sync_pt_add(p, n, 4, i * 100000, T0 + i * 100000);
+    CHECK(n == 4 && p[0].dev_ms == 1000 && p[1].dev_ms == 700000 && p[3].dev_ms == 900000, "full: first and newest stay");
+    n = sync_pt_add(p, n, 4, 2000, T0 + 86400000);
+    CHECK(n == 1 && p[0].dev_ms == 2000 && p[0].utc_ms == T0 + 86400000, "the epoch number used again: start over");
+
+    nsync_t s[4]; size_t k = 0;
+    uint32_t waiting = 1u << 1 | 1u << 3;
+    #define ADD(e, d) sync_list_add(s, &k, 4, (e), (d), T0 + (e) * 100000000LL + (d), is_waiting, &waiting)
+    CHECK(ADD(1, 10) && ADD(2, 10) && ADD(3, 10) && !ADD(3, 10) && !ADD(3, 5) && k == 3, "nothing new is not added");
+    CHECK(ADD(4, 10) && ADD(5, 10) && k == 4 && s[0].epoch == 1 && s[1].epoch == 3 && s[3].epoch == 5, "one with nothing waiting goes first");
+    waiting = 0x3E;                                   /* 1..5 wait */
+    CHECK(ADD(6, 10) && s[0].epoch == 3 && s[3].epoch == 6, "all waiting: the oldest");
+    CHECK(ADD(6, 20) && s[0].epoch == 4 && k == 4, "epoch 6 has nothing waiting yet, but is the one being added");
+    waiting = 0x7E;
+    CHECK(ADD(6, 30) && s[0].epoch == 4 && s[1].epoch == 5 && s[2].dev == 10 && s[3].dev == 30, "thinned: first and newest of the biggest");
+    CHECK(sync_list_points(s, k, 6, p, 4) == 2 && p[0].dev_ms == 10 && p[1].dev_ms == 30, "points of one epoch");
+    CHECK(sync_list_add(s, &k, 4, 6, 7, T0, is_waiting, &waiting) && k == 3 && s[2].epoch == 6 && s[2].dev == 7, "epoch used again: its old points go");
+    #undef ADD
+}
+
+static void test_status(void)
+{
+    logger_status_t s = { .state = "active", .vbat = 14.234, .pending = true, .ssid = "My \"AP\"", .upload_s = 12, .jolt_s = -1,
+        .uptime_s = 3600, .rounds = 7, .fw = "1.2", .heap = 17000, .pairing = false, .vehicle = "a\\b\n", .card = true,
+        .trip_s = 60, .charge_s = -1, .wifi_err = "", .store = "card" };
+    char o[600];
+    const char *want = "{\"state\":\"active\",\"vbat\":14.23,\"pending\":true,\"wifi\":\"My \\\"AP\\\"\",\"upload_s\":12,\"jolt_s\":-1,"
+        "\"uptime_s\":3600,\"rounds\":7,\"fw\":\"1.2\",\"heap\":17000,\"pairing\":false,\"vehicle\":\"a\\\\b\\u000a\",\"card\":true,"
+        "\"trip_s\":60,\"charge_s\":-1,\"wifi_err\":\"\",\"store\":\"card\"}";
+    CHECK(status_json(o, sizeof o, &s) == strlen(want) && !strcmp(o, want), "status: %s", o);
+    CHECK(status_json(o, 40, &s) == 0, "too small");
+    CHECK(json_str(o, 10, "abcdefgh") == 3 && !strcmp(o, "abc") && json_str(o, 0, "x") == 0, "cut: %s", o);
+}
+
+static void test_kept(void)
+{
+    char v[64];
+    const char *word, *body; int64_t ago;
+    size_t n = kept_format(v, sizeof v, 0x100A, "T 5000 duration_s=60i");
+    CHECK(n && !strcmp(v, "00A T 5000 duration_s=60i"), "kept: %s", v);
+    CHECK(kept_parse(v, n + 1, 10, 65000, &word, &body, &ago) && !strcmp(word, "trip") && !strcmp(body, "5000 duration_s=60i") && ago == 60, "this power-on");
+    CHECK(kept_parse(v, n + 1, 11, 65000, &word, &body, &ago) && ago == -1, "another power-on");
+    CHECK(kept_parse(v, n + 1, 10, 4000, &word, &body, &ago) && ago == -1, "not yet by this clock");
+    v[4] = 'C';
+    CHECK(kept_parse(v, n + 1, 10, 65000, &word, &body, &ago) && !strcmp(word, "charge"), "charge");
+    v[4] = 'S';
+    CHECK(!kept_parse(v, n + 1, 10, 0, &word, &body, &ago) && !kept_parse("00A T ", 6, 10, 0, &word, &body, &ago), "not a summary");
+}
+
+static void test_round(void)
+{
+    sample_t x = { 0 };
+    double soc = -1;
+    round_value(&x, &soc, "cell_v_max", 4.1);
+    CHECK(soc == -1 && !x.has_speed && x.lat == 0, "other values do not count");
+    round_value(&x, &soc, "gps_lat", 48.1);
+    CHECK(x.lat == 48.1 && !x.has_gps && x.dev_ms == 0, "latitude alone is no fix");
+    static const char *names[] = { "gps_lon", "speed_kmh", "current_a", "voltage_v", "odometer_km", "discharge_kwh", "charged_kwh", "outside_temp_c", "soc_raw" };
+    static const double vals[] = { 9.1, 50, -20, 400, 1234, 100, 50, 7, 180 };
+    for (size_t i = 0; i < sizeof vals / sizeof vals[0]; i++) round_value(&x, &soc, names[i], vals[i]);
+    CHECK(x.has_gps && x.lon == 9.1 && x.has_speed && x.speed == 50 && x.has_current && x.current_a == -20 && x.has_voltage && x.voltage_v == 400 &&
+          x.has_odo && x.odo == 1234 && x.has_dis && x.dis_kwh == 100 && x.has_chg && x.chg_kwh == 50 && x.has_temp && x.outside_c == 7 && soc == 180, "mapped");
+    char l[200] = "soc_raw=180";
+    size_t n = round_derived(l, sizeof l, strlen(l), &x, soc);
+    CHECK(n == strlen(l) && x.has_soc && !strcmp(l, "soc_raw=180,soc_bms_pct=72,soc_pct=73.426,power_kw=-8"), "derived: %s", l);
+}
+
+static void test_jolt(void)
+{
+    report_t r = { .lat = 48.1, .lon = 9.1, .soc = 73.44, .speed = 50, .temp = 7, .has_speed = true, .has_temp = true };
+    char b[400];
+    const char *want = "{\"token\":\"abc\",\"format\":\"jolt\",\"lat\":48.100000,\"lon\":9.100000,\"soc\":73.4,"
+                       "\"speed_kmh\":50.0,\"outside_temp_c\":7.0,\"charges\":false}";
+    CHECK(jolt_body(b, sizeof b, "abc", &r) == strlen(want) && !strcmp(b, want), "jolt: %s", b);
+    r.speed = 501; r.temp = -90; r.charging = true;
+    CHECK(jolt_body(b, sizeof b, "abc", &r) && !strstr(b, "speed") && !strstr(b, "temp") && strstr(b, "\"charges\":true}"), "out of range is left out: %s", b);
+    CHECK(jolt_body(b, 40, "abc", &r) == 0, "too small");
 }
 
 static void test_cfg(void)
@@ -430,6 +567,7 @@ int main(void)
 {
     test_ring(); test_pack(); test_flog(); test_flog_ext();
     test_fixture(); test_gps(); test_isotp(); test_time(); test_text(); test_cfg(); test_sessions();
+    test_cfg_blanks(); test_syncs(); test_status(); test_kept(); test_round(); test_jolt();
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

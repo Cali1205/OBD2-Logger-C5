@@ -11,10 +11,10 @@ const p = Object.values(sandbox.window.joltPlatforms)[0];
 require("./local_vals")(p);
 const addrNames = Object.keys(p.addresses);
 const num = (v, d) => (typeof v === "number" ? String(v) : String(d));
-const DECODERS = { gps_lat: "PF_GPS_LAT", gps_lon: "PF_GPS_LON", gps_alt: "PF_GPS_ALT" };   // named decoders that core.c knows
+const DECODERS = { gps_lat: "PF_GPS_LAT", gps_lon: "PF_GPS_LON", gps_alt: "PF_GPS_ALT" };   // named decoders that decode.c knows
 const decode = (v) => {
   if (v.decode === undefined) return "PF_LINEAR";
-  if (typeof v.decode !== "string" || !DECODERS[v.decode]) throw new Error(`${v.name}: decoder ${v.decode} is not in core.c`);
+  if (typeof v.decode !== "string" || !DECODERS[v.decode]) throw new Error(`${v.name}: decoder ${v.decode} is not in decode.c`);
   return DECODERS[v.decode];
 };
 const out = [];

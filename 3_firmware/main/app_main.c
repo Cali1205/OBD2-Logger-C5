@@ -144,6 +144,7 @@ static void go_to_sleep(sess_t *s)
     bool back = hold_for_app();
     storage_rotate();
     if (!back) net_flush(45);                    /* arrived at home: the files go out before the car is locked */
+    restart_if_asked(NULL);
     rtc.pending = storage_pending() && storage_durable();
     if (storage_pending() && !storage_durable()) ESP_LOGW(TAG, "no card: what has not been uploaded is lost with the sleep");
     rtc.last_try_ms = dev_ms();
@@ -155,6 +156,11 @@ static void go_to_sleep(sess_t *s)
     deep_sleep_s(back ? 1 : rtc.sleep_check_s);  /* car back on: wake at once, the usual start reads it again */
 }
 
+static void count_miss(const pf_query_t *q, uint8_t *fail, bool *dropped)
+{
+    if (!*dropped && ++*fail >= 3) { *dropped = true; ESP_LOGW(TAG, "%s: no answer three times - asked only once a minute now", q->vals[0].name); }
+}
+
 /* One round: every query that is due, answers decoded into one stored line. Returns how many
  * control units answered; fills x for the trip/charge bookkeeping. */
 static int read_round(uint32_t round, uint8_t *fail, bool *dropped, sample_t *x)
@@ -163,6 +169,8 @@ static int read_round(uint32_t round, uint8_t *fail, bool *dropped, sample_t *x)
     size_t n = 0; int answered = 0;
     double soc_raw = -1;
     static char miss[700]; size_t mn = 0;   /* why values are missing: for the app, not the card */
+    /* a sleeping car answers nothing: failures count only once the required query has answered */
+    bool awake = false; uint32_t early = 0; /* bit qi: failed before that */
     memset(x, 0, sizeof *x);
     line[0] = 0;
     x->dev_ms = dev_ms();
@@ -174,40 +182,32 @@ static int read_round(uint32_t round, uint8_t *fail, bool *dropped, sample_t *x)
         int r = can_query(&p->addrs[q->addr], q->req, (uint8_t)cfg.can_pad, &pl, &pn);
         if (r != Q_OK) {
             if (r == Q_NEGATIVE) answered++;     /* the unit is there, it just does not know this identifier */
-            /* The charge level is the first query. Without an answer to it the car is asleep or the
-             * bus is not there: do not fire the other eighty at it. */
+            /* Without an answer for the charge level the car is asleep or the bus is not there: do not
+             * fire the other eighty at it. Only the GPS goes before it. */
             if (q->required) return answered;
-            if (!dropped[qi] && ++fail[qi] >= 3) { dropped[qi] = true; ESP_LOGW(TAG, "%s: no answer three times - asked only once a minute now", q->vals[0].name); }
+            if (awake) count_miss(q, &fail[qi], &dropped[qi]);
+            else if (qi < 32) early |= 1u << qi;
             if (mn < sizeof miss - 64)
                 mn += snprintf(miss + mn, sizeof miss - mn, "%s%s=%s%s", mn ? "," : "", q->vals[0].name,
                                r == Q_NEGATIVE ? "refused" : r == Q_TX_FAILED ? "txfail" : "none", dropped[qi] ? "-dropped" : "");
             continue;
         }
         answered++; fail[qi] = 0; dropped[qi] = false;
+        if (q->required) {
+            awake = true;
+            for (size_t i = 0; i < qi && i < 32; i++) if (early >> i & 1) count_miss(&p->queries[i], &fail[i], &dropped[i]);
+        }
         for (uint8_t k = 0; k < q->nvals; k++) {
             double v;
             if (!pf_decode(&q->vals[k], pl, pn, &v)) continue;
             const char *nm = q->vals[k].name;
             n = lp_field_prec(line, sizeof line, n, nm, v, q->vals[k].put > 3 ? q->vals[k].put : 3);
-            if (!strcmp(nm, "soc_raw")) soc_raw = v;
-            else if (!strcmp(nm, "speed_kmh")) { x->speed = v; x->has_speed = true; }
-            else if (!strcmp(nm, "current_a")) { x->current_a = v; x->has_current = true; }
-            else if (!strcmp(nm, "voltage_v")) { x->voltage_v = v; x->has_voltage = true; }
-            else if (!strcmp(nm, "odometer_km")) { x->odo = v; x->has_odo = true; }
-            else if (!strcmp(nm, "discharge_kwh")) { x->dis_kwh = v; x->has_dis = true; }
-            else if (!strcmp(nm, "charged_kwh")) { x->chg_kwh = v; x->has_chg = true; }
-            else if (!strcmp(nm, "outside_temp_c")) { x->outside_c = v; x->has_temp = true; }
-            else if (!strcmp(nm, "gps_lat")) x->lat = v;
-            else if (!strcmp(nm, "gps_lon")) { x->lon = v; x->has_gps = true; }   /* pf_decode gives both or neither */
+            round_value(x, &soc_raw, nm, v);
         }
     }
     if (mn) ble_say("miss %lld %s", (long long)x->dev_ms, miss);
     if (soc_raw < 0) return answered;
-    double bms = meb_soc_bms(soc_raw);
-    x->soc = meb_soc_hmi(bms); x->has_soc = true;
-    n = lp_field(line, sizeof line, n, "soc_bms_pct", bms);
-    n = lp_field(line, sizeof line, n, "soc_pct", x->soc);
-    if (x->has_current && x->has_voltage) n = lp_field(line, sizeof line, n, "power_kw", x->current_a * x->voltage_v / 1000.0);
+    n = round_derived(line, sizeof line, n, x, soc_raw);
     n = lp_field(line, sizeof line, n, "vbat_v", vbat_read());
 #ifdef CONFIG_LOGGER_V2X
     if (cfg.car2x) n = v2x_round_fields(line, sizeof line, n);
@@ -226,15 +226,15 @@ static void car_clock(void)
 {
     static const pf_addr_t ocu = { "OCU", 0x17FC00BAu, 0x17FE00BAu, true };
     static const uint8_t req[3] = { 0x22, 0x22, 0xB3 };
-    static int64_t last = -1;
-    if (last >= 0 && dev_ms() - last < 600000) return;
+    static int64_t next_due;
     const uint8_t *pl; size_t pn;
     int64_t t = dev_ms();
-    last = t;                                   /* also after a failure: no timeout in every round */
+    if (t < next_due) return;
+    next_due = t + 600000;                      /* also after a failure: no timeout in every round */
     if (can_query(&ocu, req, (uint8_t)cfg.can_pad, &pl, &pn) != Q_OK) return;
     int64_t utc = meb_car_utc_ms(pl, pn);
     /* the OCU answers but has no time yet (just woke): ask again in 30 s, a short trip needs it early */
-    if (utc < 0) { ESP_LOGW(TAG, "car clock not set yet"); last = t - 570000; return; }
+    if (utc < 0) { ESP_LOGW(TAG, "car clock not set yet"); next_due = t + 30000; return; }
     storage_add_sync(rtc.epoch, (t + dev_ms()) / 2, utc);    /* the answer took a while (response pending) */
 }
 
@@ -447,7 +447,6 @@ void app_main(void)
 
     esp_err_t e = nvs_flash_init();
     if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) { nvs_flash_erase(); nvs_flash_init(); }
-    ota_confirm();
     led_init();
     cfg_defaults(&cfg);
     if (cold) {
@@ -474,6 +473,7 @@ void app_main(void)
         ble_state("boot", v);
         if (cold) app_window_s = 120;
     }
+    ota_confirm();          /* storage, network and Bluetooth are up: an image that crashes before this rolls back */
     ESP_LOGI(TAG, "pin 16: %.2f V, vehicle %s, %u queries%s", v, cfg.vehicle, (unsigned)profile_meb.nqueries, cfg.car2x ? ", Car2X on" : "");
 
     if (v < 6.0) bench();

@@ -116,15 +116,6 @@ bool v2x_decode(const uint8_t *p, size_t n, v2x_msg_t *m)
     return false;
 }
 
-#define ITS_EPOCH_MS 1072915200000LL     /* 2004-01-01 UTC */
-#define ITS_LEAP_MS 5000LL               /* leap seconds since 2004 (last one 2016-12-31) */
-int64_t v2x_tst_utc_ms(uint32_t tst, int64_t near_utc_ms)
-{
-    int64_t its = near_utc_ms - ITS_EPOCH_MS + ITS_LEAP_MS, wrap = 1LL << 32;
-    int64_t k = (its - (int64_t)tst + wrap / 2) / wrap;
-    return k * wrap + tst - ITS_LEAP_MS + ITS_EPOCH_MS;
-}
-
 /* ---------------------------------------------------------------- the own car */
 static double dist_m(double la1, double lo1, double la2, double lo2)
 {
@@ -135,7 +126,7 @@ static double dist_m(double la1, double lo1, double la2, double lo2)
 static void take(v2x_ego_t *e, const v2x_msg_t *m, int64_t now)
 {
     memcpy(e->mac, m->mac, 6); e->lat = m->lat; e->lon = m->lon; e->kmh = m->speed_kmh; e->t_ms = now;
-    e->frames++; e->cand = false;
+    e->cand = false;
 }
 
 #define EGO_LOST_MS 10000     /* the car sends at least once a second; ten seconds of silence: start over */

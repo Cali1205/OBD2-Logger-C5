@@ -39,7 +39,6 @@ static volatile uint8_t last_reason;          /* why the last connection dropped
 static char problem[80];                       /* the last failed attempt, for the app; empty after a success */
 
 /* the newest point for jolt, handed over by the main task */
-typedef struct { bool fresh, has_speed, has_temp, charging; int64_t dev_ms; double lat, lon, soc, speed, temp; } report_t;
 static report_t rep;
 static portMUX_TYPE rep_mux = portMUX_INITIALIZER_UNLOCKED;
 static bool jolt_refused;
@@ -190,12 +189,18 @@ static bool connect_known(bool road)
     return true;
 }
 
-typedef struct { char date[48]; } resp_t;
+typedef struct { char date[48], body[96]; size_t partial; } resp_t;   /* body: its start, for the log */
 
 static esp_err_t on_http(esp_http_client_event_t *e)
 {
-    if (e->event_id == HTTP_EVENT_ON_HEADER && e->user_data && !strcasecmp(e->header_key, "Date")) {
-        snprintf(((resp_t *)e->user_data)->date, sizeof ((resp_t *)0)->date, "%s", e->header_value);
+    resp_t *r = e->user_data;
+    if (!r) return ESP_OK;
+    if (e->event_id == HTTP_EVENT_ON_HEADER && !strcasecmp(e->header_key, "Date")) {
+        snprintf(r->date, sizeof r->date, "%s", e->header_value);
+    } else if (e->event_id == HTTP_EVENT_ON_DATA) {
+        r->partial = influx_scan(r->partial, e->data, (size_t)e->data_len);
+        size_t n = strlen(r->body);
+        snprintf(r->body + n, sizeof r->body - n, "%.*s", e->data_len, (const char *)e->data);
     }
     return ESP_OK;
 }
@@ -253,28 +258,25 @@ static bool post_lp(const char *body, size_t len, void *ctx)
 {
     if (held || stopping) return false;
     influx_up_t *u = ctx;
-    u->resp.date[0] = 0;
+    u->resp = (resp_t){ 0 };
     esp_http_client_set_post_field(u->h, body, (int)len);
     esp_err_t err = esp_http_client_perform(u->h);
     if (err != ESP_OK && !held && !stopping) {
         /* the server may have closed an idle keep-alive socket: reopen once */
         esp_http_client_close(u->h);
-        u->resp.date[0] = 0;
+        u->resp = (resp_t){ 0 };
         err = esp_http_client_perform(u->h);
     }
     int64_t t1 = dev_ms();
     int st = err == ESP_OK ? esp_http_client_get_status_code(u->h) : -1;
     if (err != ESP_OK) ESP_LOGW(TAG, "write_lp: %s", esp_err_to_name(err));
     record_date(&u->resp, t1);
-    if (st >= 200 && st < 300) { u->batches++; return true; }
-    if (st == 400) {
-        /* InfluxDB writes the valid lines of a batch and reports the rest (accept_partial). Repeating
-         * the batch would change nothing, so move on - but say so. */
-        ESP_LOGW(TAG, "InfluxDB rejected part of a batch (400)");
+    if (influx_written(st, u->resp.partial, u->resp.body)) {
+        if (st == 400) ESP_LOGW(TAG, "InfluxDB rejected part of a batch (400): %s", u->resp.body);
         u->batches++;
         return true;
     }
-    ESP_LOGW(TAG, "upload failed, status %d", st);
+    ESP_LOGW(TAG, "upload failed, status %d %s", st, st < 0 ? "" : u->resp.body);
     return false;
 }
 
@@ -285,8 +287,8 @@ static void run_once(bool road)
     bool any = false;                                   /* network 1 may be empty while 3 is set */
     for (int k = 0; k < CFG_WIFI_MAX; k++) any = any || cfg->wifi_ssid[k][0];
     if (!any || (!cfg->influx_url[0] && !jolt_on())) return;
-    if (!connect_known(road) || !cfg->influx_url[0]) return;
-    static char url[320];
+    if (!connect_known(road) || !cfg->influx_url[0] || stopping) return;
+    static char url[384];
     const char *auth = influx_auth();
     influx_up_t u = { 0 };
     snprintf(url, sizeof url, "%s/health", cfg->influx_url);
@@ -307,10 +309,13 @@ static void run_once(bool road)
         else ESP_LOGI(TAG, "InfluxDB reachable, token %s (%d)", st == 403 ? "known" : "accepted", st);
     }
     if (last_sync_dev < 0) { ESP_LOGW(TAG, "server sends no Date header - cannot timestamp"); esp_http_client_cleanup(u.h); return; }
-    snprintf(url, sizeof url, "%s/api/v3/write_lp?db=%s&precision=millisecond&no_sync=true", cfg->influx_url, cfg->influx_db);
+    char db[3 * sizeof cfg->influx_db];
+    url_encode(db, sizeof db, cfg->influx_db);
+    snprintf(url, sizeof url, "%s/api/v3/write_lp?db=%s&precision=millisecond&no_sync=true", cfg->influx_url, db);
     esp_http_client_set_url(u.h, url);
     esp_http_client_set_method(u.h, HTTP_METHOD_POST);
     esp_http_client_set_header(u.h, "Content-Type", "text/plain; charset=utf-8");
+    if (stopping) { esp_http_client_cleanup(u.h); return; }   /* the card is about to go */
     storage_rotate();
     int64_t t0 = dev_ms();
     bool ok = storage_upload(cfg, post_lp, &u);
@@ -340,15 +345,11 @@ static void report_once(void)
     portENTER_CRITICAL(&rep_mux); r = rep; rep.fresh = false; portEXIT_CRITICAL(&rep_mux);
     if (!r.fresh || dev_ms() - r.dev_ms > 2000LL * cfg->jolt_every_s) return;
     char body[400];
-    int n = snprintf(body, sizeof body, "{\"token\":\"%s\",\"format\":\"jolt\",\"lat\":%.6f,\"lon\":%.6f,\"soc\":%.1f",
-                     cfg->jolt_token, r.lat, r.lon, r.soc);
-    if (r.has_speed && r.speed >= 0 && r.speed <= 500) n += snprintf(body + n, sizeof body - n, ",\"speed_kmh\":%.1f", r.speed);
-    if (r.has_temp && r.temp >= -80 && r.temp <= 70) n += snprintf(body + n, sizeof body - n, ",\"outside_temp_c\":%.1f", r.temp);
-    n += snprintf(body + n, sizeof body - n, ",\"charges\":%s}", r.charging ? "true" : "false");
-    if (n <= 0 || n >= (int)sizeof body) return;
+    size_t n = jolt_body(body, sizeof body, cfg->jolt_token, &r);
+    if (!n) return;
     static char url[160];
     snprintf(url, sizeof url, "%s/api/live/report", cfg->jolt_url);
-    int st = http_do(url, true, body, (size_t)n, NULL, "application/json");
+    int st = http_do(url, true, body, n, NULL, "application/json");
     if (st == 200) last_report_ms = dev_ms();
     else if (st == 401) {
         /* a wrong token stays wrong; jolt throttles repeated attempts, so stop until the next start */
@@ -419,7 +420,7 @@ static void net_task(void *arg)
             done_gen = gen;
             next_upload = dev_ms() + cfg->upload_every_s * 1000LL;
         }
-        report_once();
+        if (!stopping) report_once();
         keepalive();
     }
     wifi_off();
@@ -451,7 +452,8 @@ void net_flush(int timeout_s)
     if (!task) return;
     uint32_t want = ++req_gen;
     xTaskNotifyGive(task);
-    for (int i = 0; i < timeout_s * 5 && (int32_t)(done_gen - want) < 0; i++) vTaskDelay(pdMS_TO_TICKS(200));
+    /* a restart the app asks for does not wait for the upload: what is not through stays */
+    for (int i = 0; i < timeout_s * 5 && (int32_t)(done_gen - want) < 0 && !ble_reboot_pending(); i++) vTaskDelay(pdMS_TO_TICKS(200));
 }
 
 void net_flush_road(void)
@@ -476,7 +478,9 @@ void net_stop(void)
     if (!task) return;
     stopping = true;
     xTaskNotifyGive(task);
-    for (int i = 0; i < 100 && task; i++) vTaskDelay(pdMS_TO_TICKS(100));
+    /* longer than what may still run: joining a network (about 40 s with a 5 GHz scan) or one HTTP exchange
+     * (15 s). The caller takes the card's power next. */
+    for (int i = 0; i < 600 && task; i++) vTaskDelay(pdMS_TO_TICKS(100));
 }
 
 void net_hold(bool hold)

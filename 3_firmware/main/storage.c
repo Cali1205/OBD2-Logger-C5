@@ -56,7 +56,7 @@ bool storage_mount(void)
     spi_bus_config_t bus = { .mosi_io_num = PIN_SD_MOSI, .miso_io_num = PIN_SD_MISO, .sclk_io_num = PIN_SD_CLK,
                              .quadwp_io_num = -1, .quadhd_io_num = -1, .max_transfer_sz = 4000 };
     esp_err_t be = spi_bus_initialize(SPI2_HOST, &bus, SDSPI_DEFAULT_DMA);
-    if (be != ESP_OK && be != ESP_ERR_INVALID_STATE) { gpio_set_level(PIN_SD_EN, 1); return false; }   /* INVALID_STATE: already set up */
+    if (be != ESP_OK && be != ESP_ERR_INVALID_STATE) { gpio_set_level(PIN_SD_EN, 1); nocard_init(); return false; }   /* INVALID_STATE: already set up */
     /* the board has pull-ups on DAT1/DAT2 only */
     gpio_set_pull_mode(PIN_SD_MISO, GPIO_PULLUP_ONLY);
     gpio_set_pull_mode(PIN_SD_MOSI, GPIO_PULLUP_ONLY);
@@ -182,7 +182,6 @@ bool storage_has_card(void) { return card != NULL; }
 #define RAM_BATCH 6000
 #define REC_MAX 3000                            /* a stored line; a full round is about 2 kB */
 #define NSYNC 24
-typedef struct { uint16_t epoch; int64_t dev, utc; } nsync_t;
 
 /* One sector of the flash buffer on its way out: every record is unpacked (the next may refer to its
  * values), the waiting ones go into the batch, and are marked once the batch is through. */
@@ -221,7 +220,7 @@ _Static_assert(sizeof mem.x <= sizeof mem.f + 4096 && sizeof mem.r <= sizeof mem
 #define nsyncs mem.x.clk.nsyncs
 static ring_t ram = { mem.r.lines, sizeof mem.r.lines, 0, 0 };
 static const esp_partition_t *buf_part, *ext_part;
-static uint32_t dict_id;
+static uint32_t dict_id, n_too_long;
 
 static void sync_load(void)
 {
@@ -233,35 +232,21 @@ static void sync_load(void)
     nvs_close(h);
 }
 
+static bool epoch_waiting(void *ctx, uint16_t epoch)
+{
+    /* in RAM only the lines of this power-on wait, and that one is never given up (flog is not there then) */
+    for (uint32_t s = 0; buf_part && s < flog.nsect; s++) if (flog.unsent[s] && flog.epoch[s] == epoch) return true;
+    return false;
+}
+
 static void sync_add(uint16_t epoch, int64_t dev, int64_t utc)
 {
-    if (nsyncs && syncs[nsyncs - 1].epoch == epoch && dev <= syncs[nsyncs - 1].dev) return;
-    if (nsyncs == NSYNC) {
-        /* the epoch with the most points gives up its second one: its first and newest stay */
-        size_t first = 0, most = 0, drop = 0;
-        for (size_t i = 0; i < nsyncs; i++) {
-            size_t c = 0;
-            for (size_t j = 0; j < nsyncs; j++) c += syncs[j].epoch == syncs[i].epoch;
-            if (c > most) { most = c; first = i; }
-        }
-        for (size_t j = first + 1; most > 1 && j < nsyncs; j++) if (syncs[j].epoch == syncs[first].epoch) { drop = j; break; }
-        memmove(syncs + drop, syncs + drop + 1, (nsyncs - drop - 1) * sizeof syncs[0]);
-        nsyncs--;
-    }
-    syncs[nsyncs++] = (nsync_t){ epoch, dev, utc };
+    if (!sync_list_add(syncs, &nsyncs, NSYNC, epoch, dev, utc, epoch_waiting, NULL)) return;
     nvs_handle_t h;
     if (nvs_open("logger", NVS_READWRITE, &h) != ESP_OK) return;
     nvs_set_blob(h, "sync", syncs, nsyncs * sizeof syncs[0]);
     nvs_commit(h);
     nvs_close(h);
-}
-
-static size_t sync_points(uint16_t epoch, sync_pt_t *p, size_t max)
-{
-    size_t n = 0;
-    for (size_t i = 0; i < nsyncs && n < max; i++)
-        if (syncs[i].epoch == epoch && (!n || syncs[i].dev > p[n - 1].dev_ms)) p[n++] = (sync_pt_t){ syncs[i].dev, syncs[i].utc };
-    return n;
 }
 
 /* ring offsets: first the sectors of "buf", then the slot's behind its marker sector */
@@ -350,7 +335,11 @@ const char *storage_release_ota_slot(void)
 
 static bool flash_put(const char *line)
 {
-    if (strlen(line) + 1 > sizeof mem.x.rec) return false;
+    size_t len = strlen(line);
+    if (len + 1 > sizeof mem.x.rec) {
+        ESP_LOGW(TAG, "line of %u bytes too long for the flash buffer, dropped (%u since the start)", (unsigned)len, (unsigned)++n_too_long);
+        return false;
+    }
     size_t n = pk_pack(&mem.x.wr, line, mem.x.rec, sizeof mem.x.rec);
     if (n && n > flog_room(&flog, cur_epoch)) {
         uint32_t dropped;
@@ -466,35 +455,32 @@ int storage_fill_pct(void)
     return card ? 0 : buf_part ? (int)flog_fill_pct(&flog) : ram.len ? 100 : 0;   /* RAM is lost with the sleep: out at once */
 }
 
+/* several tasks learn the time (server, car, app) while the upload reads: under the lock */
 void storage_add_sync(uint32_t epoch, int64_t dev, int64_t utc)
 {
-    if (!card) {
-        if (!mtx) return;
-        xSemaphoreTake(mtx, portMAX_DELAY);
-        sync_add(epoch & 0xFFF, dev, utc);
-        xSemaphoreGive(mtx);
-        return;
+    if (!mtx) return;
+    xSemaphoreTake(mtx, portMAX_DELAY);
+    FILE *f;
+    if (!card) sync_add(epoch & 0xFFF, dev, utc);
+    else if ((f = fopen(MNT "/SYNC.CSV", "a"))) {
+        fprintf(f, "%03X,%lld,%lld\n", (unsigned)(epoch & 0xFFF), (long long)dev, (long long)utc);
+        fclose(f);
     }
-    FILE *f = fopen(MNT "/SYNC.CSV", "a");
-    if (!f) return;
-    fprintf(f, "%03X,%lld,%lld\n", (unsigned)(epoch & 0xFFF), (long long)dev, (long long)utc);
-    fclose(f);
+    xSemaphoreGive(mtx);
 }
 
 /* the sync points of one epoch, oldest first; if there are too many, the first and the newest stay */
 static size_t load_sync(uint32_t epoch, sync_pt_t *p, size_t max)
 {
+    size_t n = 0;
+    xSemaphoreTake(mtx, portMAX_DELAY);
     FILE *f = fopen(MNT "/SYNC.CSV", "r");
-    if (!f) return 0;
-    char line[64]; size_t n = 0;
-    while (fgets(line, sizeof line, f)) {
-        unsigned e; long long d, u;
-        if (sscanf(line, "%x,%lld,%lld", &e, &d, &u) != 3 || e != epoch) continue;
-        if (n && d <= p[n - 1].dev_ms) continue;          /* keeps the list strictly ascending */
-        if (n == max) { memmove(p + 1, p + 2, (max - 2) * sizeof *p); n--; }
-        p[n].dev_ms = d; p[n].utc_ms = u; n++;
+    if (f) {
+        char line[64];
+        while (fgets(line, sizeof line, f)) n = sync_pt_line(p, n, max, epoch, line);
+        fclose(f);
     }
-    fclose(f);
+    xSemaphoreGive(mtx);
     return n;
 }
 
@@ -515,7 +501,7 @@ static bool ram_upload(const char *vtag, post_fn post, void *ctx)
     for (;;) {
         xSemaphoreTake(mtx, portMAX_DELAY);
         bool empty = ram.len == 0;
-        size_t np = sync_points(cur_epoch, pts, NSYNC);
+        size_t np = sync_list_points(syncs, nsyncs, cur_epoch, pts, NSYNC);
         uint64_t base = ram.gone;
         size_t used = 0, bl = 0;
         while (np && used < ram.len) {
@@ -573,7 +559,7 @@ static bool flash_upload(const char *vtag, post_fn post, void *ctx)
         uint32_t seq = s >= 0 ? flog.seq[s] : 0;
         uint16_t epoch = s >= 0 ? flog.epoch[s] : 0;
         bool read = s >= 0 && flog.read(flog.ctx, (uint32_t)s * FLOG_SECT, mem.x.sector, FLOG_SECT);
-        size_t np = s >= 0 ? sync_points(epoch, pts, NSYNC) : 0;
+        size_t np = s >= 0 ? sync_list_points(syncs, nsyncs, epoch, pts, NSYNC) : 0;
         xSemaphoreGive(mtx);
         if (s < 0) return true;
         if (!read) return false;
@@ -625,7 +611,7 @@ bool storage_upload(const cfg_t *c, post_fn post, void *ctx)
         FILE *f = fopen(path, "r");
         if (!f) continue;
         if (!strcasecmp(cur_name, names[i]) && cur_off > 0) fseek(f, cur_off, SEEK_SET);
-        size_t bl = 0; bool eof = false;
+        size_t bl = 0; bool eof = false, unreadable = false;
         while (!eof) {
             if (!fgets(line, sizeof mem.f.line, f)) eof = true;
             else {
@@ -636,6 +622,7 @@ bool storage_upload(const cfg_t *c, post_fn post, void *ctx)
                     bl += line_to_lp(line, vtag, pts, np, batch + bl, sizeof mem.f.batch - bl);
                 }
             }
+            if (ferror(f)) unreadable = eof = true;       /* not the end of the file: what was read goes out, the file stays */
             if (bl >= BATCH_BYTES || (eof && bl)) {
                 if (!post(batch, bl, ctx)) { fclose(f); return false; }
                 bl = 0;
@@ -645,7 +632,10 @@ bool storage_upload(const cfg_t *c, post_fn post, void *ctx)
             }
         }
         fclose(f);
-        if (c->keep_files) rename_ext(names[i], "DON"); else unlink(path);
+        if (unreadable) {
+            ESP_LOGE(TAG, "%s: read error - set aside as .BAD", names[i]);
+            rename_ext(names[i], "BAD");       /* kept for a PC, and the files behind it still go out */
+        } else if (c->keep_files) rename_ext(names[i], "DON"); else unlink(path);
         unlink(MNT "/CURSOR.TXT");
         cur_name[0] = 0;
     }

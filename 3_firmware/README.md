@@ -14,7 +14,12 @@ is listed under "Test status".
 
 ```
 components/core/        hardware-independent, tested on the PC
-  core.c                ISO-TP, UDS checks, decoding, time mapping, trips/charging sessions, configuration
+  core.h                the declarations, grouped by file
+  isotp.c, decode.c     ISO-TP and UDS checks, answers to numbers
+  round.c, session.c    a read round's values; trips, charging sessions, stored line to line protocol
+  cfg.c                 configuration (CONFIG.TXT)
+  text.c, syncs.c       line protocol fields, dates, time mapping, RAM ring; clock references
+  status_json.c, kept.c, jolt.c   what goes to the app and to jolt
   profile_meb.c         GENERATED from jolt/frontend/platforms/meb.js (90 requests, 7 ECUs, with GPS)
   geoid.c               GENERATED EGM96 sea level above the GPS ellipsoid, 2° grid (for the car's altitude)
 main/
@@ -224,7 +229,7 @@ The logger has no real-time clock and usually no network in the car. Every line 
 own clock (OCU `17FC00BA`, `22 22 B3`, UTC to the second) every 10 minutes and stores it the same way. On upload, times are converted linearly between
 two such points, which compensates the drift of the internal oscillator. Accuracy: about ±1 s at the
 reference points. Data from a power phase without any server contact, app connection or car clock cannot be dated and is put aside as
-`.ORP`.
+`.ORP`. A file the card cannot read to its end is set aside as `.BAD`.
 
 ## App and Bluetooth
 
@@ -237,12 +242,13 @@ it does not fall asleep (at most 10 minutes after switching the car off). The LE
 - **Configuration:** the app reads all keys with type and range, changes single values and has the
   logger rewrite `CONFIG.TXT`: comments and order stay, the old version is kept next to it as
   `CONFIG.BAK`. Takes effect after a restart. Passwords and tokens never leave the logger.
-- **Security:** commands only over an encrypted connection paired with a PIN (LE Secure Connections).
+- **Security:** commands, values and every other message only over an encrypted connection paired with a PIN
+  (LE Secure Connections).
   New iPhones can only pair during the first 5 minutes after plugging in and in bench mode. **Change the
   default `ble_pin=123456`.**
 - **Update:** the app sends `build-logger/obd2logger.bin`. The logger checks length, SHA-256 and that it is a
   logger firmware, writes it to the free app slot and boots from it after the restart. If the new
-  version does not reach `app_main`, the bootloader starts the old one again.
+  version does not get as far as having Bluetooth up, the bootloader starts the old one again.
 
 `ble=0` in `CONFIG.TXT` turns Bluetooth off completely.
 
@@ -298,6 +304,7 @@ starts when more than 1 A flows into the battery for two rounds while standing s
   `04 62 02 8C B4` confirmed on the car → 72.0 % gross / 73.4 % displayed.
 - Time mapping, `Date` parser, line protocol output, trip/charge detection with start, destination and charging location
   in a simulated sequence (drive → traffic light → charge → park). `make -C test/host JOLT=<path to jolt>`
+  runs these, the Car2X decoder tests and the sniffer page's test.
 - GPS decoding like jolt's `gpsDms`: north/south/east/west, no fix (empty or 0/0), minutes ≥ 60. Altitude from a
   recorded answer of the car, geoid table at its edges, no altitude (0 or answer too short).
 - Configuration: range checks, values too long, control characters, secrets masked, and rewriting `CONFIG.TXT`
@@ -308,7 +315,7 @@ starts when more than 1 A flows into the battery for two rounds while standing s
 - On the mock-up: boot without a card, 0 V detection, transceiver detection, pairing with PIN, saving settings to
   NVS across a restart, update over Bluetooth with confirmation of the new version.
 - In the car, with the mock-up on USB: polling, GPS, trips, uploads over WiFi, Car2X, the iPhone app. `current_a` is negative
-  when driving and positive when recuperating, as charge detection (`CHARGE_A` in `core.c`) assumes.
+  when driving and positive when recuperating, as charge detection (`CHARGE_A` in `session.c`) assumes.
 
 **Not checked – watch out with the carrier board**
 

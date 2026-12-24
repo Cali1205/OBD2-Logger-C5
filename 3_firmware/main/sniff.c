@@ -103,7 +103,7 @@ static void add_note(const char *txt)
 static void rx_task(void *arg)
 {
     QueueHandle_t q = arg;
-    can_frame_t f; char line[48];
+    can_frame_t f; char line[64];
     int64_t flushed = 0; int busy = -1;
     for (;;) {
         bool got = xQueueReceive(q, &f, pdMS_TO_TICKS(200)) == pdTRUE;

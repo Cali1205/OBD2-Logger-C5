@@ -3,7 +3,7 @@
  * "ota begin <size> <sha256>" opens the other app slot, the image then arrives as raw bytes on the OTA
  * characteristic. The phone keeps at most OTA_WINDOW bytes beyond the last "ota at <n>" in flight, so the
  * stream buffer here never overflows while the flash is being written. The new image boots once; it stays
- * only if it gets as far as app_main (ota_confirm), otherwise the bootloader goes back to the old one. */
+ * only if it gets as far as having Bluetooth up (ota_confirm), otherwise the bootloader goes back to the old one. */
 #include <stdio.h>
 #include <string.h>
 #include "esp_app_desc.h"
