@@ -420,5 +420,76 @@ check(hz.stations.values.first?.denmCause != nil, "back")
 hz.feed(Data(), now: now.addingTimeInterval(40))
 check(hz.stations.values.first?.denmCause == nil, "lapsed")
 
+// what the daily screens say
+let t = Date(timeIntervalSince1970: 1_800_000_000)
+func ago(_ s: Double) -> String { CarSummary.age(t.addingTimeInterval(-s), now: t) }
+check([ago(3), ago(40), ago(720), ago(10800), CarSummary.age(nil, now: t)] == ["now", "40 s ago", "12 min ago", "3 h ago", "never"], "ages")
+check(ago(200_000).contains("ago") == false, "older than a day: the date")
+func power(_ kw: Double?, charge: Int? = -1, speed: Double? = 50) -> String { CarSummary.powerLine(kw: kw, chargeS: charge, speed: speed)?.text ?? "" }
+check(power(-18.3).hasPrefix("Using ") && power(25).hasPrefix("Regenerating ") && power(11, charge: 60).hasPrefix("Charging ")
+      && power(11, speed: nil).hasPrefix("Charging ") && power(11, speed: 0).hasPrefix("Charging ") && power(0.1) == "" && power(nil) == "", "power in words")
+check(CarSummary.isCharging(powerKw: nil, chargeS: 0, speed: nil) && !CarSummary.isCharging(powerKw: -2, chargeS: -1, speed: 0)
+      && !CarSummary.isCharging(powerKw: 25, chargeS: nil, speed: 80), "charging or not")
+check(CarSummary.chargeTime(minutes: 80, now: t)?.hasPrefix("about 1 h 20 min, at ") == true && CarSummary.chargeTime(minutes: 120, now: t)?.hasPrefix("about 2 h, at ") == true
+      && CarSummary.chargeTime(minutes: 0, now: t) == nil && CarSummary.chargeTime(minutes: nil, now: t) == nil, "charge time")
+check(CarSummary.spreadMillivolts(max: 3.912, min: 3.9) == 12 && CarSummary.spreadMillivolts(max: 3.9, min: nil) == nil, "cell spread")
+check(CarSummary.batteryLine(tempMin: 21, tempMax: 24, cellMax: 3.912, cellMin: 3.9) == "21 to 24 °C · cell spread 12 mV"
+      && CarSummary.batteryLine(tempMin: nil, tempMax: nil, cellMax: nil, cellMin: nil) == nil, "battery line")
+func note(_ json: String, ready: Bool = true) -> CarSummary.SessionNote? {
+    guard case .status(let s) = LoggerMessage.parse("status {\"vbat\":14,\"pending\":false,\"wifi\":\"\",\"upload_s\":-1,\"uptime_s\":1,\"rounds\":1,\"fw\":\"1\",\"heap\":1,\"pairing\":false,\"vehicle\":\"v\"," + json + "}") else { return nil }
+    return CarSummary.session(ready: ready, status: s, statusAt: t)
+}
+check(note(#""state":"active","trip_s":60,"charge_s":-1"#)?.text.hasPrefix("Trip being recorded since ") == true, "trip line")
+check(note(#""state":"active","trip_s":-1,"charge_s":60"#)?.text.hasPrefix("Charge being recorded since ") == true, "charge line")
+check(note(#""state":"sleep""#)?.tone == .parked && note(#""state":"bench""#) == nil && note(#""state":"active""#, ready: false)?.text.hasPrefix("Not connected") == true, "no session")
+let sections = CarSummary.sections(Summary.newestFirst(kept2), calendar: utc)
+check(sections.map(\.items.count) == [1, 2, 1] && sections[1].month == Date(timeIntervalSince1970: jan) && sections[2].month == nil, "month sections, undated last")
+check(CarSummary.missText(MissReason(cause: .noAnswer)) == "No answer" && CarSummary.missText(MissReason(cause: .refused, dropped: true)).hasSuffix("until the logger restarts"), "miss reasons")
+
+// fault codes: the codes themselves, the logger's lines, and where a scan stands
+let p0 = FaultCode("0A1F00", status: "09")
+check(p0?.text == "P0A1F-00" && p0?.activeNow == true && p0?.confirmed == true && p0?.pending == false && p0?.warningLamp == false, "fault code \(p0?.text ?? "")")
+check(FaultCode("512345", status: "84")?.text == "C1123-45" && FaultCode("A00001", status: "00")?.text == "B2000-01" && FaultCode("F3ffAB", status: "00")?.text == "U33FF-AB", "letters and digits")
+check(FaultCode("512345", status: "84")?.statusText == "sporadic, not active now, pending, warning lamp" && p0?.statusText == "active now, confirmed", "status words")
+check(FaultCode("12345", status: "00") == nil && FaultCode("+12345", status: "00") == nil && FaultCode("123456", status: "1") == nil, "broken codes refused")
+check(LoggerMessage.parse("dtc BMS 2") == .faultUnit(FaultUnit(ecu: "BMS", answer: .stored(2))) && LoggerMessage.parse("dtc GW none") == .faultUnit(FaultUnit(ecu: "GW", answer: .silent))
+      && LoggerMessage.parse("dtc GW refused") == .faultUnit(FaultUnit(ecu: "GW", answer: .refused)) && LoggerMessage.parse("dtc-code BMS 0A1F00 09") == .faultCode(ecu: "BMS", p0!)
+      && LoggerMessage.parse("dtc-end 2 1") == .faultsEnd && LoggerMessage.parse("dtc BMS x") == .unknown("dtc BMS x"), "dtc lines")
+let scanner = LoggerSession(sniffer: sn, summaryFile: sums, snapshotFile: snap)
+_ = scanner.apply("dtc BMS 1", now: t0)
+check(scanner.faultScan == .idle && scanner.faultUnits.isEmpty, "answers nobody asked for")
+scanner.beginFaultScan()
+for l in ["ok dtc start", "dtc BMS 2", "dtc-code BMS 512345 08", "dtc-code BMS 0A1F00 09", "dtc GW none", "dtc-end 2 1"] { _ = scanner.apply(l, now: t0) }
+check(scanner.faultScan == .done(t0) && scanner.faultUnits.map(\.ecu) == ["BMS", "GW"] && scanner.faultUnits[0].codes.map(\.text) == ["P0A1F-00", "C1123-45"]
+      && scanner.faultUnits[0].note == nil && scanner.faultUnits[1].note == "No answer", "scan done, active first")
+let report = FaultUnit.report(scanner.faultUnits, at: t0)
+check(report.contains("BMS\n  P0A1F-00  active now, confirmed") && report.contains("GW\n  No answer"), "report: \(report)")
+scanner.beginFaultScan()
+_ = scanner.apply("err dtc car not reachable", now: t0)
+check(scanner.faultScan == .failed("car not reachable") && scanner.faultUnits.isEmpty && scanner.replies.isEmpty, "scan refused")
+scanner.beginFaultScan()
+_ = scanner.apply("err unknown command", now: t0)
+if case .failed(let why) = scanner.faultScan { check(why.contains("needs a logger update"), why) } else { check(false, "old firmware") }
+scanner.beginFaultScan()
+_ = scanner.apply("dtc BMS 3", now: t0)
+scanner.disconnected(now: t0)
+check(scanner.faultScan == .failed("Connection lost while reading") && scanner.faultUnits.first?.note == "0 of 3 codes arrived", "scan lost with the connection")
+scanner.forget()
+check(scanner.faultScan == .idle && scanner.faultUnits.isEmpty, "forget clears the codes")
+
+// the logger's newer status keys, all optional
+if case .status(let s) = LoggerMessage.parse(String(st.dropLast()) + #","buf_pct":40,"lost":3,"upload_err":"no route","reset":"brownout"}"#) {
+    check(s.buf_pct == 40 && s.lost == 3 && s.upload_err == "no route" && s.reset == "brownout", "newer status keys")
+} else { check(false, "newer status parsed") }
+
+// which firmware is newer
+func rel(_ a: String?, _ b: String) -> FirmwareImage.Relation { FirmwareImage.relation(installed: a, offered: b) }
+check(rel("1.2.0+abc", "1.2.0+abc") == .same && rel("1.2.0+abc", "1.10.0+def") == .newer && rel("1.3.0+abc", "1.2.9+def") == .older
+      && rel("1.2.0+abc", "1.2.0+def") == .otherBuild && rel(nil, "1.2.0") == .unknown && rel("mock", "1.2.0") == .newer, "firmware versions")
+
+// the settings page shows every group it knows of
+check(ConfigCatalog.labels.values.allSatisfy { (ConfigCatalog.mainSections + ConfigCatalog.advancedSections).contains($0.section) }
+      && ConfigCatalog.advancedSections.contains(ConfigCatalog.label("new_key").section), "every setting has a page")
+
 print("\(checks) checks, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

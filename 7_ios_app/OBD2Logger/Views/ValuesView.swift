@@ -1,77 +1,64 @@
 import Charts
 import SwiftUI
 
-/// Every value received in the last 30 minutes with its age, grouped by control unit, searchable.
+/// Every value the app knows, with its age, grouped by control unit, searchable.
 /// Rows stay put: a value the logger reads only every few rounds keeps its last reading.
 struct ValuesView: View {
     @Environment(LoggerLink.self) private var link
     @State private var query = ""
 
     var body: some View {
+        let groups = self.groups
+        let missing = self.missing
         NavigationStack {
             List {
-                ConnectionBanner().listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                ConnectionBanner().bannerRow()
                 ForEach(groups, id: \.0) { entry in
                     Section(groupTitle(entry.0)) {
-                        ForEach(entry.1, id: \.name) { row in
-                            NavigationLink {
-                                SignalDetail(name: row.name)
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading) {
-                                        Text(Signals.info(row.name).title)
-                                        Text(row.name).font(.caption2).foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    VStack(alignment: .trailing) {
-                                        Text(Format.signal(row.name, row.value)).monospacedDigit()
-                                        Text(row.at, style: .relative).font(.caption2).monospacedDigit().foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                        }
+                        ForEach(entry.1, id: \.self) { SignalRow(name: $0) }
                     }
                 }
                 if !missing.isEmpty {
-                    Section {
+                    Section("Not answered") {
                         ForEach(missing, id: \.key) { m in
-                            LabeledContent {
-                                Text(m.value.text)
+                            NavigationLink {
+                                SignalDetail(name: m.key)
                             } label: {
-                                Text(Signals.info(m.key).title)
-                                Text(m.key).font(.caption2).foregroundStyle(.secondary)
+                                VStack(alignment: .leading) {
+                                    Text(Signals.info(m.key).title)
+                                    Text(CarSummary.missText(m.value)).font(.caption).foregroundStyle(.secondary)
+                                }
                             }
                         }
-                    } header: {
-                        Text("Not answered")
-                    } footer: {
-                        Text("none: no answer in time · refused: the control unit does not know this value · dropped: left out after three misses until the logger restarts")
                     }
                 }
             }
             .searchable(text: $query, prompt: "Search values")
             .navigationTitle("All values")
             .overlay {
-                if link.session.signals.isEmpty { ContentUnavailableView("No values yet", systemImage: "car", description: Text("They arrive about every 5 seconds while the car is on.")) }
+                if groups.isEmpty && missing.isEmpty {
+                    if query.isEmpty {
+                        ContentUnavailableView("No values yet", systemImage: "car", description: Text("They arrive about every 5 seconds while the car is on."))
+                    } else {
+                        ContentUnavailableView.search(text: query)
+                    }
+                }
             }
         }
     }
 
-    private var missing: [(key: String, value: MissReason)] {
-        link.session.missing.filter { query.isEmpty || $0.key.localizedCaseInsensitiveContains(query) || Signals.info($0.key).title.localizedCaseInsensitiveContains(query) }
-            .sorted { $0.key < $1.key }
+    private func matches(_ name: String) -> Bool {
+        query.isEmpty || name.localizedCaseInsensitiveContains(query) || Signals.info(name).title.localizedCaseInsensitiveContains(query)
     }
 
-    private var groups: [(String, [(name: String, value: Double, at: Date)])] {
-        let signals = link.session.signals
-        let fields: [(name: String, value: Double, at: Date)] = signals.names.compactMap { name in
-            signals[name].flatMap { v in signals.date(of: name).map { (name: name, value: v, at: $0) } }
-        }.filter { f in
-            query.isEmpty || f.name.localizedCaseInsensitiveContains(query) || Signals.info(f.name).title.localizedCaseInsensitiveContains(query)
-        }
-        let byGroup = Dictionary(grouping: fields) { Signals.info($0.name).group }
+    private var missing: [(key: String, value: MissReason)] {
+        link.session.missing.filter { matches($0.key) }.sorted { $0.key < $1.key }
+    }
+
+    private var groups: [(String, [String])] {
+        let byGroup = Dictionary(grouping: link.session.signals.names.filter(matches)) { Signals.info($0).group }
         return byGroup.keys.sorted().map { g in
-            (g, byGroup[g]!.sorted { (Signals.info($0.name).title, $0.name) < (Signals.info($1.name).title, $1.name) })
+            (g, byGroup[g]!.sorted { (Signals.info($0).title, $0) < (Signals.info($1).title, $1) })
         }
     }
 
@@ -82,7 +69,7 @@ struct ValuesView: View {
         case "CLIMATE": return "Climate"
         case "CHARGER": return "Charger"
         case "AKKU11": return "12 V system"
-        case "DCDC": return "DC/DC-Wandler"
+        case "DCDC": return "DC/DC converter"
         case "OCU": return "Telematics / GPS"
         case "LOGGER": return "Computed in the logger"
         case "": return "Other"
@@ -98,16 +85,19 @@ struct SignalDetail: View {
 
     var body: some View {
         let s = Signals.info(name)
-        let points = link.session.signals.history(name, now: Date())
+        let now = Clock.shared.now
+        let points = link.session.signals.history(name, now: now)
         List {
             Section {
                 Text(Format.signal(name, link.session.signals[name]))
                     .font(.largeTitle.weight(.semibold)).monospacedDigit()
-                if let at = link.session.signals.date(of: name) { Text(at, style: .relative).font(.caption).foregroundStyle(.secondary) }
+                    .foregroundStyle(link.session.signals.isStale(name, now: now) ? Color.secondary : Color.primary)
+                if let at = link.session.signals.date(of: name) { AgeText(at).font(.caption).foregroundStyle(.secondary) }
+                if let why = link.session.missing[name] { Text(CarSummary.missText(why)).font(.caption).foregroundStyle(.secondary) }
             }
             Section("Last 30 minutes") {
                 if points.count < 2 {
-                    Text("Collecting values …").foregroundStyle(.secondary)
+                    Text("Not enough values for a chart yet.").foregroundStyle(.secondary)
                 } else {
                     Chart(points) { p in
                         LineMark(x: .value("Time", p.date), y: .value(s.unit, p.value), series: .value("Segment", p.segment))
@@ -123,7 +113,7 @@ struct SignalDetail: View {
             }
             Section {
                 LabeledContent("Name", value: name)
-                if !s.group.isEmpty { LabeledContent("ECU", value: s.group) }
+                if !s.group.isEmpty { LabeledContent("Control unit", value: s.group) }
             }
         }
         .navigationTitle(s.title)

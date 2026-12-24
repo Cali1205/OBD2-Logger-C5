@@ -1,27 +1,80 @@
-import MapKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Trips and charges the logger closed, kept in the app. The logger hands over the last eight on every connect.
 struct TripsView: View {
+    private enum Filter: String, CaseIterable {
+        case all = "All", trips = "Trips", charging = "Charging"
+
+        func shows(_ kind: Summary.Kind) -> Bool { self == .all || (self == .trips) == (kind == .trip) }
+    }
+
     @Environment(LoggerLink.self) private var link
+    @State private var filter = Filter.all
+    @AppStorage("price_per_kwh") private var price = 0.0
 
     var body: some View {
+        let summaries = link.session.summaries
         NavigationStack {
-            List(link.session.summaries) { s in
-                NavigationLink { SummaryDetail(summary: s) } label: { SummaryRow(summary: s) }
+            List {
+                ConnectionBanner().bannerRow()
+                if !summaries.isEmpty {
+                    Picker("Show", selection: $filter) {
+                        ForEach(Filter.allCases, id: \.self) { Text($0.rawValue) }
+                    }
+                    .pickerStyle(.segmented)
+                    totals(summaries)
+                    list(summaries.filter { filter.shows($0.kind) })
+                }
             }
             .navigationTitle("Trips & charging")
+            .toolbar {
+                if !summaries.isEmpty {
+                    ShareLink(item: CsvExport(summaries: summaries), preview: SharePreview("Trips and charging (CSV)")) {
+                        Label("Export CSV", systemImage: "square.and.arrow.up")
+                    }
+                }
+            }
             .overlay {
-                if link.session.summaries.isEmpty {
-                    ContentUnavailableView("Nothing finished yet", systemImage: "road.lanes",
-                                           description: Text("A trip ends after 5 minutes of standstill, a charging session 2 minutes after the charging current stops. The logger keeps the last eight and hands them over when the app connects."))
+                if summaries.isEmpty {
+                    ContentUnavailableView("Nothing finished yet", systemImage: "road.lanes", description: Text(emptyText))
                 }
             }
         }
     }
+
+    private func totals(_ summaries: [Summary]) -> some View {
+        let month = TripStats.months(summaries, calendar: .current)
+            .first { Calendar.current.isDate($0.start, equalTo: Date(), toGranularity: .month) }
+        return Section("This month") {
+            TotalsRows(stats: month?.stats ?? TripStats([]), price: price,
+                       trips: filter.shows(.trip), charging: filter.shows(.charge))
+            NavigationLink("Months") { MonthsView() }
+        }
+    }
+
+    @ViewBuilder
+    private func list(_ shown: [Summary]) -> some View {
+        if shown.isEmpty {
+            Text(filter == .trips ? "No trips yet" : "No charging sessions yet").foregroundStyle(.secondary)
+        }
+        ForEach(CarSummary.sections(shown, calendar: .current), id: \.month) { section in
+            Section(section.month.map { $0.formatted(.dateTime.month(.wide).year()) } ?? "Date unknown") {
+                ForEach(section.items) { s in
+                    NavigationLink { TripDetailView(summary: s) } label: { SummaryRow(summary: s) }
+                }
+            }
+        }
+    }
+
+    private var emptyText: String {
+        let gap = link.session.config.first { $0.meta.key == "trip_gap_s" }.flatMap { Int($0.value) }
+        let standstill = gap.map { Format.duration($0) } ?? "a few minutes"
+        return "A trip ends after \(standstill) of standstill, a charging session shortly after charging stops. The logger keeps the last eight and hands them over when the app connects."
+    }
 }
 
-struct SummaryRow: View {
+private struct SummaryRow: View {
     let summary: Summary
 
     var body: some View {
@@ -29,67 +82,37 @@ struct SummaryRow: View {
         HStack(spacing: 12) {
             Image(systemName: summary.kind == .trip ? "car.fill" : "bolt.car.fill")
                 .foregroundStyle(summary.kind == .trip ? Color.blue : Color.green)
-                .frame(width: 28)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(summary.kind == .trip ? "Trip" : (r["dc"] == 1 ? "Fast charging (DC)" : "Charging (AC)")).font(.headline)
-                Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                Text(summary.started?.formatted(date: .abbreviated, time: .shortened) ?? "Date unknown")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text(details).font(.subheadline).foregroundStyle(.secondary)
             }
-            Spacer()
-            Text(summary.ended?.formatted(date: .abbreviated, time: .shortened) ?? "date unknown").font(.caption).foregroundStyle(.secondary)
         }
     }
 
-    private var subtitle: String {
+    private var details: String {
         let r = summary.reading
         var parts: [String] = []
         if let d = r["duration_s"] { parts.append(Format.duration(Int(d))) }
         if summary.kind == .trip, let km = r["distance_km"] { parts.append("\(Format.value(km, decimals: 1)) km") }
         if let e = r["energy_kwh"] { parts.append("\(Format.value(e, decimals: 1)) kWh") }
+        if summary.kind == .trip, let c = r["kwh_per_100km"] { parts.append("\(Format.value(c, decimals: 1)) kWh/100 km") }
         if let a = r["soc_start"], let b = r["soc_end"] { parts.append("\(Int(a.rounded())) → \(Int(b.rounded())) %") }
         return parts.joined(separator: " · ")
     }
 }
 
-struct SummaryDetail: View {
-    let summary: Summary
+/// The CSV file is written when it is shared, not before.
+private struct CsvExport: Transferable {
+    let summaries: [Summary]
 
-    var body: some View {
-        let r = summary.reading
-        List {
-            if let map = mapPoints {
-                Map(initialPosition: .automatic) {
-                    ForEach(map, id: \.0) { p in Marker(p.0, coordinate: p.1) }
-                }
-                .frame(height: 220)
-                .listRowInsets(EdgeInsets())
-            }
-            Section {
-                ForEach(r.fields, id: \.name) { f in
-                    LabeledContent(label(f.name), value: Format.value(f.value, decimals: f.name.hasPrefix("lat") || f.name.hasPrefix("lon") ? 6 : 2))
-                }
-            }
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .commaSeparatedText) { export in
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("trips.csv")
+            try Data(TripStats.csv(export.summaries).utf8).write(to: url, options: .atomic)
+            return SentTransferredFile(url)
         }
-        .navigationTitle(summary.kind == .trip ? "Trip" : "Charging session")
-    }
-
-    private var mapPoints: [(String, CLLocationCoordinate2D)]? {
-        let r = summary.reading
-        if summary.kind == .trip, let a = r["lat_start"], let b = r["lon_start"], let c = r["lat_end"], let d = r["lon_end"] {
-            return [("Start", .init(latitude: a, longitude: b)), ("Destination", .init(latitude: c, longitude: d))]
-        }
-        if let a = r["lat"], let b = r["lon"] { return [("Charging location", .init(latitude: a, longitude: b))] }
-        return nil
-    }
-
-    private func label(_ n: String) -> String {
-        [
-            "duration_s": "Duration (s)", "soc_start": "State of charge start (%)", "soc_end": "State of charge end (%)",
-            "odo_start": "Odometer start", "odo_end": "Odometer end", "distance_km": "Distance (km)",
-            "energy_kwh": "Energy (kWh)", "recup_kwh": "Recuperated (kWh)", "kwh_per_100km": "Consumption (kWh/100 km)",
-            "speed_max_kmh": "Top speed (km/h)", "outside_temp_c": "Outside temperature (°C)",
-            "power_max_kw": "Power max. (kW)", "power_avg_kw": "Power average (kW)", "dc": "DC (1 = yes)",
-            "lat_start": "Start latitude", "lon_start": "Start longitude", "lat_end": "Destination latitude", "lon_end": "Destination longitude",
-            "lat": "Latitude", "lon": "Longitude",
-        ][n] ?? n
     }
 }

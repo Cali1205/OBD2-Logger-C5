@@ -24,6 +24,8 @@ final class LoggerSession {
     private(set) var networks: [WifiNetwork] = []         // what the logger saw on its last WiFi search, strongest first
     private(set) var searchingWifi = false
     private(set) var ota = OtaState.idle
+    private(set) var faultScan = FaultScan.idle
+    private(set) var faultUnits: [FaultUnit] = []         // in the order the logger asked them
     private(set) var log: [String] = []
 
     @ObservationIgnored private let sniffer: Sniffer
@@ -100,6 +102,14 @@ final class LoggerSession {
             networks.sort { $0.rssi > $1.rssi }
         case .wifiEnd:
             searchingWifi = false
+        case .faultUnit(let u):
+            if faultScan == .running { faultUnits.append(u) }
+        case .faultCode(let ecu, let code):
+            guard faultScan == .running, let i = faultUnits.firstIndex(where: { $0.ecu == ecu }) else { break }
+            faultUnits[i].codes.append(code)
+            faultUnits[i].codes.sort(by: FaultCode.before)
+        case .faultsEnd:
+            if faultScan == .running { faultScan = .done(now) }
         case .miss(let m):
             missing.merge(m) { $1 }
         case .meta(let m):
@@ -133,6 +143,10 @@ final class LoggerSession {
                 if ota.busy && text != "ota cancelled" { endUpdate(.failed(String(text.dropFirst(4)))) }
             } else if text.hasPrefix("sniff") {
                 sniffer.end(reason: String(text.dropFirst(6)))
+            } else if text == "unknown command" && faultScan == .running {
+                faultScan = .failed("The logger's firmware cannot read fault codes yet. It needs a logger update.")
+            } else if text.hasPrefix("dtc ") {
+                if faultScan == .running { faultScan = .failed(String(text.dropFirst(4))) }
             } else if text == "unknown command" && (searchingWifi || awaitingTime) {
                 searchingWifi = false             // firmware without the WiFi search or the clock
                 awaitingTime = false
@@ -177,6 +191,7 @@ final class LoggerSession {
         helloAt = nil; uptime = nil; awaitingTime = false
         configLoading = false; pendingMeta = [:]; incoming = []
         searchingWifi = false
+        if faultScan == .running { faultScan = .failed("Connection lost while reading") }
         if ota.busy { endUpdate(.failed("Connection lost during the update")) }
         if savePending {
             savePending = false
@@ -192,6 +207,7 @@ final class LoggerSession {
         deviceName = nil; firmware = nil; status = nil; statusAt = nil
         signals = SignalStore(); missing = [:]; config = []; replies = []; networks = []
         ota = .idle
+        faultScan = .idle; faultUnits = []
         stopSniffPending = false
         sniffer.end(reason: nil)
         try? FileManager.default.removeItem(at: snapshotFile)
@@ -200,6 +216,8 @@ final class LoggerSession {
     // MARK: what the app asked for
 
     func beginWifiSearch() { networks = []; searchingWifi = true }
+
+    func beginFaultScan() { faultScan = .running; faultUnits = [] }
 
     func beginConfigLoad() {
         configLoading = true

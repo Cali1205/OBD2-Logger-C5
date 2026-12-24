@@ -41,14 +41,9 @@ struct Station: Identifiable {
 
     var title: String {
         if let c = denmCause { return "\(c.label) \(c.sublabel)".trimmingCharacters(in: .whitespaces) }
-        switch spatPhase {
-        case .red?: return "Traffic light: red"
-        case .yellow?: return "Traffic light: yellow"
-        case .green?: return "Traffic light: green"
-        default: break
-        }
+        if spatPhase != nil { return "Traffic light nearby" }   // one signal group of several: no colour here
         if stationType == 15, msgType == .cam { return "RSU" }
-        if let v = speedMps, msgType == .cam { return String(format: "%.0f km/h", v * 3.6) }
+        if let v = speedMps, msgType == .cam { return "\(Int((v * 3.6).rounded())) km/h" }
         return msgType.label
     }
 }

@@ -41,6 +41,10 @@ struct LoggerStatus: Codable, Equatable {
     var charge_s: Int?        // the same for a charge
     var wifi_err: String?     // why the last WiFi attempt failed, "" after a success
     var store: String?        // where rounds wait for the upload: "card", "flash" (packed, survives power loss), "ram" (minutes)
+    var buf_pct: Int?         // how full the flash buffer is with waiting data, -1: there is a card
+    var lost: Int?            // stored lines lost since the start because the buffer or card was full
+    var upload_err: String?   // why the last upload failed, "" after a success
+    var reset: String?        // why the logger last started
 }
 
 /// A trip or a charge the logger closed.
@@ -148,6 +152,9 @@ enum LoggerMessage: Equatable {
     case sniffOff(String)        // sniffing ended without the app asking; the reason
     case wifi(WifiNetwork)
     case wifiEnd
+    case faultUnit(FaultUnit)
+    case faultCode(ecu: String, FaultCode)
+    case faultsEnd
     case unknown(String)
 
     static func parse(_ line: String) -> LoggerMessage {
@@ -192,6 +199,17 @@ enum LoggerMessage: Equatable {
             guard p.count == 4, let rssi = Int(p[0]), let ch = Int(p[1]) else { return .unknown(line) }
             return .wifi(WifiNetwork(ssid: p[3], rssi: rssi, channel: ch, security: p[2]))
         case "wifi-end": return .wifiEnd
+        case "dtc":
+            let (ecu, arg) = split(rest)
+            if arg == "none" { return .faultUnit(FaultUnit(ecu: ecu, answer: .silent)) }
+            if arg == "refused" { return .faultUnit(FaultUnit(ecu: ecu, answer: .refused)) }
+            guard let n = Int(arg), n >= 0 else { return .unknown(line) }
+            return .faultUnit(FaultUnit(ecu: ecu, answer: .stored(n)))
+        case "dtc-code":
+            let p = rest.split(separator: " ").map(String.init)
+            guard p.count == 3, let code = FaultCode(p[1], status: p[2]) else { return .unknown(line) }
+            return .faultCode(ecu: p[0], code)
+        case "dtc-end": return .faultsEnd
         case "ok": return .ok(rest)
         case "err": return .err(rest)
         default: return .unknown(line)

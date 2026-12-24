@@ -8,29 +8,35 @@ checked on the PC (`pc_check/`). The app runs from TestFlight on an iPhone again
 
 ## What the app does
 
-- **Car:** state of charge as a ring with power (charging or using), a line saying whether a trip or charge is
-  being recorded right now (and since when), range, speed, HV voltage and current,
-  battery and outside temperature, 12 V, odometer. If the car reports its GPS position, a map shows the
-  location. Each tile opens the history of the last 30 minutes.
-- **Values:** all values of the latest polling round, grouped by ECU, searchable. Names and
-  units come from jolt's `meb.js` (English titles in `3_firmware/tools/signal_titles_en.json`). Each value has a history chart.
-  "Not answered" lists values the car did not deliver lately, and why (no answer, refused, given up on).
-- **Trips:** trips and charging sessions with distance, energy, consumption and start and destination on
-  the map. The logger keeps its last eight and hands them over on every connect, so they arrive without a
-  card and when the phone was gone as they ended. The app keeps them.
-- **Settings:** every line of `CONFIG.TXT`. Type and allowed range come from the logger, the app checks
-  before sending. Passwords, tokens and the PIN are never shown, only "set". Saving writes the card
-  (comments stay, old version as `CONFIG.BAK`; without a card the logger's flash), then the logger restarts.
-  The magnifier next to a WiFi name lets the logger search and lists the networks it sees; picking one copies
-  the name exactly (an iPhone hotspot only shows while Settings › Personal Hotspot is open, and needs Maximize
-  Compatibility: on 5 GHz the logger loses it seconds after joining). The Logger tab
-  says why the last WiFi attempt failed.
-- **Logger:** state (reading, resting, bench mode …), WiFi, last upload, files waiting, "Upload now",
-  restart, **firmware update over Bluetooth** and the latest messages for troubleshooting. "Check GitHub for a
-  newer version" reads the release `firmware-latest` (built by `.github/workflows/firmware.yml`, its title is
-  the version) and installs it straight away. It asks each time the Logger tab opens; no GitHub account needed. **Recorded data:**
+- **Car:** state of charge as a ring, range and the power in words (charging, using, regenerating); old values
+  are greyed and say how old they are. While charging: power, time to 80 % and 100 %, charge limit. A line says
+  whether a trip or charge is being recorded (and since when), then speed, auxiliary load and temperatures while
+  driving, else temperatures, 12 V and odometer. The **Battery** page has cells, module temperatures, power,
+  12 V and totals. A map shows where the car is; a tap opens walking directions in Apple Maps.
+- **Trips:** trips and charging sessions by month, filtered by kind, with this month's totals, a page with all
+  months, the cost at a price per kWh you enter, and a CSV export. Each one has its page with a map. The logger
+  keeps its last eight and hands them over on every connect, so they arrive without a card and when the phone
+  was gone as they ended. The app keeps them.
+- **Values:** all values the app knows, grouped by control unit, searchable. Names and units come from jolt's
+  `meb.js` (English titles in `3_firmware/tools/signal_titles_en.json`). Each value has its age and a history
+  chart. "Not answered" lists values the car did not deliver lately, and why.
+- **Logger:** state in plain words, WiFi, last upload, data waiting (with the buffer fill without a card), lost
+  lines and failed uploads with what to do, "Upload now", and the way to the pages below. **Recorded data:**
   every line the logger sent while connected, one file per day for 60 days (Files app → OBD2 Logger → Logs),
   for working on the app without the card's files. Settings lines are left out, they carry passwords.
+- **Settings** (Logger tab): every line of `CONFIG.TXT`, grouped by task: WiFi networks, Car2X, upload, jolt,
+  Bluetooth, and an *Advanced* page. Type and allowed range come from the logger, the app checks before sending.
+  Passwords, tokens and the PIN are never shown, only "set"; a stored one can be removed. Saving writes the card
+  (comments stay, old version as `CONFIG.BAK`; without a card the logger's flash), then the logger restarts.
+  *Search for networks* lets the logger search and lists what it sees; picking one copies the name exactly (an
+  iPhone hotspot only shows while Settings › Personal Hotspot is open, and needs Maximize Compatibility: on
+  5 GHz the logger loses it seconds after joining). Leaving with unsaved changes and turning Bluetooth off ask first.
+- **Fault codes** (Logger tab): reads the control units' stored codes and shares them as text. Nothing is cleared.
+- **Firmware** (Logger tab): **update over Bluetooth** from the release `firmware-latest` (built by
+  `.github/workflows/firmware.yml`, its title is the version; no GitHub account needed) or from a file.
+  Installing asks first; the screen stays on while the update is sent.
+- **Diagnosis** (Logger tab): voltage at pin 16, uptime, memory, why the logger last started, the latest
+  messages, restart.
 - **CAN sniffer** (in the Logger tab): with the logger and OBDeleven on an OBD Y-cable, the logger listens
   and the app shows what OBDeleven does. **Flow** pairs every request with its answer (ISO-TP reassembled,
   services and error codes named, writes in orange). **DIDs** collects every value read or written per
@@ -39,7 +45,7 @@ checked on the PC (`pc_check/`). The app runs from TestFlight on an iPhone again
   iPhone. Every session is saved as a candump file (Files app → OBD2 Logger → Sniffs), which SavvyCAN or
   the WLAN sniffer's panel open too. The app keeps recording in the background, so OBDeleven can be in front.
 
-- **Car2X** (only with `car2x=1`, *Settings → Car2X*): a live map of everything the logger hears over ITS-G5:
+- **Car2X** (only with `car2x=1`, *Logger → Settings → Car2X*): a live map of everything the logger hears over ITS-G5:
   cars with heading, brake and indicators, emergency vehicles, hazard warnings, traffic lights. The own car is
   marked (the logger knows it from OBD). Tapping a sender shows every decoded value. The decoder comes from
   [v2x2map-ios](https://github.com/Cali1205/v2x2map-ios) (MIT, `OBD2Logger/Car2X/LICENSE-v2x2map.txt`); that
@@ -77,7 +83,7 @@ Checking without a Mac (Windows/Linux with Swift): `sh pc_check/typecheck.sh`.
    waits 2 minutes for the app before it sleeps. In bench mode (USB only) pairing always works.
 2. Open the app. The logger appears in the list, tap it.
 3. iOS asks for the PIN: `ble_pin` from `CONFIG.TXT`, default **123456**. Change the PIN in the
-   app under *Settings → Bluetooth*.
+   app under *Logger → Settings → Bluetooth*.
 
 After that the iPhone always reconnects by itself, without a PIN. Another iPhone can only be added after
 plugging the logger in again.
@@ -88,8 +94,8 @@ Bluetooth tap the logger, "Forget This Device", plug the logger in again, pair a
 ## Firmware update
 
 Get `3_firmware/build-logger/obd2logger.bin` onto the iPhone (AirDrop, iCloud Drive, Files app). Then
-*Logger → Install update …* and choose the file. About 1.6 MB take a few minutes depending on the iPhone.
-Then "Restart with the new version". If the new firmware does not start cleanly, the logger
+*Logger → Firmware → Install from a file …* and choose the file. About 1.6 MB take a few minutes depending on the iPhone.
+Then "Restart now". If the new firmware does not start cleanly, the logger
 goes back to the old one by itself.
 
 The first time, the firmware with the new flash layout (two app slots) has to be flashed **over USB**.
@@ -105,7 +111,9 @@ From then on it works over Bluetooth.
 | `OBD2Logger/Model/LoggerState.swift`, `OtaState.swift` | typed logger state, miss reasons, config replies, update state |
 | `OBD2Logger/Model/SignalStore.swift` | newest values and 30 minutes of history, the last known state across launches |
 | `OBD2Logger/Model/ConfigDraft.swift` | changes and problems of edited settings |
+| `OBD2Logger/Model/FaultCode.swift` | fault codes, their status bits and the text to share |
 | `OBD2Logger/Model/TripStats.swift`, `ChargeEstimate.swift` | sums per month and CSV export; time to a charge level |
+| `OBD2Logger/Model/CarSummary.swift` | the wording of the daily screens: ages, power, charging, battery, session and month sections |
 | `OBD2Logger/Model/Signals.swift` | **generated** from jolt's `meb.js`: `node ../3_firmware/tools/gen_signals_swift.js <jolt>/frontend/platforms/meb.js > OBD2Logger/Model/Signals.swift` |
 | `OBD2Logger/Model/ConfigCatalog.swift` | labels and help texts of the settings |
 | `OBD2Logger/Model/SniffDecoder.swift` | the sniffer's UDS decoder, a port of the one in `3_firmware/main/sniff.html` |
@@ -113,6 +121,6 @@ From then on it works over Bluetooth.
 | `OBD2Logger/Link/DataLog.swift` | the day files in Documents/Logs and the kept trips and charges |
 | `OBD2Logger/Link/Sniffer.swift` | a sniffer session: decoding in batches, recording file, notes, names |
 | `OBD2Logger/Car2X/` | the ITS-G5 decoder and the frame stream behind the Car2X tab |
-| `OBD2Logger/Views/` | the tabs and the sniffer |
+| `OBD2Logger/Views/` | one file per screen; the sniffer in `Views/Sniffer/` |
 | `OBD2LoggerTests/` | XCTest for the protocol part (in Xcode: Cmd-U) |
 | `pc_check/` | checks without Xcode of everything but Bluetooth and the views (also the sniffer decoder against the panel's test capture), plus the type check of the connection |

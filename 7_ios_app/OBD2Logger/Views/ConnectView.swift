@@ -2,49 +2,84 @@ import SwiftUI
 
 struct ConnectView: View {
     @Environment(LoggerLink.self) private var link
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    if link.found.isEmpty {
-                        HStack(spacing: 12) {
-                            ProgressView()
-                            Text("Looking for loggers …").foregroundStyle(.secondary)
-                        }
-                    }
-                    ForEach(link.found.sorted { $0.rssi > $1.rssi }) { f in
-                        Button {
-                            link.connect(f.id)
-                        } label: {
-                            HStack {
-                                Image(systemName: "cpu").foregroundStyle(.tint)
-                                Text(f.name)
-                                Spacer()
-                                SignalBars(rssi: f.rssi)
-                            }
-                        }
-                    }
+                    Label("Plug the logger into the car's OBD port.", systemImage: "1.circle")
+                    Label("Switch the car on.", systemImage: "2.circle")
+                    Label("Tap the logger below.", systemImage: "3.circle")
+                    Label("Enter the PIN (default 123456). Pairing only works during the first 5 minutes after plugging in.", systemImage: "4.circle")
+                } header: {
+                    Text("How to connect")
                 } footer: {
-                    Text("The logger can be reached while the car is on and during the first minutes after plugging it in. On the first connection the iPhone asks for the PIN from CONFIG.TXT (default 123456). Pairing only works during the first 5 minutes after plugging in.")
+                    Text("Change the default PIN afterwards under Logger › Settings › Bluetooth.")
                 }
-                if link.phase == .connecting || link.phase == .pairing {
-                    Section {
-                        HStack(spacing: 12) {
-                            ProgressView()
-                            Text(link.phase == .pairing ? "Pairing …" : "Connecting …")
-                        }
-                        Button("Cancel", role: .destructive) { link.cancelConnect(); link.startScan() }
-                    }
-                }
-                if case .failed(let why) = link.phase {
-                    Section { Text(why).foregroundStyle(.red) }
+                switch link.phase {
+                case .bluetoothOff: blocked("Bluetooth is off. Turn it on in Control Center or iOS Settings.")
+                case .unauthorized: blocked("Allow Bluetooth for this app in iOS Settings.")
+                default: loggers
                 }
             }
             .navigationTitle("Connect logger")
             .onAppear { link.startScan() }
             .onDisappear { link.stopScan() }
             .refreshable { link.startScan() }
+        }
+    }
+
+    private func blocked(_ why: String) -> some View {
+        Section {
+            Label(why, systemImage: "exclamationmark.triangle.fill")
+            Button("Open iOS Settings") {
+                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+            }
+        }
+    }
+
+    @ViewBuilder private var loggers: some View {
+        let connecting = link.phase == .connecting || link.phase == .pairing
+        Section("Loggers in range") {
+            if link.found.isEmpty {
+                if link.phase == .scanning {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        Text("Looking for loggers …").foregroundStyle(.secondary)
+                    }
+                } else {
+                    Button("Search again") { link.startScan() }.disabled(connecting)
+                }
+            }
+            ForEach(link.found) { f in      // in the order they were first seen, so that rows do not jump
+                Button {
+                    link.connect(f.id)
+                } label: {
+                    HStack {
+                        Image(systemName: "cpu").foregroundStyle(.tint)
+                        Text(f.name).foregroundStyle(.primary)
+                        Spacer()
+                        SignalBars(rssi: f.rssi)
+                    }
+                }
+                .disabled(connecting)
+            }
+        }
+        if connecting {
+            Section {
+                HStack(spacing: 12) {
+                    ProgressView()
+                    Text(link.phase == .pairing ? "Pairing …" : "Connecting …")
+                }
+                Button("Cancel", role: .cancel) { link.cancelConnect(); link.startScan() }
+            }
+        }
+        if case .failed(let why) = link.phase {
+            Section {
+                Label(why, systemImage: "xmark.octagon.fill").foregroundStyle(.red)
+                Button("Try again") { link.startScan() }
+            }
         }
     }
 }
@@ -61,6 +96,7 @@ struct SignalBars: View {
             }
         }
         .foregroundStyle(.secondary)
+        .accessibilityElement()
         .accessibilityLabel("Signal \(bars) of 3")
     }
 }

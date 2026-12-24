@@ -4,6 +4,9 @@ import CoreBluetooth
 import CryptoKit
 import Foundation
 import Observation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 enum LoggerUUID {
     static let service = CBUUID(string: "0BD20001-C5A1-4E2B-9F6D-3A7C1E0B5D01")
@@ -120,6 +123,13 @@ final class LoggerLink: NSObject {
     func uploadNow() { send("upload") }
     func reboot() { send("reboot") }
 
+    /// Reads the stored fault codes; the car has to be on, nothing is cleared.
+    func readFaults() {
+        guard phase == .ready, !session.ota.busy else { return }
+        session.beginFaultScan()
+        send("dtc")
+    }
+
     /// The logger stops reading the car and passes on what another tester (OBDeleven …) says on the bus.
     func startSniffing() {
         guard phase == .ready else { return }
@@ -146,6 +156,7 @@ final class LoggerLink: NSObject {
     }
 
     func startUpdate(image: Data) {
+        defer { keepAwake() }
         guard session.beginUpdate(image, connected: phase == .ready && otaChar != nil) else { return }
         let sha = SHA256.hash(data: image).map { String(format: "%02x", $0) }.joined()
         send("ota begin \(image.count) \(sha)")
@@ -154,6 +165,7 @@ final class LoggerLink: NSObject {
     func cancelUpdate() {
         session.cancelUpdate()
         send("ota cancel")
+        keepAwake()
     }
 
     // MARK: internals
@@ -172,6 +184,15 @@ final class LoggerLink: NSObject {
         assembler.reset()
         car2x.resetStream()
         session.disconnected()
+        keepAwake()
+    }
+
+    /// The screen must not lock while an update is sent. Here, not in a view: any screen may be up.
+    private func keepAwake() {
+        #if canImport(UIKit)
+        let busy = session.ota.busy
+        MainActor.assumeIsolated { UIApplication.shared.isIdleTimerDisabled = busy }   // all callbacks are on the main queue
+        #endif
     }
 
     private func isCurrent(_ p: CBPeripheral) -> Bool { p.identifier == peripheral?.identifier }
@@ -215,6 +236,7 @@ final class LoggerLink: NSObject {
             case .pumpOta: pumpOta()
             }
         }
+        keepAwake()
     }
 
     private func pumpOta() {
