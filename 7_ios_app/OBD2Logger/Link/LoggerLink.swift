@@ -53,6 +53,8 @@ final class LoggerLink: NSObject {
     @ObservationIgnored private var autoConnect = true     // off after "Disconnect" and after a pairing problem
     @ObservationIgnored private var wantsScan = false      // the connect screen is up, whether Bluetooth is or not
 
+    @ObservationIgnored private var awake = false
+
     private static let pairingHelp = "Pairing failed. Forget the logger in iOS Settings › Bluetooth, unplug it and plug it in again, then connect and enter the PIN within 5 minutes."
 
     override init() {
@@ -191,6 +193,8 @@ final class LoggerLink: NSObject {
     private func keepAwake() {
         #if canImport(UIKit)
         let busy = session.ota.busy
+        guard busy != awake else { return }      // called for every line, hundreds a second while sniffing
+        awake = busy
         MainActor.assumeIsolated { UIApplication.shared.isIdleTimerDisabled = busy }   // all callbacks are on the main queue
         #endif
     }
