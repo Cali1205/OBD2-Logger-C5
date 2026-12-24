@@ -19,6 +19,7 @@ static cfg_t saved;                    /* saved since boot, applies after the re
 static bool saved_valid;
 static volatile int64_t reboot_at_us;  /* the app asked for a restart; the main loop does it, this is the fallback */
 static volatile bool sniff_wanted;     /* the app asked to listen to another tester (sniff_ble.c) */
+static volatile bool dtc_wanted;       /* fault codes asked for; only the main task may use CAN */
 static volatile uint32_t sniff_test;   /* made-up frames asked for, to measure the Bluetooth path on the bench */
 
 static const char *type_name(cf_type_t t) { return t == CF_STR ? "str" : t == CF_INT ? "int" : "real"; }
@@ -139,10 +140,25 @@ static void cmd_sniff_test(char *arg)
     tx_line("ok sniff test");
 }
 
+static void cmd_dtc(char *arg)
+{
+    (void)arg;
+    if (sniff_wanted || ota_running() || reboot_at_us) { tx_line("err dtc busy"); return; }
+    char state[16];
+    ble_state_name(state, sizeof state);
+    if (strcmp(state, "active") && strcmp(state, "usb") && strcmp(state, "quiet")) { tx_line("err dtc car not reachable"); return; }
+    /* Set before anything that blocks: the main task (lower priority, one core) cannot leave the state in
+     * between, and drops the request on every way out. */
+    dtc_wanted = true;
+    if (ble_link.main_task) xTaskNotifyGive(ble_link.main_task);
+    tx_line("ok dtc start");
+}
+
 /* takes_arg: the name is a prefix (it ends in a space) and the handler gets what follows it */
 static const struct { const char *name; bool takes_arg; void (*run)(char *arg); } commands[] = {
     { "hello",       false, cmd_hello },
     { "status",      false, cmd_status },
+    { "dtc",         false, cmd_dtc },
     { "config",      false, cmd_config },
     { "set ",        true,  cmd_set },
     { "discard",     false, cmd_discard },
@@ -192,6 +208,15 @@ void ble_cmd_init(void)
 bool ble_reboot_pending(void) { return reboot_at_us != 0; }
 
 bool ble_sniff_wanted(void) { return sniff_wanted; }
+
+bool ble_dtc_take(void)
+{
+    if (!dtc_wanted) return false;       /* never write false over a request that just came in */
+    dtc_wanted = false;
+    return true;
+}
+
+void ble_dtc_drop(void) { if (ble_dtc_take()) tx_line("err dtc car not reachable"); }
 
 void ble_sniff_off(const char *why)
 {

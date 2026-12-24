@@ -50,7 +50,17 @@ void isotp_build_fc(uint8_t out[8], uint8_t pad)
 int uds_check(const uint8_t *r, size_t n, const uint8_t req[3], const uint8_t **payload, size_t *plen)
 {
     if (n >= 3 && r[0] == 0x7F && r[1] == req[0]) return r[2] == 0x78 ? UDS_PENDING : UDS_NEGATIVE;
-    if (n < 3 || r[0] != (uint8_t)(req[0] + 0x40) || r[1] != req[1] || r[2] != req[2]) return UDS_MISMATCH;
+    if (n < 3 || r[0] != (uint8_t)(req[0] + 0x40) || r[1] != req[1] ||
+        (req[0] != 0x19 && r[2] != req[2])) return UDS_MISMATCH;     /* 19 xx: r[2] is the availability mask, not an echo */
     *payload = r + 3; *plen = n - 3;
     return UDS_OK;
+}
+
+bool uds_dtc(const uint8_t *pl, size_t n, size_t i, uint32_t *code, uint8_t *status)
+{
+    if (i >= n / 4) return false;
+    pl += 4 * i;
+    *code = (uint32_t)pl[0] << 16 | (uint32_t)pl[1] << 8 | pl[2];
+    *status = pl[3];
+    return true;
 }

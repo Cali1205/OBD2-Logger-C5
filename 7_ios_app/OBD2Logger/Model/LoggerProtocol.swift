@@ -41,7 +41,7 @@ struct LoggerStatus: Codable, Equatable {
     var charge_s: Int?        // the same for a charge
     var wifi_err: String?     // why the last WiFi attempt failed, "" after a success
     var store: String?        // where rounds wait for the upload: "card", "flash" (packed, survives power loss), "ram" (minutes)
-    var buf_pct: Int?         // how full the flash buffer is with waiting data, -1: there is a card
+    var buf_pct: Int?         // how full the flash buffer is with waiting data, -1: not used (card or RAM only)
     var lost: Int?            // stored lines lost since the start because the buffer or card was full
     var upload_err: String?   // why the last upload failed, "" after a success
     var reset: String?        // why the logger last started

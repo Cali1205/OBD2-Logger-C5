@@ -30,7 +30,9 @@ size_t status_json(char *out, size_t cap, const logger_status_t *s)
     PUT("\",\"card\":%s,\"trip_s\":%lld,\"charge_s\":%lld,\"wifi_err\":\"", s->card ? "true" : "false",
         (long long)s->trip_s, (long long)s->charge_s);
     STR(s->wifi_err, 180);
-    PUT("\",\"store\":\"%s\"}", s->store);
+    PUT("\",\"store\":\"%s\",\"buf_pct\":%d,\"lost\":%lu,\"upload_err\":\"", s->store, s->buf_pct, (unsigned long)s->lost);
+    STR(s->upload_err, 120);
+    PUT("\",\"reset\":\"%s\"}", s->reset);
 #undef STR
 #undef PUT
     return o;

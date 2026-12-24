@@ -82,6 +82,18 @@ void tx_line(const char *fmt, ...) { va_list ap; va_start(ap, fmt); tx_vline(fmt
 
 void ble_say(const char *fmt, ...) { va_list ap; va_start(ap, fmt); tx_vline(fmt, ap); va_end(ap); }
 
+static const char *reset_name(void)
+{
+    switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "power-on";
+    case ESP_RST_DEEPSLEEP: return "sleep";
+    case ESP_RST_PANIC: case ESP_RST_CPU_LOCKUP: return "crash";
+    case ESP_RST_BROWNOUT: case ESP_RST_PWR_GLITCH: return "brownout";
+    case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: return "watchdog";
+    default: return "restart";
+    }
+}
+
 void ble_send_status(void)
 {
     if (!ble_link.subscribed) return;
@@ -96,7 +108,9 @@ void ble_send_status(void)
         .heap = esp_get_free_heap_size(), .pairing = esp_timer_get_time() < ble_link.pair_until_us, .vehicle = ble_link.active->vehicle,
         .card = storage_has_card(), .trip_s = trip_ms < 0 ? -1 : (now - trip_ms) / 1000,
         .charge_s = charge_ms < 0 ? -1 : (now - charge_ms) / 1000, .wifi_err = net_problem(),
-        .store = storage_has_card() ? "card" : storage_durable() ? "flash" : "ram" };
+        .store = storage_has_card() ? "card" : storage_durable() ? "flash" : "ram",
+        .buf_pct = storage_has_card() || !storage_durable() ? -1 : storage_fill_pct(), .lost = storage_lost(),
+        .upload_err = net_upload_error(), .reset = reset_name() };
     xSemaphoreTake(tx_mtx, portMAX_DELAY);
     memcpy(txbuf, "status ", 7);
     size_t n = status_json(txbuf + 7, sizeof txbuf - 8, &s);

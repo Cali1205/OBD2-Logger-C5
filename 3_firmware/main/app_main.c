@@ -55,6 +55,7 @@ static void go_to_sleep(sess_t *s) __attribute__((noreturn));
 static void restart_if_asked(sess_t *s)
 {
     if (!ble_reboot_pending()) return;
+    ble_dtc_drop();
     close_sessions(s, rtc.epoch);
     storage_rotate();
     ESP_LOGI(TAG, "restart asked for by the app");
@@ -92,6 +93,7 @@ static void go_to_sleep(sess_t *s)
     can_stop();
     close_sessions(s, rtc.epoch);
     ble_state(app_window_s ? "setup" : "sleep", vbat_read());
+    ble_dtc_drop();
     bool back = hold_for_app();
     storage_rotate();
     if (!back) net_flush(45);                    /* arrived at home: the files go out before the car is locked */
@@ -114,6 +116,8 @@ static bool active_usb_exit(sess_t *sess, bool heard)
     can_stop();
     if (cfg.car2x) v2x_radio_stop();
     close_sessions(sess, rtc.epoch);
+    ble_state("bench", vbat_read());             /* no new request from here on ... */
+    ble_dtc_drop();                              /* ... and none left waiting */
     return heard;
 }
 
@@ -149,6 +153,29 @@ static void car2x_tick(car2x_t *w, const sample_t *x)
     if ((w->open = v2x_window_poll())) w->last_window = dev_ms();
 }
 
+/* The app's request for fault codes; returns how long it took. */
+static int64_t scan_if_asked(void)
+{
+    if (!ble_dtc_take()) return 0;
+    int64_t t = dev_ms();
+    read_faults(&cfg);
+    return dev_ms() - t;
+}
+
+/* The quiet time: a request for fault codes is served and the quiet goes on; anything else the app wants ends it. */
+static void quiet_wait(void)
+{
+    int64_t until = dev_ms() + cfg.quiet_len_s * 1000LL;
+    while (dev_ms() < until) {
+        if (ble_dtc_take()) {
+            if (can_start()) { read_faults(&cfg); can_stop(); }
+            else ble_say("err dtc car not reachable");
+        }
+        nap(until - dev_ms());
+        if (ble_sniff_wanted() || ble_reboot_pending()) return;
+    }
+}
+
 /* Stop asking for a while. False: on USB and CAN did not come back. */
 static bool quiet_phase(sess_t *sess, bool usb, int silent)
 {
@@ -158,7 +185,7 @@ static bool quiet_phase(sess_t *sess, bool usb, int silent)
     if (silent < 3 || usb || vbat_read() >= cfg.v_awake) {
         ESP_LOGI(TAG, "nothing happening - leaving the bus alone for %d s", cfg.quiet_len_s);
         ble_state("quiet", vbat_read());
-        nap(cfg.quiet_len_s * 1000LL);
+        quiet_wait();
     }
     double v = vbat_read();
     if (!usb && v < cfg.v_awake) { ESP_LOGI(TAG, "%.2f V - the car is off", v); go_to_sleep(sess); }
@@ -185,9 +212,11 @@ static bool active(bool usb)
         int64_t t0 = dev_ms();
         sample_t x;
         restart_if_asked(&sess);
+        last_busy += scan_if_asked();             /* a scan is not idle time */
         if (ble_sniff_wanted()) {
             /* two testers asking at once confuse the control units: the logger steps back while the other one works */
             can_stop();
+            ble_dtc_drop();                       /* asked for in the same breath as the sniffer */
             sniff_ble(cfg.v_awake);
             if (!can_start()) { if (usb) return active_usb_exit(&sess, heard); go_to_sleep(&sess); }
             last_busy = dev_ms(); silent = 0;

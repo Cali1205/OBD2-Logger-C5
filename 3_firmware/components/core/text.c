@@ -9,7 +9,7 @@ bool ring_put(ring_t *r, const char *line)
     size_t n = strlen(line) + 1;
     if (n > r->cap) return false;
     size_t cut = 0;
-    while (r->len - cut + n > r->cap) cut = (size_t)((const char *)memchr(r->buf + cut, '\n', r->len - cut) - r->buf) + 1;
+    for (; r->len - cut + n > r->cap; r->dropped++) cut = (size_t)((const char *)memchr(r->buf + cut, '\n', r->len - cut) - r->buf) + 1;
     ring_drop(r, r->gone + cut);
     memcpy(r->buf + r->len, line, n - 1);
     r->buf[r->len + n - 1] = '\n';

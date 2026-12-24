@@ -26,6 +26,8 @@ void isotp_build_fc(uint8_t out[8], uint8_t pad);
 enum { UDS_OK = 0, UDS_PENDING = 1, UDS_NEGATIVE = -1, UDS_MISMATCH = -2 };
 /* Checks a complete response against the request; on UDS_OK *payload points behind the acknowledgement. */
 int uds_check(const uint8_t *resp, size_t n, const uint8_t req[3], const uint8_t **payload, size_t *plen);
+/* Record i of a 59 02 answer's payload (3 bytes code, 1 byte status); false past the last complete one. */
+bool uds_dtc(const uint8_t *payload, size_t n, size_t i, uint32_t *code, uint8_t *status);
 
 /* ---------------------------------------------------------------- decode.c (geoid.c) */
 /* false = no usable value (too short, or outside the plausibility bounds) */
@@ -40,7 +42,7 @@ typedef struct { int64_t dev_ms, utc_ms; } sync_pt_t;
 bool timefix_map(const sync_pt_t *pts, size_t n, int64_t dev_ms, int64_t *utc_ms);
 /* Lines waiting in RAM (no card): newline-terminated, oldest first. gone counts the bytes ever taken
  * from the front, so an upload can tell what it sent even if a full buffer dropped lines meanwhile. */
-typedef struct { char *buf; size_t cap, len; uint64_t gone; } ring_t;
+typedef struct { char *buf; size_t cap, len; uint64_t gone; uint32_t dropped; } ring_t;
 bool ring_put(ring_t *r, const char *line);       /* drops the oldest lines for room; false if line > cap */
 void ring_drop(ring_t *r, uint64_t upto);         /* forgets everything before stream offset upto */
 /* "Wed, 11 Nov 2026 13:14:15 GMT" -> seconds since 1970; -1 if unreadable */
@@ -173,11 +175,12 @@ size_t round_derived(char *line, size_t cap, size_t len, sample_t *x, double soc
 
 /* ---------------------------------------------------------------- status_json.c: the app's status */
 typedef struct {
-    const char *state, *ssid, *fw, *vehicle, *wifi_err, *store;   /* ssid, vehicle and wifi_err are escaped */
+    const char *state, *ssid, *fw, *vehicle, *wifi_err, *store, *upload_err, *reset;   /* ssid, vehicle, wifi_err, upload_err are escaped */
     double vbat;
     bool pending, pairing, card;
     int64_t upload_s, jolt_s, trip_s, charge_s, uptime_s;          /* the first four: -1 = none */
-    uint32_t rounds, heap;
+    uint32_t rounds, heap, lost;
+    int buf_pct;                                                   /* -1: a card, or RAM only */
 } logger_status_t;
 size_t json_str(char *out, size_t cap, const char *in);            /* JSON string body, cut to fit */
 size_t status_json(char *out, size_t cap, const logger_status_t *s);       /* 0: does not fit */
@@ -188,6 +191,10 @@ size_t kept_format(char *out, size_t cap, uint32_t epoch, const char *stored);  
  * since it began, -1 if that was in another power-on. false: not one. */
 bool kept_parse(const char *v, size_t len, uint32_t boot_epoch, int64_t now_ms,
                 const char **word, const char **body, int64_t *ago_s);
+/* ",start_utc_s=<s>i" for the app at the end of a stored line "T|C <start_ms> <fields>"; off_ms = UTC - device
+ * clock, 0: unknown. Left as it is if it does not fit. strip takes it off again. */
+void kept_add_utc(char *line, size_t cap, int64_t off_ms);
+void kept_strip_utc(char *line);
 
 /* ---------------------------------------------------------------- jolt.c: live report */
 typedef struct { bool fresh, has_speed, has_temp, charging; int64_t dev_ms; double lat, lon, soc, speed, temp; } report_t;

@@ -7,9 +7,12 @@
  *   /sd/CURSOR.TXT          how far the oldest file has been uploaded
  * An epoch is one stretch of uninterrupted supply; the device clock restarts with each.
  * Without a card: flashbuf.c. */
+#include "esp_attr.h"
 #include "storage_priv.h"
 
 uint32_t storage_epoch;
+uint32_t storage_lost_lines;
+static RTC_DATA_ATTR int64_t utc_off;      /* lasts as long as the epoch: through deep sleep, not a restart */
 
 void storage_set_epoch(uint32_t epoch)
 {
@@ -22,10 +25,15 @@ bool storage_durable(void) { return storage_has_card() || flashbuf_durable(); }
 
 bool storage_append(const char *line)
 {
-    if (storage_has_card()) return sdlog_append(line);
+    if (storage_has_card()) {
+        bool ok = sdlog_append(line);
+        if (!ok) storage_lost_lines++;
+        return ok;
+    }
     if (!storage_mtx) return false;
     xSemaphoreTake(storage_mtx, portMAX_DELAY);
     bool kept = flashbuf_put(line);
+    if (!kept) storage_lost_lines++;
     xSemaphoreGive(storage_mtx);
     return kept;
 }
@@ -49,8 +57,20 @@ void storage_add_sync(uint32_t epoch, int64_t dev, int64_t utc)
     xSemaphoreTake(storage_mtx, portMAX_DELAY);
     if (!storage_has_card()) flashbuf_add_sync(epoch & 0xFFF, dev, utc);
     else sdlog_add_sync(epoch, dev, utc);
+    utc_off = utc - dev;
     xSemaphoreGive(storage_mtx);
 }
+
+int64_t storage_utc_offset(void)
+{
+    if (!storage_mtx) return 0;
+    xSemaphoreTake(storage_mtx, portMAX_DELAY);
+    int64_t off = utc_off;
+    xSemaphoreGive(storage_mtx);
+    return off;
+}
+
+uint32_t storage_lost(void) { return storage_lost_lines; }
 
 bool storage_upload(const cfg_t *c, post_fn post, void *ctx)
 {

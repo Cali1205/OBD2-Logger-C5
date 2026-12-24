@@ -230,15 +230,33 @@ static void test_syncs(void)
     #undef ADD
 }
 
+static void test_dtc(void)
+{
+    const uint8_t req[3] = { 0x19, 0x02, 0x0D }, ok[] = { 0x59, 0x02, 0xFF, 0x0A, 0x1F, 0x00, 0x08, 0xC1, 0x01, 0x00, 0x09, 0x12, 0x34 };
+    const uint8_t neg[] = { 0x7F, 0x19, 0x31 }, pend[] = { 0x7F, 0x19, 0x78 }, other[] = { 0x59, 0x04, 0x0D };
+    const uint8_t *p; size_t n; uint32_t code; uint8_t st;
+    CHECK(uds_check(ok, sizeof ok, req, &p, &n) == UDS_OK && p == ok + 3 && n == 10, "19 02: the third byte is the mask, not an echo");
+    CHECK(uds_check(ok, 3, req, &p, &n) == UDS_OK && n == 0 && !uds_dtc(p, n, 0, &code, &st), "no codes");
+    CHECK(uds_check(neg, 3, req, &p, &n) == UDS_NEGATIVE && uds_check(pend, 3, req, &p, &n) == UDS_PENDING, "refused, pending");
+    CHECK(uds_check(other, 3, req, &p, &n) == UDS_MISMATCH, "another sub-function");
+    const uint8_t r22[3] = { 0x22, 0x02, 0x8C }, wrong[] = { 0x62, 0x02, 0x8D, 0x01 };
+    CHECK(uds_check(wrong, sizeof wrong, r22, &p, &n) == UDS_MISMATCH, "22: the identifier still has to match");
+    CHECK(uds_dtc(ok + 3, 10, 0, &code, &st) && code == 0x0A1F00 && st == 0x08, "first: %06X %02X", (unsigned)code, st);
+    CHECK(uds_dtc(ok + 3, 10, 1, &code, &st) && code == 0xC10100 && st == 0x09, "second");
+    CHECK(!uds_dtc(ok + 3, 10, 2, &code, &st), "an incomplete record is ignored");
+}
+
 static void test_status(void)
 {
     logger_status_t s = { .state = "active", .vbat = 14.234, .pending = true, .ssid = "My \"AP\"", .upload_s = 12, .jolt_s = -1,
         .uptime_s = 3600, .rounds = 7, .fw = "1.2", .heap = 17000, .pairing = false, .vehicle = "a\\b\n", .card = true,
-        .trip_s = 60, .charge_s = -1, .wifi_err = "", .store = "card" };
+        .trip_s = 60, .charge_s = -1, .wifi_err = "", .store = "card",
+        .buf_pct = -1, .lost = 3, .upload_err = "HTTP 400: {\"error\"", .reset = "power-on" };
     char o[600];
     const char *want = "{\"state\":\"active\",\"vbat\":14.23,\"pending\":true,\"wifi\":\"My \\\"AP\\\"\",\"upload_s\":12,\"jolt_s\":-1,"
         "\"uptime_s\":3600,\"rounds\":7,\"fw\":\"1.2\",\"heap\":17000,\"pairing\":false,\"vehicle\":\"a\\\\b\\u000a\",\"card\":true,"
-        "\"trip_s\":60,\"charge_s\":-1,\"wifi_err\":\"\",\"store\":\"card\"}";
+        "\"trip_s\":60,\"charge_s\":-1,\"wifi_err\":\"\",\"store\":\"card\","
+        "\"buf_pct\":-1,\"lost\":3,\"upload_err\":\"HTTP 400: {\\\"error\\\"\",\"reset\":\"power-on\"}";
     CHECK(status_json(o, sizeof o, &s) == strlen(want) && !strcmp(o, want), "status: %s", o);
     CHECK(status_json(o, 40, &s) == 0, "too small");
     CHECK(json_str(o, 10, "abcdefgh") == 3 && !strcmp(o, "abc") && json_str(o, 0, "x") == 0, "cut: %s", o);
@@ -257,6 +275,22 @@ static void test_kept(void)
     CHECK(kept_parse(v, n + 1, 10, 65000, &word, &body, &ago) && !strcmp(word, "charge"), "charge");
     v[4] = 'S';
     CHECK(!kept_parse(v, n + 1, 10, 0, &word, &body, &ago) && !kept_parse("00A T ", 6, 10, 0, &word, &body, &ago), "not a summary");
+}
+
+static void test_kept_utc(void)
+{
+    char l[80] = "T 5000 duration_s=60i";
+    kept_add_utc(l, sizeof l, 0);
+    CHECK(!strcmp(l, "T 5000 duration_s=60i"), "time unknown: %s", l);
+    kept_add_utc(l, sizeof l, 1800000000000LL);
+    CHECK(!strcmp(l, "T 5000 duration_s=60i,start_utc_s=1800000005i"), "added: %s", l);
+    kept_strip_utc(l);
+    CHECK(!strcmp(l, "T 5000 duration_s=60i"), "stripped: %s", l);
+    kept_strip_utc(l);
+    CHECK(!strcmp(l, "T 5000 duration_s=60i"), "nothing to strip: %s", l);
+    char s[30] = "T 5000 duration_s=60i";
+    kept_add_utc(s, sizeof s, 1800000000000LL);
+    CHECK(!strcmp(s, "T 5000 duration_s=60i"), "no room, no half field: %s", s);
 }
 
 static void test_round(void)
@@ -383,9 +417,10 @@ static void test_sessions(void)
 
 static void test_ring(void)
 {
-    char buf[16]; ring_t r = { buf, sizeof buf, 0, 0 };
+    char buf[16]; ring_t r = { buf, sizeof buf, 0, 0, 0 };
     CHECK(ring_put(&r, "aaaa") && ring_put(&r, "bbbb") && ring_put(&r, "cccc") && r.len == 15, "three lines fit");
     CHECK(ring_put(&r, "dd") && r.len == 13 && !memcmp(buf, "bbbb\ncccc\ndd\n", 13) && r.gone == 5, "full: the oldest line goes");
+    CHECK(r.dropped == 1, "and is counted");
     uint64_t sent = r.gone + 10;                     /* an upload took bbbb and cccc ... */
     CHECK(ring_put(&r, "eeeeeeee") && !memcmp(buf, "dd\neeeeeeee\n", 12) && r.gone == 15, "... while two more lines arrived");
     ring_drop(&r, sent);
@@ -567,7 +602,7 @@ int main(void)
 {
     test_ring(); test_pack(); test_flog(); test_flog_ext();
     test_fixture(); test_gps(); test_isotp(); test_time(); test_text(); test_cfg(); test_sessions();
-    test_cfg_blanks(); test_syncs(); test_status(); test_kept(); test_round(); test_jolt();
+    test_cfg_blanks(); test_syncs(); test_dtc(); test_status(); test_kept(); test_kept_utc(); test_round(); test_jolt();
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

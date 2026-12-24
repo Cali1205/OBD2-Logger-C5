@@ -249,6 +249,7 @@ it does not fall asleep (at most 10 minutes after switching the car off). The LE
 
 - **Values:** after each polling round the app gets the same line that goes to the card, plus trips
   and charging sessions as soon as they are finished.
+- **Fault codes:** `dtc` reads the stored codes of all control units (read only, nothing is cleared).
 - **Configuration:** the app reads all keys with type and range, changes single values and has the
   logger rewrite `CONFIG.TXT`: comments and order stay, the old version is kept next to it as
   `CONFIG.BAK`. Takes effect after a restart. Passwords and tokens never leave the logger.

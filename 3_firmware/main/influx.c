@@ -14,6 +14,16 @@ static int http_ms(void) { return net_cfg && net_cfg->car2x ? 8000 : 15000; }
 uint32_t net_epoch;
 static int64_t last_sync_dev = -1;
 int64_t net_last_ok_ms = -1;
+static char upload_err[48];                     /* never a URL or token: the app shows it */
+
+const char *net_upload_error(void) { return upload_err; }
+
+static void set_upload_error(int status, const char *answer)
+{
+    if (status < 0) snprintf(upload_err, sizeof upload_err, "no connection to the server");
+    else if (status == 400) snprintf(upload_err, sizeof upload_err, "HTTP 400: %.32s", answer);
+    else snprintf(upload_err, sizeof upload_err, "HTTP %d", status);
+}
 
 typedef struct { char date[48], body[96]; size_t partial; } resp_t;   /* body: its start, for the log */
 
@@ -102,6 +112,7 @@ static bool post_lp(const char *body, size_t len, void *ctx)
         u->batches++;
         return true;
     }
+    if (!net_held && !net_stopping) set_upload_error(st, u->resp.body);
     ESP_LOGW(TAG, "upload failed, status %d %s", st, st < 0 ? "" : u->resp.body);
     return false;
 }
@@ -127,12 +138,12 @@ void run_once(bool road)
         int64_t t1 = dev_ms();
         int st = err == ESP_OK ? esp_http_client_get_status_code(u.h) : -1;
         record_date(&u.resp, t1);
-        if (st < 0) { ESP_LOGW(TAG, "server not reachable (%s)", esp_err_to_name(err)); esp_http_client_cleanup(u.h); return; }
+        if (st < 0) { set_upload_error(st, ""); ESP_LOGW(TAG, "server not reachable (%s)", esp_err_to_name(err)); esp_http_client_cleanup(u.h); return; }
         /* 403: the token is known but may not read /health - normal for a token that may only write */
         if (st == 401) ESP_LOGW(TAG, "InfluxDB does not know the token (401) - uploads will fail");
         else ESP_LOGI(TAG, "InfluxDB reachable, token %s (%d)", st == 403 ? "known" : "accepted", st);
     }
-    if (last_sync_dev < 0) { ESP_LOGW(TAG, "server sends no Date header - cannot timestamp"); esp_http_client_cleanup(u.h); return; }
+    if (last_sync_dev < 0) { snprintf(upload_err, sizeof upload_err, "the server sends no time"); ESP_LOGW(TAG, "server sends no Date header - cannot timestamp"); esp_http_client_cleanup(u.h); return; }
     char db[3 * sizeof net_cfg->influx_db];
     url_encode(db, sizeof db, net_cfg->influx_db);
     snprintf(url, sizeof url, "%s/api/v3/write_lp?db=%s&precision=millisecond&no_sync=true", net_cfg->influx_url, db);
@@ -145,6 +156,7 @@ void run_once(bool road)
     bool ok = storage_upload(net_cfg, post_lp, &u);
     esp_http_client_cleanup(u.h);
     if (ok) {
+        upload_err[0] = 0;
         int64_t ms = dev_ms() - t0;
         unsigned heap = (unsigned)(esp_get_minimum_free_heap_size() / 1024);
         ESP_LOGI(TAG, "upload complete (%d batches in %lld ms, heap min %u kB)", u.batches, (long long)ms, heap);

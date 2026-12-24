@@ -105,3 +105,26 @@ void car_clock(const cfg_t *c, uint32_t epoch)
     if (utc < 0) { ESP_LOGW(TAG, "car clock not set yet"); next_due = t + 30000; return; }
     storage_add_sync(epoch, (t + dev_ms()) / 2, utc);    /* the answer took a while (response pending) */
 }
+
+/* Read only: 19 02 asks, nothing is ever cleared. A unit with more than 127 codes does not fit ISOTP_MAX
+ * and reports "none". */
+void read_faults(const cfg_t *c)
+{
+    static const uint8_t req[3] = { 0x19, 0x02, 0x0D };     /* reportDTCByStatusMask: active, pending, confirmed */
+    unsigned codes = 0, answered = 0;
+    for (size_t i = 0; i < profile_meb.naddrs; i++) {
+        const pf_addr_t *a = &profile_meb.addrs[i];
+        const uint8_t *pl; size_t pn;
+        int r = can_query(a, req, (uint8_t)c->can_pad, &pl, &pn);
+        if (r == Q_NEGATIVE) { ble_say("dtc %s refused", a->name); answered++; }
+        else if (r != Q_OK) ble_say("dtc %s none", a->name);
+        else {
+            answered++;
+            ble_say("dtc %s %u", a->name, (unsigned)(pn / 4));
+            uint32_t code; uint8_t status;
+            for (size_t k = 0; uds_dtc(pl, pn, k, &code, &status); k++, codes++)
+                ble_say("dtc-code %s %06X %02X", a->name, (unsigned)code, status);
+        }
+    }
+    ble_say("dtc-end %u %u", codes, answered);
+}

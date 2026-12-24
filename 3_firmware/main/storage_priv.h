@@ -13,6 +13,7 @@
 
 extern SemaphoreHandle_t storage_mtx;           /* made by the first storage_mount() */
 extern uint32_t storage_epoch;                  /* this power-on */
+extern uint32_t storage_lost_lines;
 
 #define RAM_BATCH 6000
 #define REC_MAX 3000                            /* a stored line; a full round is about 2 kB */

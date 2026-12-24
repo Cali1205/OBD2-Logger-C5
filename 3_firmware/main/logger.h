@@ -40,6 +40,8 @@ void storage_rotate(void);                    /* close the current file so that 
 bool storage_pending(void);                   /* closed files waiting for upload */
 int storage_fill_pct(void);                   /* how full the flash buffer is with waiting lines; card: 0, RAM only: 100 */
 void storage_add_sync(uint32_t epoch, int64_t dev, int64_t utc);
+int64_t storage_utc_offset(void);             /* UTC ms - device ms from the latest sync of this power-on, 0: none */
+uint32_t storage_lost(void);                  /* stored lines lost since the start */
 /* Uploads closed files through `post` (line protocol, length) -> true on success. Returns false if a post failed. */
 typedef bool (*post_fn)(const char *body, size_t len, void *ctx);
 bool storage_upload(const cfg_t *c, post_fn post, void *ctx);
@@ -56,6 +58,7 @@ bool net_release(void);                       /* net_hold(true) without waiting:
 void net_stop(void);
 void net_scan(void);                             /* the networks in sight go to the app ("wifi ..." lines) */
 const char *net_problem(void);                   /* why the last WiFi attempt failed, "" after a success */
+const char *net_upload_error(void);              /* why the last upload failed, "" after a success */
 /* connected network ("" if none), device time of the last complete upload and of the last report jolt took (-1: none yet) */
 void net_status(char *ssid, size_t cap, int64_t *last_upload_ms, int64_t *last_jolt_ms);
 /* the newest point for jolt's live view; sent by the network task while a WLAN is up */
@@ -69,6 +72,8 @@ void ble_start(cfg_t *c, int pair_window_s, uint32_t epoch);   /* epoch: power-o
 void ble_stop(void);
 bool ble_connected(void);
 bool ble_reboot_pending(void);                   /* the app asked for a restart: close what is open, then restart */
+bool ble_dtc_take(void);                         /* the app asked for the fault codes, once */
+void ble_dtc_drop(void);                         /* a pending request is answered "car not reachable" */
 void ble_state(const char *state, double vbat);   /* what the logger does now: boot setup active quiet sleep bench */
 void ble_session(int64_t trip_start_ms, int64_t charge_start_ms);   /* running trip/charge (dev_ms), -1: none; the status shows it */
 void ble_keep(uint32_t epoch, const char *stored);   /* a summary from an earlier power-on, for the app's next connect */
@@ -97,6 +102,7 @@ void ota_confirm(void);                    /* a freshly updated image came up wi
 /* One round of requests: stores and sends the line, fills x; returns how many control units answered. */
 int read_round(const cfg_t *c, uint32_t round, uint8_t *fail, bool *dropped, sample_t *x);
 void car_clock(const cfg_t *c, uint32_t epoch);   /* the car's clock as a time reference */
+void read_faults(const cfg_t *c);                 /* fault codes of all control units to the app; CAN must be up */
 
 /* ---- trips.c */
 void sessions_feed(sess_t *s, const sample_t *x);          /* summaries that are done go to storage and the app */

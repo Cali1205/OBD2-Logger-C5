@@ -21,7 +21,7 @@ _Static_assert(sizeof storage_mem.x <= sizeof storage_mem.f + 4096 && sizeof sto
 #define flog storage_mem.x.flog
 #define syncs storage_mem.x.clk.syncs
 #define nsyncs storage_mem.x.clk.nsyncs
-static ring_t ram = { storage_mem.r.lines, sizeof storage_mem.r.lines, 0, 0 };
+static ring_t ram = { storage_mem.r.lines, sizeof storage_mem.r.lines, 0, 0, 0 };
 static const esp_partition_t *buf_part, *ext_part;
 static uint32_t dict_id, n_too_long;
 
@@ -147,6 +147,7 @@ static bool flash_put(const char *line)
     if (n && n > flog_room(&flog, storage_epoch)) {
         uint32_t dropped;
         if (!flog_open(&flog, storage_epoch, dict_id, &dropped)) { ESP_LOGE(TAG, "flash buffer: no sector to write"); return false; }
+        storage_lost_lines += dropped;
         if (dropped) ESP_LOGW(TAG, "flash buffer full: %u oldest lines dropped", (unsigned)dropped);
         pk_reset(&storage_mem.x.wr);                     /* a sector is read on its own: start without values before */
         n = pk_pack(&storage_mem.x.wr, line, storage_mem.x.rec, sizeof storage_mem.x.rec);
@@ -244,7 +245,14 @@ static bool flash_upload(const char *vtag, post_fn post, void *ctx)
     }
 }
 
-bool flashbuf_put(const char *line) { return buf_part ? flash_put(line) : ring_put(&ram, line); }
+bool flashbuf_put(const char *line)
+{
+    if (buf_part) return flash_put(line);
+    uint32_t before = ram.dropped;
+    bool kept = ring_put(&ram, line);
+    storage_lost_lines += ram.dropped - before;
+    return kept;
+}
 
 void flashbuf_new_epoch(void)
 {
