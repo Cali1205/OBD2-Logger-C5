@@ -23,7 +23,6 @@ void ble_adv_check(void);                       /* advertises again if it stoppe
 void ble_tx_setup(void);
 bool ble_secured(uint16_t c);
 size_t ble_chunk(uint16_t c);                   /* bytes in one notification */
-void tx_line(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void ble_send_status(void);
 void ble_send_last_round(void);
 void ble_replay_summaries(void);

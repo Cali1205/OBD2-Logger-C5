@@ -16,18 +16,14 @@ static void dict_build(void)
     const char *names[PK_MAX];
     size_t n = 0;
     const pf_profile_t *p = &profile_meb;
-    size_t total = 0;
-    for (size_t q = 0; q < p->nqueries; q++) total += p->queries[q].nvals;
-    for (size_t i = 0; i < total + sizeof extra / sizeof extra[0] && n < PK_MAX; i++) {
-        const char *nm;
-        if (i < total) {
-            size_t q = 0, k = i;
-            while (k >= p->queries[q].nvals) k -= p->queries[q++].nvals;
-            nm = p->queries[q].vals[k].name;
-        } else nm = extra[i - total];
-        bool dup = false;
-        for (size_t j = 0; j < n && !dup; j++) dup = !strcmp(names[j], nm);
-        if (!dup) names[n++] = nm;
+    for (size_t q = 0; q <= p->nqueries; q++) {
+        size_t nv = q < p->nqueries ? p->queries[q].nvals : sizeof extra / sizeof extra[0];
+        for (size_t k = 0; k < nv && n < PK_MAX; k++) {
+            const char *nm = q < p->nqueries ? p->queries[q].vals[k].name : extra[k];
+            bool dup = false;
+            for (size_t j = 0; j < n && !dup; j++) dup = !strcmp(names[j], nm);
+            if (!dup) names[n++] = nm;
+        }
     }
     uint32_t h = 2166136261u;
     for (size_t j = 0; j < n; j++)

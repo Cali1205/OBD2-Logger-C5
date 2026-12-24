@@ -7,12 +7,12 @@
 
 static const char *TAG = "main";
 static char sline[600];
+static char v[sizeof sline + 8];           /* the entry in NVS, on its way there or back */
 
 /* A logger on a USB socket loses its supply with the car, before it can close a running trip. So the
  * trip is copied to NVS every half minute ("<epoch> T|C <start_ms> <fields>"), and the next start closes it. */
 void keep_open(const sess_t *s, uint32_t epoch)
 {
-    static char v[sizeof sline + 8];
     static int64_t last, kept_start; static bool kept;
     size_t n = s ? sess_peek(s, v + 4, sizeof v - 4) : 0;
     int64_t start = s && s->charge.active ? s->charge.start_ms : s ? s->trip.start_ms : -1;
@@ -28,7 +28,6 @@ void keep_open(const sess_t *s, uint32_t epoch)
 
 void close_left_open(void)
 {
-    static char v[sizeof sline + 8];
     size_t len = sizeof v; nvs_handle_t h;
     if (nvs_open("logger", NVS_READWRITE, &h) != ESP_OK) return;
     if (nvs_get_str(h, "open", v, &len) == ESP_OK) {

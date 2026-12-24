@@ -16,7 +16,6 @@ extern uint32_t storage_epoch;                  /* this power-on */
 extern uint32_t storage_lost_lines;
 
 #define RAM_BATCH 6000
-#define REC_MAX 3000                            /* a stored line; a full round is about 2 kB */
 #define NSYNC 24
 
 /* One sector of the flash buffer on its way out: every record is unpacked (the next may refer to its

@@ -83,40 +83,6 @@ static bool blank_ends(const char *s, size_t n)
     return n && (s[0] == ' ' || s[n - 1] == ' ');
 }
 
-bool cfg_line(cfg_t *c, const char *line)
-{
-    char key[32], val[200];
-    while (*line == ' ' || *line == '\t') line++;
-    if (*line == '#' || *line == ';' || *line == 0 || *line == '\r' || *line == '\n') return true;
-    const char *eq = strchr(line, '=');
-    if (!eq || (size_t)(eq - line) >= sizeof key) return false;
-    size_t kl = (size_t)(eq - line);
-    memcpy(key, line, kl); key[kl] = 0;
-    while (kl && (key[kl - 1] == ' ' || key[kl - 1] == '\t')) key[--kl] = 0;
-    eq++;
-    while (*eq == ' ' || *eq == '\t') eq++;
-    snprintf(val, sizeof val, "%s", eq);
-    size_t vl = strlen(val);
-    while (vl && (val[vl - 1] == '\r' || val[vl - 1] == '\n' || val[vl - 1] == ' ' || val[vl - 1] == '\t')) val[--vl] = 0;
-    if (vl >= 2 && val[0] == '"' && val[vl - 1] == '"' && blank_ends(val + 1, vl - 2)) {
-        val[vl - 1] = 0;
-        return cfg_set(c, key, val + 1) == CFG_OK;
-    }
-    return cfg_set(c, key, val) == CFG_OK;
-}
-
-size_t cfg_get(const cfg_t *c, const cfg_field_t *f, char *out, size_t cap, bool redact)
-{
-    const char *src = (const char *)c + f->off;
-    int w;
-    if (redact && f->secret) w = snprintf(out, cap, "%s", f->type != CF_STR || src[0] ? "***" : "");
-    else if (f->type == CF_STR) w = snprintf(out, cap, "%s", src);
-    else if (f->type == CF_INT && !strcmp(f->key, "can_pad")) w = snprintf(out, cap, "0x%02X", *(const int *)src);
-    else if (f->type == CF_INT) w = snprintf(out, cap, "%d", *(const int *)src);
-    else w = snprintf(out, cap, "%.10g", *(const double *)src);
-    return w < 0 || (size_t)w >= cap ? 0 : (size_t)w;
-}
-
 /* the field named by a "key=value" line, NULL for comments and anything else */
 static const cfg_field_t *line_key(const char *s, size_t n)
 {
@@ -129,6 +95,34 @@ static const cfg_field_t *line_key(const char *s, size_t n)
     if (kl == 0 || kl >= sizeof key) return NULL;
     memcpy(key, s, kl); key[kl] = 0;
     return cfg_find(key);
+}
+
+bool cfg_line(cfg_t *c, const char *line)
+{
+    line += strspn(line, " \t");
+    if (!*line || strchr("#;\r\n", *line)) return true;
+    const cfg_field_t *f = line_key(line, strlen(line));
+    if (!f) return false;
+    char val[200];
+    const char *v = strchr(line, '=') + 1;
+    snprintf(val, sizeof val, "%s", v + strspn(v, " \t"));
+    size_t vl = strlen(val);
+    while (vl && strchr(" \t\r\n", val[vl - 1])) val[--vl] = 0;
+    bool quoted = vl >= 2 && val[0] == '"' && val[vl - 1] == '"' && blank_ends(val + 1, vl - 2);
+    if (quoted) val[vl - 1] = 0;
+    return cfg_set(c, f->key, val + quoted) == CFG_OK;
+}
+
+size_t cfg_get(const cfg_t *c, const cfg_field_t *f, char *out, size_t cap, bool redact)
+{
+    const char *src = (const char *)c + f->off;
+    int w;
+    if (redact && f->secret) w = snprintf(out, cap, "%s", f->type != CF_STR || src[0] ? "***" : "");
+    else if (f->type == CF_STR) w = snprintf(out, cap, "%s", src);
+    else if (f->type == CF_INT && !strcmp(f->key, "can_pad")) w = snprintf(out, cap, "0x%02X", *(const int *)src);
+    else if (f->type == CF_INT) w = snprintf(out, cap, "%d", *(const int *)src);
+    else w = snprintf(out, cap, "%.10g", *(const double *)src);
+    return w < 0 || (size_t)w >= cap ? 0 : (size_t)w;
 }
 
 size_t cfg_rewrite(const cfg_t *c, const char *old, char *out, size_t cap)

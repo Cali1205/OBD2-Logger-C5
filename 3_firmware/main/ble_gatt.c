@@ -33,6 +33,8 @@ static void advertise(void);
 
 /* ------------------------------------------------------------------ GATT */
 
+static char w[520];          /* what the phone writes: NimBLE's host task takes one write at a time */
+
 static int chr_access(uint16_t ch, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
     (void)ch; (void)attr; (void)arg;
@@ -43,7 +45,6 @@ static int chr_access(uint16_t ch, uint16_t attr, struct ble_gatt_access_ctxt *c
         return os_mbuf_append(ctxt->om, s, strlen(s)) ? BLE_ATT_ERR_INSUFFICIENT_RES : 0;
     }
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_UNLIKELY;
-    static char w[520];
     uint16_t n = 0;
     if (OS_MBUF_PKTLEN(ctxt->om) >= sizeof w) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
     if (ble_hs_mbuf_to_flat(ctxt->om, w, sizeof w - 1, &n)) return BLE_ATT_ERR_UNLIKELY;
@@ -65,10 +66,9 @@ static int ota_access(uint16_t ch, uint16_t attr, struct ble_gatt_access_ctxt *c
 {
     (void)ch; (void)attr; (void)arg;
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_UNLIKELY;
-    static uint8_t buf[520];
     uint16_t n = 0;
-    if (ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof buf, &n)) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
-    return ota_feed(buf, n) ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+    if (ble_hs_mbuf_to_flat(ctxt->om, w, sizeof w, &n)) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    return ota_feed((const uint8_t *)w, n) ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
 }
 
 static const struct ble_gatt_svc_def services[] = {
@@ -154,20 +154,18 @@ static void advertise(void)
     struct ble_hs_adv_fields r = { 0 };
     const char *name = ble_svc_gap_device_name();
     r.name = (const uint8_t *)name; r.name_len = strlen(name); r.name_is_complete = 1;
+    /* 152.5 ms normally (Apple accessory guidelines); 30-50 ms with Car2X so phones catch the 500 ms BLE windows */
+    struct ble_gap_adv_params p = { .conn_mode = BLE_GAP_CONN_MODE_UND, .disc_mode = BLE_GAP_DISC_MODE_GEN,
+                                    .itvl_min = 244, .itvl_max = 244 };
 #ifdef CONFIG_LOGGER_V2X
     if (ble_link.active->car2x) {
+        p.itvl_min = 0x30; p.itvl_max = 0x50;
         /* the V2X Map app scans for its service: 31 bytes leave 11 for the name next to it */
         r.uuids128 = (ble_uuid128_t *)&ble_v2x_svc_uuid; r.num_uuids128 = 1; r.uuids128_is_complete = 0;
         if (r.name_len > 11) { r.name_len = 11; r.name_is_complete = 0; }
     }
 #endif
     ble_gap_adv_rsp_set_fields(&r);
-    /* 152.5 ms normally (Apple accessory guidelines); 30-50 ms with Car2X so phones catch the 500 ms BLE windows */
-    struct ble_gap_adv_params p = { .conn_mode = BLE_GAP_CONN_MODE_UND, .disc_mode = BLE_GAP_DISC_MODE_GEN,
-                                    .itvl_min = 244, .itvl_max = 244 };
-#ifdef CONFIG_LOGGER_V2X
-    if (ble_link.active->car2x) { p.itvl_min = 0x30; p.itvl_max = 0x50; }
-#endif
     int rc = ble_gap_adv_start(ble_link.own_addr_type, NULL, BLE_HS_FOREVER, &p, on_gap, NULL);
     if (rc && rc != BLE_HS_EALREADY) ESP_LOGE(TAG, "advertising did not start (%d)", rc);
 }

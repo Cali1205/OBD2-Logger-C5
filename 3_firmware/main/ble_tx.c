@@ -19,7 +19,8 @@ static SemaphoreHandle_t tx_mtx;
 static char state_name[16] = "boot";
 static double vbat_last;
 static uint32_t rounds;
-static char last_round[4800];          /* sent again on connect, so the app shows values at once */
+static char last_round[REC_MAX + 8];   /* "live ...\n", sent again on connect, so the app shows values at once; tx_mtx */
+static char txbuf[1024];               /* any other message on its way out; tx_mtx. The longest is the status: 821 bytes at most */
 static int64_t trip_ms = -1, charge_ms = -1;     /* start of the running trip/charge, -1: none */
 
 size_t ble_chunk(uint16_t c)
@@ -57,7 +58,13 @@ static void tx_raw(const char *p, size_t n, int keep)
     }
 }
 
-static char txbuf[sizeof last_round + 32];       /* the message going out; tx_mtx */
+/* a whole message with its '\n'; tx_mtx held */
+static void tx_msg(const char *p, size_t n)
+{
+    ble_v2x_tx_active(true);
+    tx_raw(p, n, 0);
+    ble_v2x_tx_active(false);
+}
 
 /* txbuf holds a message of n bytes; tx_mtx held */
 static void tx_send(int n)
@@ -65,22 +72,19 @@ static void tx_send(int n)
     if (n <= 0) return;
     if ((size_t)n > sizeof txbuf - 2) n = sizeof txbuf - 2;
     txbuf[n++] = '\n';
-    ble_v2x_tx_active(true);
-    tx_raw(txbuf, (size_t)n, 0);
-    ble_v2x_tx_active(false);
+    tx_msg(txbuf, (size_t)n);
 }
 
-static void tx_vline(const char *fmt, va_list ap)
+void ble_say(const char *fmt, ...)
 {
     if (!ble_link.subscribed) return;
+    va_list ap;
+    va_start(ap, fmt);
     xSemaphoreTake(tx_mtx, portMAX_DELAY);
     tx_send(vsnprintf(txbuf, sizeof txbuf - 1, fmt, ap));
     xSemaphoreGive(tx_mtx);
+    va_end(ap);
 }
-
-void tx_line(const char *fmt, ...) { va_list ap; va_start(ap, fmt); tx_vline(fmt, ap); va_end(ap); }
-
-void ble_say(const char *fmt, ...) { va_list ap; va_start(ap, fmt); tx_vline(fmt, ap); va_end(ap); }
 
 static const char *reset_name(void)
 {
@@ -153,8 +157,8 @@ void ble_replay_summaries(void)
         snprintf(key, sizeof key, "s%u", (next + i) % KEPT);
         const char *word, *body; int64_t ago;
         if (nvs_get_str(h, key, v, &len) != ESP_OK || !kept_parse(v, len, ble_link.boot_epoch, dev_ms(), &word, &body, &ago)) continue;
-        if (ago >= 0) tx_line("%s %s,ago_s=%lld", word, body, (long long)ago);
-        else tx_line("%s %s", word, body);
+        if (ago >= 0) ble_say("%s %s,ago_s=%lld", word, body, (long long)ago);
+        else ble_say("%s %s", word, body);
     }
     nvs_close(h);
 }
@@ -190,23 +194,29 @@ void ble_session(int64_t trip_start_ms, int64_t charge_start_ms)
     if (changed && ble_link.running) ble_send_status();
 }
 
+/* the last round once more, or stored as the new one */
+static void send_live(const char *stored)
+{
+    xSemaphoreTake(tx_mtx, portMAX_DELAY);
+    if (stored) snprintf(last_round, sizeof last_round, "live %s\n", stored + 2);
+    if (last_round[0] && ble_link.subscribed) tx_msg(last_round, strlen(last_round));
+    xSemaphoreGive(tx_mtx);
+}
+
+void ble_send_last_round(void) { send_live(NULL); }
+
 void ble_send_round(const char *stored)
 {
     if (!stored[0] || stored[1] != ' ') return;
-    const char *word = stored[0] == 'S' ? "live" : stored[0] == 'T' ? "trip" : stored[0] == 'C' ? "charge" : NULL;
-    if (!word) return;
-    if (stored[0] != 'S') ble_keep(ble_link.boot_epoch, stored);
-    if (!ble_link.running) return;
     if (stored[0] == 'S') {
+        if (!ble_link.running) return;
         rounds++;
-        xSemaphoreTake(tx_mtx, portMAX_DELAY);
-        snprintf(last_round, sizeof last_round, "live %s", stored + 2);
-        xSemaphoreGive(tx_mtx);
+        send_live(stored);
+        ble_send_status();
+    } else if (stored[0] == 'T' || stored[0] == 'C') {
+        ble_keep(ble_link.boot_epoch, stored);
+        if (ble_link.running) ble_say("%s %s", stored[0] == 'T' ? "trip" : "charge", stored + 2);
     }
-    tx_line("%s %s", word, stored + 2);
-    if (stored[0] == 'S') ble_send_status();
 }
 
 void ble_tx_setup(void) { if (!tx_mtx) tx_mtx = xSemaphoreCreateMutex(); }
-
-void ble_send_last_round(void) { if (last_round[0]) tx_line("%s", last_round); }

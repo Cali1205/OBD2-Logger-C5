@@ -29,7 +29,7 @@ static volatile bool active, abort_req;
 static void finish(bool ok, const char *why)
 {
     if (!ok) {
-        esp_ota_abort(handle);
+        esp_ota_abort(handle);               /* does nothing once esp_ota_end was called */
         ble_say("err ota %s", why);
         ESP_LOGW(TAG, "update aborted: %s", why);
     }
@@ -40,7 +40,7 @@ static void finish(bool ok, const char *why)
 static void ota_task(void *arg)
 {
     (void)arg;
-    static uint8_t buf[4096];
+    static uint8_t buf[1024];
     size_t acked = 0;
     while (got < total) {
         size_t n = 0;                                           /* 15 s in short waits: a cancel applies at once */
@@ -56,16 +56,15 @@ static void ota_task(void *arg)
     uint8_t h[32];
     mbedtls_sha256_finish(&sha, h);
     if (memcmp(h, want, sizeof h)) { finish(false, "checksum does not match"); goto out; }
-    if (esp_ota_end(handle) != ESP_OK) { ble_say("err ota image not valid"); mbedtls_sha256_free(&sha); active = false; goto out; }
     esp_app_desc_t d;
-    if (esp_ota_get_partition_description(part, &d) != ESP_OK || strcmp(d.project_name, esp_app_get_description()->project_name)) {
-        ble_say("err ota not a logger firmware"); mbedtls_sha256_free(&sha); active = false; goto out;
+    if (esp_ota_end(handle) != ESP_OK) finish(false, "image not valid");
+    else if (esp_ota_get_partition_description(part, &d) != ESP_OK || strcmp(d.project_name, esp_app_get_description()->project_name)) finish(false, "not a logger firmware");
+    else if (esp_ota_set_boot_partition(part) != ESP_OK) finish(false, "cannot switch");
+    else {
+        ESP_LOGI(TAG, "update %s written, boots after restart", d.version);
+        ble_say("ok ota done %s", d.version);
+        finish(true, NULL);
     }
-    if (esp_ota_set_boot_partition(part) != ESP_OK) { ble_say("err ota cannot switch"); mbedtls_sha256_free(&sha); active = false; goto out; }
-    ESP_LOGI(TAG, "update %s written, boots after restart", d.version);
-    ble_say("ok ota done %s", d.version);
-    mbedtls_sha256_free(&sha);
-    active = false;
 out:
     vTaskDelete(NULL);
 }
@@ -89,6 +88,9 @@ const char *ota_begin(size_t size, const char *sha_hex)
     xStreamBufferReset(sb);
     const char *held = storage_release_ota_slot();
     if (held) return held;
+#ifdef CONFIG_LOGGER_V2X_CAPTURE
+    v2x_cap_stop();
+#endif
     if (esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &handle) != ESP_OK) return "cannot open the update slot";
     mbedtls_sha256_init(&sha);
     mbedtls_sha256_starts(&sha, 0);

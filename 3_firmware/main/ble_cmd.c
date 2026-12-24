@@ -32,10 +32,10 @@ static void send_config(void)
         const cfg_field_t *f = &cfg_fields[i];
         cfg_get(c, f, v, sizeof v, true);
         double hi = f->type == CF_STR ? f->size - 1 : f->max;
-        tx_line("meta %s %s %g %g %d", f->key, type_name(f->type), f->min, hi, f->secret);
-        tx_line("cfg %s=%s", f->key, v);
+        ble_say("meta %s %s %g %g %d", f->key, type_name(f->type), f->min, hi, f->secret);
+        ble_say("cfg %s=%s", f->key, v);
     }
-    tx_line("cfg-end %s", staged_valid ? "unsaved" : "saved");
+    ble_say("cfg-end %s", staged_valid ? "unsaved" : "saved");
 }
 
 /* ------------------------------------------------------------------ commands */
@@ -43,7 +43,7 @@ static void send_config(void)
 static void cmd_hello(char *arg)
 {
     (void)arg;
-    tx_line("hello %s %s", esp_app_get_description()->version, ble_link.active->ble_name);
+    ble_say("hello %s %s", esp_app_get_description()->version, ble_link.active->ble_name);
     ble_send_status();
     ble_send_last_round();
     ble_replay_summaries();
@@ -56,25 +56,25 @@ static void cmd_config(char *arg) { (void)arg; send_config(); }
 static void cmd_set(char *arg)
 {
     char *eq = strchr(arg, '=');
-    if (!eq) { tx_line("err set missing '='"); return; }
+    if (!eq) { ble_say("err set missing '='"); return; }
     *eq = 0;
     const char *key = arg, *val = eq + 1;
     const cfg_field_t *f = cfg_find(key);
     if (!staged_valid) { staged = saved_valid ? saved : *ble_link.active; staged_valid = true; }
-    if (f && f->secret && !strcmp(val, "***")) { tx_line("ok set %s", key); return; }   /* unchanged secret */
+    if (f && f->secret && !strcmp(val, "***")) { ble_say("ok set %s", key); return; }   /* unchanged secret */
     int r = cfg_set(&staged, key, val);
-    if (r == CFG_OK) tx_line("ok set %s", key);
-    else tx_line("err set %s %s", key, r == CFG_UNKNOWN ? "unknown key" : "value not allowed");
+    if (r == CFG_OK) ble_say("ok set %s", key);
+    else ble_say("err set %s %s", key, r == CFG_UNKNOWN ? "unknown key" : "value not allowed");
 }
 
-static void cmd_discard(char *arg) { (void)arg; staged_valid = false; tx_line("ok discard"); }
+static void cmd_discard(char *arg) { (void)arg; staged_valid = false; ble_say("ok discard"); }
 
 static void cmd_save(char *arg)
 {
     (void)arg;
-    if (!staged_valid) { tx_line("ok save nothing changed"); return; }
-    if (storage_save_config(&staged)) { saved = staged; saved_valid = true; staged_valid = false; tx_line("ok save restart to apply"); }
-    else tx_line("err save card not writable or too little memory, try again");
+    if (!staged_valid) { ble_say("ok save nothing changed"); return; }
+    if (storage_save_config(&staged)) { saved = staged; saved_valid = true; staged_valid = false; ble_say("ok save restart to apply"); }
+    else ble_say("err save card not writable or too little memory, try again");
 }
 
 static void cmd_wifi_scan(char *arg)
@@ -88,14 +88,14 @@ static void cmd_time(char *arg)
 {
     /* the phone's clock: times the rounds of a drive without WLAN */
     long long utc = atoll(arg);
-    if (utc < 1700000000000LL) tx_line("err time");
-    else { storage_add_sync(ble_link.boot_epoch, dev_ms(), utc); tx_line("ok time"); }
+    if (utc < 1700000000000LL) ble_say("err time");
+    else { storage_add_sync(ble_link.boot_epoch, dev_ms(), utc); ble_say("ok time"); }
 }
 
 static void cmd_upload(char *arg)
 {
     (void)arg;
-    tx_line("ok upload started");
+    ble_say("ok upload started");
     if (v2x_on(ble_link.active)) v2x_window(60);
     else net_flush(60);
     ble_send_status();
@@ -104,18 +104,18 @@ static void cmd_upload(char *arg)
 static void cmd_ota_begin(char *arg)
 {
     unsigned long size = 0; char sha[80] = "";
-    if (sscanf(arg, "%lu %79s", &size, sha) != 2) { tx_line("err ota usage: ota begin <size> <sha256>"); return; }
+    if (sscanf(arg, "%lu %79s", &size, sha) != 2) { ble_say("err ota usage: ota begin <size> <sha256>"); return; }
     const char *why = ota_begin(size, sha);
-    if (why) tx_line("err ota %s", why);
-    else tx_line("ok ota ready %d", OTA_WINDOW);
+    if (why) ble_say("err ota %s", why);
+    else ble_say("ok ota ready %d", OTA_WINDOW);
 }
 
-static void cmd_ota_cancel(char *arg) { (void)arg; ota_cancel(); tx_line("ok ota cancel"); }
+static void cmd_ota_cancel(char *arg) { (void)arg; ota_cancel(); ble_say("ok ota cancel"); }
 
 static void cmd_reboot(char *arg)
 {
     (void)arg;
-    tx_line("ok reboot");
+    ble_say("ok reboot");
     reboot_at_us = esp_timer_get_time() + 15000000;
     if (ble_link.main_task) xTaskNotifyGive(ble_link.main_task);        /* it closes what is open; the 15 s are the fallback */
 }
@@ -127,31 +127,31 @@ static void cmd_sniff_start(char *arg)
     struct ble_gap_upd_params p = { .itvl_min = 12, .itvl_max = 24, .latency = 0, .supervision_timeout = 400 };
     if (ble_link.conn != BLE_HS_CONN_HANDLE_NONE) ble_gap_update_params(ble_link.conn, &p);
     sniff_wanted = true;
-    tx_line("ok sniff start");
+    ble_say("ok sniff start");
     if (ble_link.main_task) xTaskNotifyGive(ble_link.main_task);
 }
 
-static void cmd_sniff_stop(char *arg) { (void)arg; sniff_wanted = false; tx_line("ok sniff stop"); }
+static void cmd_sniff_stop(char *arg) { (void)arg; sniff_wanted = false; ble_say("ok sniff stop"); }
 
 static void cmd_sniff_test(char *arg)
 {
-    if (!sniff_wanted) { tx_line("err sniff test only while sniffing"); return; }
+    if (!sniff_wanted) { ble_say("err sniff test only while sniffing"); return; }
     sniff_test = (uint32_t)strtoul(arg, NULL, 10);
-    tx_line("ok sniff test");
+    ble_say("ok sniff test");
 }
 
 static void cmd_dtc(char *arg)
 {
     (void)arg;
-    if (sniff_wanted || ota_running() || reboot_at_us) { tx_line("err dtc busy"); return; }
+    if (sniff_wanted || ota_running() || reboot_at_us) { ble_say("err dtc busy"); return; }
     char state[16];
     ble_state_name(state, sizeof state);
-    if (strcmp(state, "active") && strcmp(state, "usb") && strcmp(state, "quiet")) { tx_line("err dtc car not reachable"); return; }
+    if (strcmp(state, "active") && strcmp(state, "usb") && strcmp(state, "quiet")) { ble_say("err dtc car not reachable"); return; }
     /* Set before anything that blocks: the main task (lower priority, one core) cannot leave the state in
      * between, and drops the request on every way out. */
     dtc_wanted = true;
     if (ble_link.main_task) xTaskNotifyGive(ble_link.main_task);
-    tx_line("ok dtc start");
+    ble_say("ok dtc start");
 }
 
 /* takes_arg: the name is a prefix (it ends in a space) and the handler gets what follows it */
@@ -185,7 +185,7 @@ static void run_cmd(char *s)
         size_t n = strlen(commands[i].name);
         if (commands[i].takes_arg ? !strncmp(s, commands[i].name, n) : !strcmp(s, commands[i].name)) { commands[i].run(s + n); return; }
     }
-    tx_line("err unknown command");
+    ble_say("err unknown command");
 }
 
 static void cmd_task(void *arg)
@@ -218,12 +218,12 @@ bool ble_dtc_take(void)
     return true;
 }
 
-void ble_dtc_drop(void) { if (ble_dtc_take()) tx_line("err dtc car not reachable"); }
+void ble_dtc_drop(void) { if (ble_dtc_take()) ble_say("err dtc car not reachable"); }
 
 void ble_sniff_off(const char *why)
 {
     sniff_wanted = false;
-    tx_line("sniff off %s", why);
+    ble_say("sniff off %s", why);
 }
 
 uint32_t ble_sniff_test_frames(void) { uint32_t n = sniff_test; sniff_test = 0; return n; }

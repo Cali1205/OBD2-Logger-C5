@@ -77,5 +77,4 @@ void deep_sleep_s(int seconds)
     gpio_set_level(PIN_SD_EN, 1);
     esp_sleep_enable_timer_wakeup((uint64_t)seconds * 1000000ULL);
     esp_deep_sleep_start();
-    for (;;) { }
 }

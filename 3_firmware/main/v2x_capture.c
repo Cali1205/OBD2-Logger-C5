@@ -55,6 +55,8 @@ void cap_put(const rx_t *r)
     cap_off += n;
 }
 
+void v2x_cap_stop(void) { cap_full = true; }
+
 uint32_t v2x_cap_kb(void) { return cap_off / 1024; }
 
 /* On the desk (no car): 30 s listening, a WLAN window, again - twenty times, everything on the console. */

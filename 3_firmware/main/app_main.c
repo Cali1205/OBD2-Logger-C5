@@ -309,7 +309,6 @@ void app_main(void)
         memset(&rtc, 0, sizeof rtc);
         rtc.magic = MAGIC;
         rtc.epoch = next_epoch();
-        rtc.v_awake = (float)cfg.v_awake; rtc.sleep_check_s = cfg.sleep_check_s; rtc.pending_retry_s = cfg.pending_retry_s;
         ESP_LOGI(TAG, "power-on, epoch %03X", (unsigned)rtc.epoch);
     }
     if (!storage_mount()) {

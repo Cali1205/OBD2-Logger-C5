@@ -33,6 +33,7 @@ bool storage_has_card(void);
 bool storage_durable(void);                  /* card or flash buffer: waiting lines survive a sleep */
 bool storage_save_config(const cfg_t *c);    /* CONFIG.TXT rewritten, comments kept */
 void storage_set_epoch(uint32_t epoch);
+#define REC_MAX 3000                          /* a stored line with its zero; a full round is about 2 kB, 2.5 kB at the very most */
 bool storage_append(const char *line);        /* one stored line, without newline */
 void storage_rotate(void);                    /* close the current file so that it can be uploaded */
 bool storage_pending(void);                   /* closed files waiting for upload */

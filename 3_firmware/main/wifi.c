@@ -155,9 +155,8 @@ bool connect_known(bool road)
         }
         free(recs);
     }
-    n = seen;
     if (pick < 0) {
-        snprintf(problem, sizeof problem, "none of the known WiFis in sight (%u networks seen)", (unsigned)n);
+        snprintf(problem, sizeof problem, "none of the known WiFis in sight (%u networks seen)", (unsigned)seen);
         ESP_LOGW(TAG, "%s", problem);
         wifi_off(); return false;
     }

@@ -9,7 +9,7 @@ static const char *TAG = "main";
 int read_round(const cfg_t *c, uint32_t round, sample_t *x)
 {
     static round_t r;
-    static char line[4640], miss[700];           /* miss: why values are missing, for the app, not the card */
+    static char line[REC_MAX], miss[700];        /* miss: why values are missing, for the app, not the card */
     if (!round) memset(&r, 0, sizeof r);
     memset(x, 0, sizeof *x);
     x->dev_ms = dev_ms();

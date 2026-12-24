@@ -64,8 +64,8 @@ bool v2x_window_poll(void)
     return open;
 }
 
-/* Blocking window (app "Upload now", bench). Returns the time it took. */
-int64_t v2x_window(int timeout_s)
+/* Blocking window (app "Upload now", bench). */
+void v2x_window(int timeout_s)
 {
     int64_t t0 = dev_ms();
     v2x_window_begin(false);
@@ -73,7 +73,6 @@ int64_t v2x_window(int timeout_s)
     win_lock();
     if (win_t0 >= 0) window_end();                     /* timed out: Car2X back, net_hold waits for the attempt */
     xSemaphoreGive(win_mtx);
-    return dev_ms() - t0;
 }
 
 void v2x_wifi_scan(void)
