@@ -37,6 +37,15 @@ jobs:
           echo "simulator: $sim"
           xcodebuild test -quiet -project OBD2Logger.xcodeproj -scheme OBD2Logger \
             -destination "platform=iOS Simulator,name=$sim" CODE_SIGNING_ALLOWED=NO
+        env:
+          TEST_RUNNER_SCREENSHOT_DIR: /tmp/screens      # xcodebuild hands it to the tests without the prefix
+      - name: Keep the pictures of the screens
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screens
+          path: /tmp/screens
+          if-no-files-found: ignore
 
   testflight:
     needs: test

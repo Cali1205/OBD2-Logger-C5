@@ -33,7 +33,7 @@ struct Car2XView: View {
             }
             .task {
                 while !Task.isCancelled {
-                    await refresh()
+                    refresh()
                     try? await Task.sleep(for: .seconds(2))
                 }
             }
