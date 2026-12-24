@@ -31,6 +31,9 @@ struct ConfigDraft: Equatable {
         typed[key] = nil
     }
 
+    /// The logger has taken this one over.
+    mutating func forget(_ key: String) { typed[key] = nil; cleared.remove(key) }
+
     func changes(_ config: [ConfigEntry]) -> [String: String] {
         var c: [String: String] = [:]
         for e in config {

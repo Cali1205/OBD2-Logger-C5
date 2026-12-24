@@ -25,6 +25,7 @@ final class LoggerSession {
     private(set) var searchingWifi = false
     private(set) var ota = OtaState.idle
     private(set) var faultScan = FaultScan.idle
+    @ObservationIgnored private var scanNo = 0
     private(set) var faultUnits: [FaultUnit] = []         // in the order the logger asked them
     private(set) var log: [String] = []
 
@@ -217,7 +218,13 @@ final class LoggerSession {
 
     func beginWifiSearch() { networks = []; searchingWifi = true }
 
-    func beginFaultScan() { faultScan = .running; faultUnits = [] }
+    /// The number of this scan, for `faultScanTimedOut`.
+    @discardableResult func beginFaultScan() -> Int { faultScan = .running; faultUnits = []; scanNo += 1; return scanNo }
+
+    /// The last line of a scan can get lost on the way.
+    func faultScanTimedOut(_ no: Int) {
+        if no == scanNo && faultScan == .running { faultScan = .failed("The logger stopped answering. Read them again.") }
+    }
 
     func beginConfigLoad() {
         configLoading = true

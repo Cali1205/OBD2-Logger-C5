@@ -118,7 +118,7 @@ struct FirmwareView: View {
 
     private var dataAtRisk: Bool {
         guard let s = link.session.status else { return false }
-        return s.pending && s.store == "flash"
+        return s.pending && s.card == false      // RAM is lost with the restart, flash if the new version stores other fields
     }
 
     private func question(_ o: Offer) -> String {

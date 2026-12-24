@@ -128,8 +128,9 @@ final class LoggerLink: NSObject {
     /// Reads the stored fault codes; the car has to be on, nothing is cleared.
     func readFaults() {
         guard phase == .ready, !session.ota.busy else { return }
-        session.beginFaultScan()
+        let no = session.beginFaultScan()
         send("dtc")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [session] in session.faultScanTimedOut(no) }
     }
 
     /// The logger stops reading the car and passes on what another tester (OBDeleven …) says on the bus.

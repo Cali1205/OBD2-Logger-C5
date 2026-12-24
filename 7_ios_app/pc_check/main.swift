@@ -343,6 +343,8 @@ draft.set("v_awake", "13,5"); draft.clear("wifi1_pass"); draft.clear("ble_pin");
 check(draft.changes(entries) == ["v_awake": "13.5", "wifi1_pass": ""] && draft.problems(entries).isEmpty, "cleared where allowed: \(draft.changes(entries))")
 draft.set("wifi1_pass", "new"); draft.set("v_awake", "99")
 check(draft.changes(entries)["wifi1_pass"] == "new" && !draft.isCleared("wifi1_pass") && draft.problems(entries).count == 1, "typing again, and a problem")
+draft.forget("wifi1_pass")
+check(draft.changes(entries) == ["v_awake": "99"], "what the logger took over is no longer a change, the rest stays")
 check(ConfigDraft.replyText(ConfigReply(key: nil, ok: true, reason: "nothing changed")) == "Nothing changed"
       && ConfigDraft.replyText(ConfigReply(key: "ble_pin", ok: false, reason: "value not allowed")) == "PIN: value not allowed"
       && ConfigDraft.replyText(ConfigReply(key: nil, ok: false, reason: "connection lost")) == "Could not save: connection lost", "reply texts")
@@ -474,6 +476,11 @@ scanner.beginFaultScan()
 _ = scanner.apply("dtc BMS 3", now: t0)
 scanner.disconnected(now: t0)
 check(scanner.faultScan == .failed("Connection lost while reading") && scanner.faultUnits.first?.note == "0 of 3 codes arrived", "scan lost with the connection")
+let scan1 = scanner.beginFaultScan(), scan2 = scanner.beginFaultScan()
+scanner.faultScanTimedOut(scan1)
+check(scanner.faultScan == .running, "an earlier scan's time limit does not end this one")
+scanner.faultScanTimedOut(scan2)
+check(scanner.faultScan == .failed("The logger stopped answering. Read them again."), "a scan without its last line ends")
 scanner.forget()
 check(scanner.faultScan == .idle && scanner.faultUnits.isEmpty, "forget clears the codes")
 

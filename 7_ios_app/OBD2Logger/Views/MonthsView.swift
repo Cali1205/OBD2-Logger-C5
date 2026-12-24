@@ -18,7 +18,7 @@ struct MonthsView: View {
                         .accessibilityLabel("Price per kilowatt hour")
                 }
             } footer: {
-                Text("In \(TotalsRows.currency), for all charging. 0 hides the cost.")
+                Text("In \(TotalsRows.currency), for all charging. 0 hides the cost. Energy is what reached the battery: the bill is higher by the charging losses.")
             }
             ForEach(TripStats.months(summaries, calendar: .current)) { month in
                 Section(month.start.formatted(.dateTime.month(.wide).year())) {

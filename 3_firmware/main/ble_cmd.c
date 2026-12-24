@@ -177,7 +177,8 @@ static const struct { const char *name; bool takes_arg; void (*run)(char *arg); 
 static void run_cmd(char *s)
 {
     size_t l = strlen(s);
-    while (l && (s[l - 1] == '\r' || s[l - 1] == '\n' || s[l - 1] == ' ')) s[--l] = 0;
+    bool set = !strncmp(s, "set ", 4);                         /* a password or network name may end in a blank */
+    while (l && (s[l - 1] == '\r' || s[l - 1] == '\n' || (s[l - 1] == ' ' && !set))) s[--l] = 0;
     if (!l) return;
     ESP_LOGI(TAG, "cmd: %.*s", (int)strcspn(s, "="), s);       /* never the value: it may be a password */
     for (size_t i = 0; i < sizeof commands / sizeof commands[0]; i++) {

@@ -81,7 +81,8 @@ final class DataLog {
 
     /// Rewrites the file with this line in place of what was kept of the same trip or charge.
     static func replace(_ s: Summary, line: String, arrived: Date, in url: URL = summaryFile) {
-        let others = rows(url).filter { summary($0)?.same(as: s) != true }
+        guard let kept = try? String(contentsOf: url, encoding: .utf8) else { return }   // unreadable now: never write over it
+        let others = kept.split(whereSeparator: \.isNewline).filter { summary($0)?.same(as: s) != true }
         let text = others.map { "\($0)\n" }.joined() + row(line, arrived)
         try? Data(text.utf8).write(to: url, options: .atomic)
     }

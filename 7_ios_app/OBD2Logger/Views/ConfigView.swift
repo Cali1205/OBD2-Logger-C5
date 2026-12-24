@@ -102,10 +102,11 @@ struct ConfigView: View {
         showResult = true
     }
 
-    /// A save that failed keeps what was typed.
+    /// A save that failed keeps what was typed, a refused value stays to be corrected.
     private func saveClosed() {
-        guard link.session.replies.contains(where: { $0.key == nil && $0.ok }) else { return }
-        draft = ConfigDraft()
+        let replies = link.session.replies
+        guard replies.contains(where: { $0.key == nil && $0.ok }) else { return }
+        for r in replies where r.ok { if let key = r.key { draft.forget(key) } }
         link.loadConfig()
     }
 }
