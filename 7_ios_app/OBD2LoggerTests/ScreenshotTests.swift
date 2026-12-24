@@ -25,16 +25,29 @@ final class ScreenshotTests: XCTestCase {
             ("9_faults", AnyView(NavigationStack { FaultCodesView() })),
             ("10_connect", AnyView(ConnectView())),
         ]
+        // a window without a scene stays blank
+        let limit = Date().addingTimeInterval(20)
+        var scene: UIWindowScene?
+        while scene == nil && Date() < limit {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState != .background }
+        }
+        let shownIn = try XCTUnwrap(scene, "the app has no window scene")
+        var pictures = Set<Data>()
         for (name, view) in screens {
             for (suffix, scheme, size) in [("", ColorScheme.light, DynamicTypeSize.large), ("_dark_large", .dark, .accessibility2)] {
                 let shown = view.environment(link).environment(\.colorScheme, scheme).environment(\.dynamicTypeSize, size)
-                let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 1100))
+                let window = UIWindow(windowScene: shownIn)
+                window.frame = CGRect(x: 0, y: 0, width: 393, height: 1100)
                 window.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
                 window.rootViewController = UIHostingController(rootView: shown)
                 window.makeKeyAndVisible()
                 RunLoop.main.run(until: Date().addingTimeInterval(1.5))
                 let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
-                try XCTUnwrap(image.pngData()).write(to: folder.appendingPathComponent("\(name)\(suffix).png"))
+                let png = try XCTUnwrap(image.pngData())
+                XCTAssert(pictures.insert(png).inserted, "\(name)\(suffix) is blank or shows another screen")
+                try png.write(to: folder.appendingPathComponent("\(name)\(suffix).png"))
+                window.isHidden = true
             }
         }
     }
