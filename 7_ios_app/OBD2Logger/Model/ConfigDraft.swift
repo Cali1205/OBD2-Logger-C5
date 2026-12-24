@@ -25,7 +25,7 @@ struct ConfigDraft: Equatable {
         cleared.remove(key)
     }
 
-    /// Removes a stored secret, which an empty field does not. Only where the logger allows an empty value (min 0).
+    /// Removes a stored secret, which an empty field does not. Only where the logger allows an empty value.
     mutating func clear(_ key: String) {
         cleared.insert(key)
         typed[key] = nil
@@ -39,7 +39,7 @@ struct ConfigDraft: Equatable {
         for e in config {
             let key = e.meta.key
             if cleared.contains(key) {
-                if e.meta.min == 0 && !e.value.isEmpty { c[key] = "" }
+                if e.meta.canBeEmpty && !e.value.isEmpty { c[key] = "" }
                 continue
             }
             guard let v = typed[key], v != Self.original(e) else { continue }

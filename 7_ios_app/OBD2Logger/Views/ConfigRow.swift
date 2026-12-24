@@ -42,7 +42,7 @@ struct ConfigRow: View {
             } else if !l.help.isEmpty {
                 Text(l.help).font(.caption).foregroundStyle(.secondary)
             }
-            if entry.meta.secret && entry.value == "***" && entry.meta.min == 0 {
+            if entry.meta.secret && entry.value == "***" && entry.meta.canBeEmpty {
                 if draft.isCleared(entry.meta.key) {
                     Text("Will be removed when you save").font(.caption)
                 } else {

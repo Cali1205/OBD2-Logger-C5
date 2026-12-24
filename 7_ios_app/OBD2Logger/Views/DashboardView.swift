@@ -266,7 +266,7 @@ private struct CarMap: View {
                 Label("Where is my car", systemImage: "figure.walk")
                 if let at = staleSince {
                     HStack(spacing: 4) {
-                        Text("Position from")
+                        Text("Last seen")
                         AgeText(at)
                     }
                     .foregroundStyle(.secondary)

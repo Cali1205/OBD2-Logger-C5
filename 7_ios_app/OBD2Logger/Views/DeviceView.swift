@@ -47,7 +47,9 @@ struct DeviceView: View {
                     warning("Stored lines lost since the logger started: \(lost)", next: "The storage was full. Let the logger upload more often, for example over this iPhone's hotspot.")
                 }
                 if let e = s.upload_err, !e.isEmpty {
-                    warning("Last upload failed: \(e)", next: "Check WiFi and upload server under Settings, then tap Upload now.")
+                    warning("Last upload failed: \(e)", next: e.hasPrefix("HTTP 401") || e.hasPrefix("HTTP 403")
+                            ? "The server refuses the token. Enter it again under Settings › Upload."
+                            : "Check WiFi and upload server under Settings, then tap Upload now.")
                 }
                 if s.pairing { Label("Pairing is open for new iPhones", systemImage: "lock.open") }
                 Button { link.uploadNow() } label: { Label("Upload now", systemImage: "icloud.and.arrow.up") }
@@ -98,12 +100,15 @@ struct DeviceView: View {
         Section {
             NavigationLink { ConfigView() } label: { Label("Settings", systemImage: "slider.horizontal.3") }
             NavigationLink { FaultCodesView() } label: { Label("Fault codes", systemImage: "wrench.and.screwdriver") }
-            NavigationLink { FirmwareView(release: $release) } label: { Label("Firmware", systemImage: "arrow.down.circle") }
-                .badge(updateNote.map { Text($0) })
-            NavigationLink { SnifferView() } label: { Label("CAN sniffer", systemImage: "waveform.path.ecg") }
-                .badge(link.sniffer.running ? Text("Listening") : nil)
+            NavigationLink { FirmwareView(release: $release) } label: { row("Firmware", "arrow.down.circle", updateNote) }
+            NavigationLink { SnifferView() } label: { row("CAN sniffer", "waveform.path.ecg", link.sniffer.running ? "Listening" : nil) }
             NavigationLink { DiagnosisView() } label: { Label("Diagnosis", systemImage: "stethoscope") }
         }
+    }
+
+    /// A `badge` on the link itself lands behind the arrow.
+    private func row(_ title: String, _ icon: String, _ note: String?) -> some View {
+        LabeledContent { if let note { Text(note) } } label: { Label(title, systemImage: icon) }
     }
 
     private var updateNote: String? {

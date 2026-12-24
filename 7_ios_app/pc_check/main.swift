@@ -334,7 +334,7 @@ check(store.history("a", now: at(4000)).map(\.value) == [4], "old points dropped
 func entry(_ key: String, _ type: ConfigType, _ min: Double, _ secret: Bool, _ value: String) -> ConfigEntry {
     ConfigEntry(meta: ConfigMeta(key: key, type: type, min: min, max: 64, secret: secret), value: value)
 }
-let entries = [entry("wifi1_pass", .str, 0, true, "***"), entry("ble_pin", .str, 6, true, "***"), entry("v_awake", .real, 6, false, "13.2")]
+let entries = [entry("wifi1_pass", .str, 0, true, "***"), entry("ble_pin", .int, 0, true, "***"), entry("v_awake", .real, 6, false, "13.2")]
 var draft = ConfigDraft()
 check(draft.isEmpty && draft.text(entries[0]) == "" && draft.text(entries[2]) == "13.2" && draft.changes(entries).isEmpty, "untouched")
 draft.set("wifi1_pass", ""); draft.set("v_awake", "13.2")

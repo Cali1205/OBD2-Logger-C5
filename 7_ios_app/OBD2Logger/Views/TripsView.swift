@@ -17,7 +17,7 @@ struct TripsView: View {
         let summaries = link.session.summaries
         NavigationStack {
             List {
-                ConnectionBanner().bannerRow()
+                Section { ConnectionBanner().bannerRow() }
                 if !summaries.isEmpty {
                     Picker("Show", selection: $filter) {
                         ForEach(Filter.allCases, id: \.self) { Text($0.rawValue) }

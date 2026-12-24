@@ -101,6 +101,9 @@ struct ConfigMeta: Equatable {
     var max: Double
     var secret: Bool
 
+    /// A number always has a value, the PIN too.
+    var canBeEmpty: Bool { type == .str && min == 0 }
+
     /// nil if the value is acceptable, else a reason.
     func problem(with value: String) -> String? {
         switch type {

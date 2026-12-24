@@ -58,7 +58,7 @@ struct ValuesView: View {
     private var groups: [(String, [String])] {
         let byGroup = Dictionary(grouping: link.session.signals.names.filter(matches)) { Signals.info($0).group }
         return byGroup.keys.sorted().map { g in
-            (g, byGroup[g]!.sorted { (Signals.info($0).title, $0) < (Signals.info($1).title, $1) })
+            (g, byGroup[g]!.sorted { Signals.info($0).title.localizedStandardCompare(Signals.info($1).title) == .orderedAscending })   // module 2 before 10
         }
     }
 

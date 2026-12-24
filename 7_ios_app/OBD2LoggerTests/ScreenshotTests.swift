@@ -58,9 +58,9 @@ final class ScreenshotTests: XCTestCase {
         let status = #"status {"state":"active","vbat":14.21,"pending":true,"wifi":"","upload_s":5400,"jolt_s":-1,"uptime_s":5321,"rounds":118,"fw":"1.2.0+abc1234","heap":81234,"pairing":false,"vehicle":"car","card":false,"trip_s":-1,"charge_s":-1,"wifi_err":"","store":"flash","buf_pct":34,"lost":0,"upload_err":"HTTP 401","reset":"power-on"}"#
         let lines = [
             "hello 1.2.0+abc1234 OBD2-Logger", status,
-            "live 5321000 gps_lat=48.1,gps_lon=9.1,soc_raw=180,voltage_v=398.5,current_a=-12.31,soc_pct=73.4,soc_bms_pct=71.2,power_kw=-4.9,range_km=312,outside_temp_c=7.5,batt_temp_max_c=23.4,batt_temp_min_c=21.1,cell_max_v=3.912,cell_min_v=3.898,aux12_v=14.3,aux12_soc_pct=92,odometer_km=12345,energy_content_kwh=56.4,battery_kwh=77,speed_kmh=0,\(modules)",
-            "trip 1000 duration_s=2400i,soc_start=80,soc_end=68,odo_start=12300,odo_end=12342,distance_km=42.1,energy_kwh=8.7,recup_kwh=1.9,kwh_per_100km=20.7,speed_max_kmh=118,outside_temp_c=7.5,lat_start=48.1,lon_start=9.1,lat_end=48.2,lon_end=9.2,start_utc_s=\(utc - 90000)i",
-            "charge 2000 duration_s=5400i,soc_start=42,soc_end=80,energy_kwh=29.3,power_max_kw=11.1,power_avg_kw=10.8,dc=0i,lat=48.1,lon=9.1,start_utc_s=\(utc - 50000)i",
+            "live 5321000 gps_lat=52.52,gps_lon=13.40,soc_raw=180,voltage_v=398.5,current_a=-12.31,soc_pct=73.4,soc_bms_pct=71.2,power_kw=-4.9,range_km=312,outside_temp_c=7.5,batt_temp_max_c=23.4,batt_temp_min_c=21.1,cell_max_v=3.912,cell_min_v=3.898,aux12_v=14.3,aux12_soc_pct=92,odometer_km=12345,energy_content_kwh=56.4,battery_kwh=77,speed_kmh=0,\(modules)",
+            "trip 1000 duration_s=2400i,soc_start=80,soc_end=68,odo_start=12300,odo_end=12342,distance_km=42.1,energy_kwh=8.7,recup_kwh=1.9,kwh_per_100km=20.7,speed_max_kmh=118,outside_temp_c=7.5,lat_start=52.52,lon_start=13.40,lat_end=52.39,lon_end=13.06,start_utc_s=\(utc - 90000)i",
+            "charge 2000 duration_s=5400i,soc_start=42,soc_end=80,energy_kwh=29.3,power_max_kw=11.1,power_avg_kw=10.8,dc=0i,lat=52.52,lon=13.40,start_utc_s=\(utc - 50000)i",
             "trip 3000 duration_s=900i,soc_start=75,soc_end=73,distance_km=9.4,energy_kwh=1.6,recup_kwh=0.5,kwh_per_100km=17.0,speed_max_kmh=72,start_utc_s=\(utc - 7200)i",
             "meta wifi1_ssid str 0 32 0", "cfg wifi1_ssid=Home", "meta wifi1_pass str 0 64 1", "cfg wifi1_pass=***",
             "meta wifi2_ssid str 0 32 0", "cfg wifi2_ssid=", "meta wifi2_pass str 0 64 1", "cfg wifi2_pass=",
