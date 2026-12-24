@@ -20,6 +20,7 @@ final class Sniffer {
     private(set) var started: Date?
     private(set) var names: [String: String]         // "ecu:<id>" and "did:<req>:<did>" -> label, as in the panel
     private(set) var recordings: [URL] = []
+    private(set) var loading: URL?                   // the recording being decoded
 
     @ObservationIgnored private var pending: [SniffFrame] = []
     @ObservationIgnored private var file: FileHandle?
@@ -28,7 +29,7 @@ final class Sniffer {
     @ObservationIgnored private var offset: TimeInterval?          // phone clock minus logger clock
     @ObservationIgnored private var counted: [(at: Date, frames: Int)] = []
     @ObservationIgnored private var marks = 0
-    private let rawKeep = 400
+    private static let rawKeep = 400
 
     var running: Bool { state != .off }
 
@@ -43,7 +44,7 @@ final class Sniffer {
         guard state == .off else { return }
         decoder = SniffDecoder()
         frames = 0; rate = 0; lost = 0; raw = []; pending = []; counted = []; marks = 0
-        offset = nil; endReason = nil; started = Date()
+        offset = nil; endReason = nil; started = Date(); loading = nil
         state = .starting
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd-HHmmss"
@@ -122,8 +123,8 @@ final class Sniffer {
         write(batch.map(\.candump).joined(separator: "\n") + "\n")
         for f in batch { decoder.frame(f) }
         frames += batch.count
-        raw.append(contentsOf: batch.suffix(rawKeep))
-        if raw.count > rawKeep { raw.removeFirst(raw.count - rawKeep) }
+        raw.append(contentsOf: batch.suffix(Self.rawKeep))
+        if raw.count > Self.rawKeep { raw.removeFirst(raw.count - Self.rawKeep) }
         let now = Date()
         counted.append((now, batch.count))
         counted.removeAll { now.timeIntervalSince($0.at) > 3 }
@@ -147,28 +148,44 @@ final class Sniffer {
         recordings = files.filter { $0.pathExtension == "log" }.sorted { $0.lastPathComponent > $1.lastPathComponent }
     }
 
-    /// Shows a recording from earlier; only while not sniffing.
+    /// Shows a recording from earlier; only while not sniffing. Decoded off the main thread: files get large.
     func open(_ url: URL) {
-        guard state == .off, let text = try? String(contentsOf: url, encoding: .utf8) else { return }
+        guard state == .off else { return }
+        loading = url
+        DispatchQueue.global(qos: .userInitiated).async {
+            let file = Sniffer.read(url)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.loading == url, self.state == .off else { return }
+                self.loading = nil
+                guard let file else { return }
+                self.decoder = file.decoder; self.frames = file.frames; self.raw = file.raw
+                self.rate = 0; self.lost = 0; self.endReason = nil; self.started = nil
+                self.recording = url
+            }
+        }
+    }
+
+    static func read(_ url: URL) -> (decoder: SniffDecoder, frames: Int, raw: [SniffFrame])? {
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
         var d = SniffDecoder()
-        var frameLines: [SniffFrame] = []
+        var frames = 0
+        var raw: [SniffFrame] = []
         for line in text.split(whereSeparator: \.isNewline) {
             let s = String(line)
             d.line(s)
             if s.hasPrefix("("), let r = s.range(of: ") can0 "), let t = Double(s[s.index(after: s.startIndex)..<r.lowerBound]),
                let f = SniffFrame.frame(t: t, body: s[r.upperBound...]) {
-                frameLines.append(f)
+                frames += 1
+                raw.append(f)
+                if raw.count >= 2 * rawKeep { raw.removeFirst(rawKeep) }
             }
         }
-        decoder = d
-        frames = frameLines.count
-        raw = Array(frameLines.suffix(rawKeep))
-        rate = 0; lost = 0; endReason = nil; started = nil
-        recording = url
+        return (d, frames, Array(raw.suffix(rawKeep)))
     }
 
     func delete(_ url: URL) {
         guard url != recording || state == .off else { return }
+        if url == loading { loading = nil }
         try? FileManager.default.removeItem(at: url)
         if url == recording { recording = nil; decoder = SniffDecoder(); frames = 0; raw = [] }
         refreshRecordings()
@@ -178,15 +195,8 @@ final class Sniffer {
 
     // MARK: names and times
 
-    func ecuName(_ id: UInt32?, ext: Bool) -> String {
-        guard let id else { return "?" }
-        return names["ecu:\(id)"] ?? UDS.ecuNames[id] ?? UDS.hexId(id, ext: ext)
-    }
-
-    func didName(req: UInt32?, did: UInt16) -> String {
-        guard let req else { return UDS.didNames[did] ?? "" }
-        return names["did:\(req):\(did)"] ?? UDS.didNames[did] ?? ""
-    }
+    func ecuName(_ id: UInt32?, ext: Bool) -> String { UDS.ecuName(id, ext: ext, names: names) }
+    func didName(req: UInt32?, did: UInt16) -> String { UDS.didName(req: req, did: did, names: names) }
 
     func setName(_ key: String, _ value: String) {
         let v = value.trimmingCharacters(in: .whitespaces)
@@ -194,37 +204,12 @@ final class Sniffer {
         UserDefaults.standard.set(names, forKey: "sniff-names")
     }
 
-    /// Wall-clock time of a moment on the logger's clock, when known.
-    func date(_ t: Double) -> Date? { decoder.clock.map { $0.date.addingTimeInterval(t - $0.t) } }
+    func timeText(_ t: Double) -> String { decoder.timeText(t) }
 
-    func timeText(_ t: Double) -> String {
-        guard let d = date(t) else { return String(format: "%.3f s", t) }
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm:ss.SSS"
-        return f.string(from: d)
-    }
-
-    /// The flow as text, with notes as headings: for a message or a forum post.
-    func transcript() -> String {
-        var out: [String] = []
-        for r in decoder.rows {
-            if r.kind == .note { out.append("\n### \(timeText(r.t))  \(r.text)"); continue }
-            var line = "\(timeText(r.t))  \(ecuName(r.req ?? r.rid, ext: r.ext))  \(r.text)"
-            if let d = r.did { let n = didName(req: r.req, did: d); if !n.isEmpty { line += " (\(n))" } }
-            line += "\n    → \(UDS.hex(r.q))"
-            if let a = r.a {
-                if r.isNegative, a.count > 2 { line += "\n    ← NRC \(UDS.hex2(a[2])) \(UDS.nrc[a[2]] ?? "")" }
-                else {
-                    let shown = r.shownAnswer ?? a, text = UDS.ascii(shown)
-                    line += "\n    ← \(UDS.hex(shown))" + (text.isEmpty ? "" : "  “\(text)”")
-                }
-                if let ms = r.latencyMs { line += "  (\(ms) ms)" }
-            } else {
-                line += "\n    ← " + (r.pending > 0 ? "pending" : "no answer")
-            }
-            out.append(line)
-        }
-        return out.joined(separator: "\n") + "\n"
+    /// Makes the transcript from what is there now: the share sheet calls it off the main thread.
+    func transcriptExport() -> () -> String {
+        let decoder = decoder, names = names
+        return { decoder.transcript(names: names) }
     }
 
     private static func iso(_ d: Date) -> String {

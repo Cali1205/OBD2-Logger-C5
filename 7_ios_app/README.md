@@ -99,8 +99,13 @@ From then on it works over Bluetooth.
 
 | File | Contents |
 |---|---|
-| `OBD2Logger/Link/LoggerLink.swift` | the connection: scanning, pairing, reconnecting, commands, update |
+| `OBD2Logger/Link/LoggerLink.swift` | the connection: scanning, pairing, reconnecting, commands, update pumping |
+| `OBD2Logger/Model/LoggerSession.swift` | what the logger told us, and the handling of every message (no Bluetooth) |
 | `OBD2Logger/Model/LoggerProtocol.swift` | assembling lines, parsing messages, checking input, update window |
+| `OBD2Logger/Model/LoggerState.swift`, `OtaState.swift` | typed logger state, miss reasons, config replies, update state |
+| `OBD2Logger/Model/SignalStore.swift` | newest values and 30 minutes of history, the last known state across launches |
+| `OBD2Logger/Model/ConfigDraft.swift` | changes and problems of edited settings |
+| `OBD2Logger/Model/TripStats.swift`, `ChargeEstimate.swift` | sums per month and CSV export; time to a charge level |
 | `OBD2Logger/Model/Signals.swift` | **generated** from jolt's `meb.js`: `node ../3_firmware/tools/gen_signals_swift.js <jolt>/frontend/platforms/meb.js > OBD2Logger/Model/Signals.swift` |
 | `OBD2Logger/Model/ConfigCatalog.swift` | labels and help texts of the settings |
 | `OBD2Logger/Model/SniffDecoder.swift` | the sniffer's UDS decoder, a port of the one in `3_firmware/main/sniff.html` |
@@ -110,4 +115,4 @@ From then on it works over Bluetooth.
 | `OBD2Logger/Car2X/` | the ITS-G5 decoder and the frame stream behind the Car2X tab |
 | `OBD2Logger/Views/` | the tabs and the sniffer |
 | `OBD2LoggerTests/` | XCTest for the protocol part (in Xcode: Cmd-U) |
-| `pc_check/` | the same checks without Xcode (also the sniffer decoder against the panel's test capture), plus the type check of the connection and the sniffer session |
+| `pc_check/` | checks without Xcode of everything but Bluetooth and the views (also the sniffer decoder against the panel's test capture), plus the type check of the connection |

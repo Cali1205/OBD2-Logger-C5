@@ -8,7 +8,7 @@ final class DataLog {
     }
     static let keepDays = 60
 
-    let folder: URL
+    private let folder: URL
     private var file: FileHandle?
     private var day = ""
     private let stamp: DateFormatter = {
@@ -51,21 +51,38 @@ final class DataLog {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("summaries.txt")
     }
 
-    /// One "<arrival, seconds since 1970> <line as received>" per summary; the arrival time rebuilds its date.
+    static var snapshotFile: URL { summaryFile.deletingLastPathComponent().appendingPathComponent("signals.json") }
+
+    /// One "<arrival, seconds since 1970> <line as received>" per summary; the arrival time rebuilds its date,
+    /// 0 marks a replay the logger could not date. In the order they came.
     static func loadSummaries(from url: URL = summaryFile) -> [Summary] {
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
-        return text.split(whereSeparator: \.isNewline).compactMap { row in
-            guard let sp = row.firstIndex(of: " "), let t = Double(row[..<sp]) else { return nil }
-            return Summary(line: String(row[row.index(after: sp)...]), now: Date(timeIntervalSince1970: t))
-        }.sorted { $0.received > $1.received }
+        rows(url).compactMap(summary)
     }
 
-    static func keep(_ line: String, arrived: Date, in url: URL = summaryFile) {
+    private static func rows(_ url: URL) -> [Substring] {
+        (try? String(contentsOf: url, encoding: .utf8))?.split(whereSeparator: \.isNewline) ?? []
+    }
+
+    private static func summary(_ row: Substring) -> Summary? {
+        guard let sp = row.firstIndex(of: " "), let t = Double(row[..<sp]) else { return nil }
+        return Summary(line: String(row[row.index(after: sp)...]), now: Date(timeIntervalSince1970: t), fresh: t > 0)
+    }
+
+    private static func row(_ line: String, _ arrived: Date?) -> String { "\(arrived?.timeIntervalSince1970 ?? 0) \(line)\n" }
+
+    static func keep(_ line: String, arrived: Date?, in url: URL = summaryFile) {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         if !FileManager.default.fileExists(atPath: url.path) { _ = FileManager.default.createFile(atPath: url.path, contents: nil) }
         guard let h = try? FileHandle(forWritingTo: url) else { return }
         _ = try? h.seekToEnd()
-        try? h.write(contentsOf: Data("\(arrived.timeIntervalSince1970) \(line)\n".utf8))
+        try? h.write(contentsOf: Data(row(line, arrived).utf8))
         try? h.close()
+    }
+
+    /// Rewrites the file with this line in place of what was kept of the same trip or charge.
+    static func replace(_ s: Summary, line: String, arrived: Date, in url: URL = summaryFile) {
+        let others = rows(url).filter { summary($0)?.same(as: s) != true }
+        let text = others.map { "\($0)\n" }.joined() + row(line, arrived)
+        try? Data(text.utf8).write(to: url, options: .atomic)
     }
 }

@@ -4,14 +4,15 @@ import SwiftUI
 struct DashboardView: View {
     @Environment(LoggerLink.self) private var link
 
-    private var r: Reading? { link.latest }
+    private var signals: SignalStore { link.session.signals }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
                     ConnectionBanner()
-                    SocRing(soc: r?["soc_pct"], power: r?["power_kw"])
+                    // an old power would claim that the car is charging right now
+                    SocRing(soc: signals["soc_pct"], power: signals.isStale("power_kw", now: Date()) ? nil : signals["power_kw"])
                         .frame(height: 220)
                         .padding(.top, 8)
                     SessionLine()
@@ -25,21 +26,21 @@ struct DashboardView: View {
                         Tile(name: "aux12_v", fallback: "vbat_v", title: "12 V", symbol: "minus.plus.batteryblock")
                         Tile(name: "odometer_km", title: "Odometer", symbol: "gauge.with.dots.needle.bottom.50percent")
                     }
-                    if let lat = r?["gps_lat"], let lon = r?["gps_lon"] {
+                    if let lat = signals["gps_lat"], let lon = signals["gps_lon"] {
                         CarMap(coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon))
                     }
-                    if let at = link.latestAt {
-                        Text("As of \(at.formatted(date: .omitted, time: .standard))")
+                    if let at = signals.latestAt {
+                        Text("As of \(at.formatted(date: .abbreviated, time: .standard))")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 .padding()
             }
-            .navigationTitle(link.deviceName ?? "Car")
+            .navigationTitle(link.session.deviceName ?? "Car")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    if let s = link.status, link.phase == .ready {
-                        let st = Format.state(s.state)
+                    if let s = link.session.status, link.phase == .ready {
+                        let st = Format.state(s.loggerState)
                         Label(st.0, systemImage: st.2).labelStyle(.iconOnly).foregroundStyle(st.1)
                             .accessibilityLabel(st.0)
                     }
@@ -63,16 +64,16 @@ struct SessionLine: View {
     }
 
     private func describe() -> (String, String, Color) {
-        guard link.phase == .ready, let s = link.status, let at = link.statusAt else {
+        guard link.phase == .ready, let s = link.session.status, let at = link.session.statusAt else {
             return ("Not connected. The logger records trips on its own; they show up here on the next connect.", "car.side", .secondary)
         }
         func since(_ secs: Int) -> String { at.addingTimeInterval(-Double(secs)).formatted(date: .omitted, time: .shortened) }
         if let c = s.charge_s, c >= 0 { return ("Charge being recorded since \(since(c))", "bolt.car", .green) }
         if let t = s.trip_s, t >= 0 { return ("Trip being recorded since \(since(t))", "car.side.fill", .green) }
-        switch s.state {
-        case "active", "usb": return ("No trip running. One starts as soon as the car moves.", "car.side", .secondary)
-        case "sleep", "setup": return ("Car off: the trip is closed. Switching on starts reading again.", "moon.zzz", .indigo)
-        default: let st = Format.state(s.state); return (st.0, st.2, st.1)
+        switch s.loggerState {
+        case .active, .usb: return ("No trip running. One starts as soon as the car moves.", "car.side", .secondary)
+        case .sleep, .setup: return ("Car off: the trip is closed. Switching on starts reading again.", "moon.zzz", .indigo)
+        default: let st = Format.state(s.loggerState); return (st.0, st.2, st.1)
         }
     }
 }
@@ -118,13 +119,13 @@ struct Tile: View {
     let symbol: String
 
     var body: some View {
-        let key = link.latest?[name] != nil ? name : (fallback ?? name)
+        let key = link.session.signals[name] != nil ? name : (fallback ?? name)
         NavigationLink {
             SignalDetail(name: key)
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 Label(title, systemImage: symbol).font(.caption).foregroundStyle(.secondary)
-                Text(Format.signal(key, link.latest?[key]))
+                Text(Format.signal(key, link.session.signals[key]))
                     .font(.title3.weight(.semibold)).monospacedDigit()
                     .lineLimit(1).minimumScaleFactor(0.6)
             }

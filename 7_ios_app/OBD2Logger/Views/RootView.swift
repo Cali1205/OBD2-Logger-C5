@@ -39,7 +39,8 @@ struct ConnectionBanner: View {
     private var message: (text: String, color: Color)? {
         switch link.phase {
         case .ready:
-            if let at = link.latestAt, Date().timeIntervalSince(at) > 30, ["active", "usb"].contains(link.status?.state ?? "") {
+            let state = link.session.status?.loggerState
+            if link.session.signals.latestRound != nil, let at = link.session.signals.latestAt, Date().timeIntervalSince(at) > 30, state == .active || state == .usb {
                 return ("No values for \(Int(Date().timeIntervalSince(at))) s", .orange)
             }
             return nil

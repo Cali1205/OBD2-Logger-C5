@@ -83,7 +83,10 @@ struct SniffDid: Identifiable, Equatable {
 }
 
 struct SniffDecoder {
+    private static let keepRows = 5000           // a recording's file keeps everything
     private(set) var rows: [SniffTx] = []
+    private var droppedRows = 0
+    private var droppedRequests = 0
     private(set) var dids: [String: SniffDid] = [:]
     private(set) var pair: [UInt32: UInt32] = [:]          // answer id -> request id, learnt
     private(set) var clock: (t: Double, date: Date)?        // from a "#clock" note
@@ -110,7 +113,21 @@ struct SniffDecoder {
             if let d = UDS.isoDate(String(text.dropFirst(7))) { clock = (t, d) }
             return
         }
-        rows.append(SniffTx(id: rows.count, kind: .note, t: t, text: text))
+        rows.append(SniffTx(id: nextId, kind: .note, t: t, text: text))
+        trim()
+    }
+
+    /// All requests so far, also the ones no longer kept.
+    var requests: Int { droppedRequests + rows.filter { $0.kind == .tx }.count }
+    private var nextId: Int { droppedRows + rows.count }
+
+    private mutating func trim() {
+        guard rows.count > Self.keepRows + 500 else { return }      // in chunks, not on every row
+        let n = rows.count - Self.keepRows
+        droppedRequests += rows.prefix(n).filter { $0.kind == .tx }.count
+        droppedRows += n
+        rows.removeFirst(n)
+        open = open.compactMap { $0.row >= n ? (req: $0.req, row: $0.row - n) : nil }
     }
 
     mutating func frame(_ f: SniffFrame) {
@@ -131,13 +148,14 @@ struct SniffDecoder {
             else { asm[f.id] = a }
         default: break
         }
+        trim()
     }
 
     private mutating func msg(_ t: Double, _ id: UInt32, _ ext: Bool, _ d: [UInt8]) {
         guard let d0 = d.first else { return }
         if d0 & 0x40 == 0 {                                                  // a request
             let (text, w) = UDS.describe(d)
-            rows.append(SniffTx(id: rows.count, kind: .tx, t: t, req: id, ext: ext, q: d, text: text, write: w))
+            rows.append(SniffTx(id: nextId, kind: .tx, t: t, req: id, ext: ext, q: d, text: text, write: w))
             setOpen(id, rows.count - 1)
             return
         }
@@ -154,11 +172,11 @@ struct SniffDecoder {
             if let ri, let req = rows[ri].req { pair[id] = req }
         }
         if ri == nil {
-            rows.append(SniffTx(id: rows.count, kind: .tx, t: t, req: nil, ext: ext, text: "(no request) " + (UDS.services[sid] ?? UDS.hex2(sid))))
+            rows.append(SniffTx(id: nextId, kind: .tx, t: t, req: nil, ext: ext, text: "(no request) " + (UDS.services[sid] ?? UDS.hex2(sid))))
             ri = rows.count - 1
         } else if rows[ri!].a != nil && rows[ri!].pending == 0 {           // a second answer to one request (functional)
             var c = rows[ri!]
-            c = SniffTx(id: rows.count, kind: c.kind, t: c.t, req: c.req, ext: c.ext, q: c.q, text: c.text, write: c.write)
+            c = SniffTx(id: nextId, kind: c.kind, t: c.t, req: c.req, ext: c.ext, q: c.q, text: c.text, write: c.write)
             rows.append(c); ri = rows.count - 1
         }
         let r = ri!
@@ -188,6 +206,38 @@ struct SniffDecoder {
         e.reads += 1; e.t = r.t; e.written = e.written || wr
         dids[key] = e
     }
+
+    /// Wall-clock time of a moment on the logger's clock, when known.
+    func timeText(_ t: Double) -> String {
+        guard let clock else { return String(format: "%.3f s", t) }
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss.SSS"
+        return f.string(from: clock.date.addingTimeInterval(t - clock.t))
+    }
+
+    /// The flow as text, with notes as headings: for a message or a forum post.
+    func transcript(names: [String: String]) -> String {
+        var out: [String] = []
+        if droppedRows > 0 { out.append("(\(droppedRows) earlier lines are only in the recording file)") }
+        for r in rows {
+            if r.kind == .note { out.append("\n### \(timeText(r.t))  \(r.text)"); continue }
+            var line = "\(timeText(r.t))  \(UDS.ecuName(r.req ?? r.rid, ext: r.ext, names: names))  \(r.text)"
+            if let d = r.did { let n = UDS.didName(req: r.req, did: d, names: names); if !n.isEmpty { line += " (\(n))" } }
+            line += "\n    → \(UDS.hex(r.q))"
+            if let a = r.a {
+                if r.isNegative, a.count > 2 { line += "\n    ← NRC \(UDS.hex2(a[2])) \(UDS.nrc[a[2]] ?? "")" }
+                else {
+                    let shown = r.shownAnswer ?? a, text = UDS.ascii(shown)
+                    line += "\n    ← \(UDS.hex(shown))" + (text.isEmpty ? "" : "  “\(text)”")
+                }
+                if let ms = r.latencyMs { line += "  (\(ms) ms)" }
+            } else {
+                line += "\n    ← " + (r.pending > 0 ? "pending" : "no answer")
+            }
+            out.append(line)
+        }
+        return out.joined(separator: "\n") + "\n"
+    }
 }
 
 /// Names and rules of UDS (ISO 14229) and KWP2000, as far as the sniffer needs them.
@@ -197,18 +247,29 @@ enum UDS {
         0x31: "Routine", 0x34: "RequestDownload", 0x35: "RequestUpload", 0x36: "TransferData", 0x37: "TransferExit",
         0x3D: "WriteMem", 0x3E: "TesterPresent", 0x85: "DTCSetting", 0x1A: "KWP ReadEcuId", 0x21: "KWP ReadLocalId",
         0x3B: "KWP WriteLocalId"]
-    static let writes: Set<UInt8> = [0x11, 0x14, 0x27, 0x28, 0x2C, 0x2E, 0x2F, 0x31, 0x34, 0x35, 0x36, 0x37, 0x3B, 0x3D, 0x85]
+    private static let writes: Set<UInt8> = [0x11, 0x14, 0x27, 0x28, 0x2C, 0x2E, 0x2F, 0x31, 0x34, 0x35, 0x36, 0x37, 0x3B, 0x3D, 0x85]
     static let nrc: [UInt8: String] = [0x10: "generalReject", 0x11: "serviceNotSupported", 0x12: "subFunctionNotSupported",
         0x13: "incorrectLength", 0x14: "responseTooLong", 0x21: "busyRepeatRequest", 0x22: "conditionsNotCorrect",
         0x24: "requestSequenceError", 0x31: "requestOutOfRange", 0x33: "securityAccessDenied", 0x35: "invalidKey",
         0x36: "exceededAttempts", 0x37: "timeDelayNotExpired", 0x70: "uploadDownloadNotAccepted",
         0x72: "generalProgrammingFailure", 0x78: "responsePending", 0x7E: "subFunctionNotInSession", 0x7F: "serviceNotInSession"]
-    static let didNames: [UInt16: String] = [0xF186: "active session", 0xF187: "part number", 0xF189: "SW version",
+    private static let didNames: [UInt16: String] = [0xF186: "active session", 0xF187: "part number", 0xF189: "SW version",
         0xF18C: "serial number", 0xF190: "VIN", 0xF191: "HW number", 0xF197: "system name", 0xF19E: "ODX file",
         0xF1A2: "ODX version", 0xF1A3: "HW version", 0xF17C: "FAZIT", 0x0600: "coding"]
     /// control units known from the jolt MEB profile, by request identifier
-    static let ecuNames: [UInt32: String] = [0x17FC007B: "BMS", 0x746: "CLIMATE", 0x710: "AKKU11", 0x17FC0076: "VEHICLE",
+    private static let ecuNames: [UInt32: String] = [0x17FC007B: "BMS", 0x746: "CLIMATE", 0x710: "AKKU11", 0x17FC0076: "VEHICLE",
         0x17FC00B9: "DCDC", 0x744: "CHARGER"]
+
+    /// `names`: the user's own labels, "ecu:<id>" and "did:<req>:<did>".
+    static func ecuName(_ id: UInt32?, ext: Bool, names: [String: String]) -> String {
+        guard let id else { return "?" }
+        return names["ecu:\(id)"] ?? ecuNames[id] ?? hexId(id, ext: ext)
+    }
+
+    static func didName(req: UInt32?, did: UInt16, names: [String: String]) -> String {
+        guard let req else { return didNames[did] ?? "" }
+        return names["did:\(req):\(did)"] ?? didNames[did] ?? ""
+    }
 
     /// Where the answer to a request is expected from, where the rule is known. Everything else is learnt.
     static func expectedResponse(_ req: UInt32) -> UInt32? {

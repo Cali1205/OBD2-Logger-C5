@@ -14,11 +14,14 @@ enum CBCharacteristicWriteType: Int { case withResponse, withoutResponse }
 let CBAdvertisementDataLocalNameKey = "kCBAdvDataLocalName"
 let CBCentralManagerScanOptionAllowDuplicatesKey = "kCBScanOptionAllowDuplicates"
 let CBATTErrorDomain = "CBATTErrorDomain"
+let CBErrorDomain = "CBErrorDomain"
+
+struct CBError {
+    enum Code: Int { case peerRemovedPairingInformation = 14, encryptionTimedOut = 15 }
+}
 
 struct CBATTError {
     enum Code: Int { case insufficientAuthentication = 5, insufficientEncryption = 15 }
-    static let insufficientAuthentication = Code.insufficientAuthentication
-    static let insufficientEncryption = Code.insufficientEncryption
 }
 
 class CBAttribute: NSObject { var uuid = CBUUID(string: "") }

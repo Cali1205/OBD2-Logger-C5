@@ -23,6 +23,7 @@ enum ItsG5Decoder {
         var btpDstPort: Int?
         var spatPhase: SpatTemParser.Phase?
         var denmCause: DenmParser.Cause?
+        var denmValidity: Int?          // seconds, 0: cancelled
         var cam: CamParser.State?
         var secured: Bool?
     }
@@ -111,6 +112,7 @@ enum ItsG5Decoder {
                 btpDstPort: dstPort,
                 spatPhase: msgType == .spatem ? SpatTemParser.extractPhase(p, btpOff: btpOff) : nil,
                 denmCause: denm?.cause,
+                denmValidity: denm?.validityS,
                 cam: cam,
                 secured: secured
             )

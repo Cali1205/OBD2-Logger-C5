@@ -48,21 +48,31 @@ struct Summary: Identifiable {
     enum Kind: String { case trip, charge }
     let id = UUID()
     let kind: Kind
-    let received: Date       // when it ended
+    let started: Date?       // nil: the logger could not say when
+    let ended: Date?
     let reading: Reading
 
-    /// "trip|charge <start_ms> <fields>": sent as it ends (now), or replayed later with "ago_s" = seconds since its start.
-    init?(line: String, now: Date) {
+    /// "trip|charge <start_ms> <fields>". Dated by "start_utc_s", else by "ago_s" (seconds since its start), else
+    /// by now if it has just ended (`fresh`). A replay with neither stays undated.
+    init?(line: String, now: Date, fresh: Bool = true) {
         guard let sp = line.firstIndex(of: " "), let kind = Kind(rawValue: String(line[..<sp])),
               var r = LoggerMessage.reading(String(line[line.index(after: sp)...])) else { return nil }
-        let ago = r["ago_s"]
-        r.fields.removeAll { $0.name == "ago_s" }
+        let utc = r["start_utc_s"], ago = r["ago_s"]
+        r.fields.removeAll { $0.name == "start_utc_s" || $0.name == "ago_s" }
+        let duration = r["duration_s"] ?? 0
         self.kind = kind
         reading = r
-        received = ago.map { now.addingTimeInterval(-$0 + (r["duration_s"] ?? 0)) } ?? now
+        started = utc.map { Date(timeIntervalSince1970: $0) } ?? ago.map { now.addingTimeInterval(-$0) }
+            ?? (fresh ? now.addingTimeInterval(-duration) : nil)
+        ended = started?.addingTimeInterval(duration)
     }
 
     func same(as other: Summary) -> Bool { kind == other.kind && reading == other.reading }
+
+    /// Newest first; the undated ones follow, the one the logger sent last on top.
+    static func newestFirst(_ arrived: [Summary]) -> [Summary] {
+        arrived.filter { $0.ended != nil }.sorted { $0.ended! > $1.ended! } + arrived.filter { $0.ended == nil }.reversed()
+    }
 }
 
 /// One read round, or the summary of a trip or a charge.
@@ -87,7 +97,7 @@ struct ConfigMeta: Equatable {
     var max: Double
     var secret: Bool
 
-    /// nil if the value is acceptable, else a reason in German.
+    /// nil if the value is acceptable, else a reason.
     func problem(with value: String) -> String? {
         switch type {
         case .str:
@@ -133,7 +143,7 @@ enum LoggerMessage: Equatable {
     case ok(String)
     case err(String)
     case otaAt(Int)
-    case miss([String: String])  // value → none | refused | txfail, "-dropped" once the logger stops asking
+    case miss([String: MissReason])
     case sniffLost(Int)          // frames the logger could not pass on so far
     case sniffOff(String)        // sniffing ended without the app asking; the reason
     case wifi(WifiNetwork)
@@ -172,9 +182,9 @@ enum LoggerMessage: Equatable {
             if sub == "off" { return .sniffOff(arg) }
             return .unknown(line)
         case "miss":
-            var m: [String: String] = [:]
+            var m: [String: MissReason] = [:]
             for part in split(rest).1.split(separator: ",") {
-                if let eq = part.firstIndex(of: "=") { m[String(part[..<eq])] = String(part[part.index(after: eq)...]) }
+                if let eq = part.firstIndex(of: "=") { m[String(part[..<eq])] = MissReason(String(part[part.index(after: eq)...])) }
             }
             return .miss(m)
         case "wifi":

@@ -1,5 +1,5 @@
 /* The app's protocol layer, run on any machine with Swift (also Windows/Linux):
- *   swiftc ../OBD2Logger/Model/LoggerProtocol.swift ../OBD2Logger/Model/Signals.swift main.swift -o pc_check && ./pc_check */
+ *   sh typecheck.sh */
 import Foundation
 
 var failures = 0, checks = 0
@@ -121,9 +121,8 @@ for l in ["c 1.000000 17FC0076#0322F19055555555", "c 1.010000 17FE0076#101462F19
 live.note("now\ncoding")
 live.end(reason: nil)
 check(live.frames == 5 && live.state == .off && live.decoder.rows.count == 2, "live session: \(live.frames) frames, \(live.decoder.rows.count) rows")
-if let file = live.recording {
-    let back = Sniffer()
-    back.open(file)
+check(live.transcriptExport()().contains("ReadDID F190") && live.transcriptExport()().contains("### "), "transcript")
+if let file = live.recording, let back = Sniffer.read(file) {
     check(back.frames == 5 && back.decoder.rows.first?.text == "ReadDID F190" && back.decoder.rows.last?.text == "now coding"
           && back.decoder.clock != nil && UDS.ascii(back.decoder.rows.first?.shownAnswer ?? []) == "WV0ZZZ12345678901", "recording read back")
     try? FileManager.default.removeItem(at: file)
@@ -131,14 +130,16 @@ if let file = live.recording {
 } else { check(false, "recording file") }
 
 // why values are missing
-check(LoggerMessage.parse("miss 5000 outside_temp_c=none-dropped,vin=refused") == .miss(["outside_temp_c": "none-dropped", "vin": "refused"]), "miss line")
+check(LoggerMessage.parse("miss 5000 outside_temp_c=none-dropped,vin=refused")
+      == .miss(["outside_temp_c": MissReason(cause: .noAnswer, dropped: true), "vin": MissReason(cause: .refused)]), "miss line")
+check(MissReason("txfail-dropped")?.text == "txfail-dropped" && MissReason("x") == nil, "miss reasons")
 
 // a trip seen as it ended, then replayed from the logger's memory: one trip, ended at the same time
 let ended = Date(timeIntervalSince1970: 1_000_000)
 let tripLive = Summary(line: "trip 120000 duration_s=600i,distance_km=12.5", now: ended)
 let tripReplay = Summary(line: "trip 120000 duration_s=600i,distance_km=12.5,ago_s=4200", now: ended.addingTimeInterval(3600))
 check(tripLive != nil && tripReplay != nil && tripLive!.same(as: tripReplay!), "replay is the same trip")
-check(tripReplay?.received == ended && tripReplay?.reading["ago_s"] == nil, "replay dated by ago_s: \(String(describing: tripReplay?.received))")
+check(tripReplay?.ended == ended && tripReplay?.reading["ago_s"] == nil, "replay dated by ago_s: \(String(describing: tripReplay?.ended))")
 check(Summary(line: "live 1 a=1", now: ended) == nil, "only trips and charges")
 
 // the day's file and the kept trips, in a scratch folder
@@ -154,7 +155,7 @@ let kept = scratch.appendingPathComponent("summaries.txt")
 DataLog.keep("trip 120000 duration_s=600i,distance_km=12.5,ago_s=4200", arrived: ended.addingTimeInterval(3600), in: kept)
 DataLog.keep("charge 9000 duration_s=60i,energy_kwh=3", arrived: ended.addingTimeInterval(7200), in: kept)
 let back = DataLog.loadSummaries(from: kept)
-check(back.count == 2 && back[0].kind == .charge && back[1].received == ended, "kept summaries read back")
+check(back.count == 2 && back[0].kind == .trip && back[0].ended == ended && Summary.newestFirst(back)[0].kind == .charge, "kept summaries read back")
 try? FileManager.default.removeItem(at: scratch)
 
 // Car2X: a real CAM (3_firmware/test/host/v2x_frames.h F0, position moved to Berlin) in the logger's stream
@@ -180,6 +181,244 @@ c2x.own("11:22:33:44:55:66")
 check(c2x.visible.isEmpty, "the own car's old pseudonym leaves the map")
 c2x.clear()
 check(c2x.frames == 0 && c2x.stations.isEmpty && c2x.ownMac == nil, "clear resets stations and own car")
+
+// the session: all message handling, without Bluetooth
+let dir = FileManager.default.temporaryDirectory.appendingPathComponent("obd2logger_session_\(UUID().uuidString)")
+let sums = dir.appendingPathComponent("summaries.txt"), snap = dir.appendingPathComponent("signals.json")
+let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+func at(_ seconds: Double) -> Date { t0.addingTimeInterval(seconds) }
+func status(_ state: String, uptime: Int) -> String {
+    #"status {"state":"\#(state)","vbat":13.1,"pending":false,"wifi":"","upload_s":-1,"uptime_s":\#(uptime),"rounds":1,"fw":"1.2.0","heap":1,"pairing":false,"vehicle":"x"}"#
+}
+let sniffFolderExisted = FileManager.default.fileExists(atPath: Sniffer.folder.path)
+let sn = Sniffer()
+let session = LoggerSession(sniffer: sn, summaryFile: sums, snapshotFile: snap)
+@discardableResult func feed(_ line: String, _ seconds: Double = 0) -> [LoggerSession.Effect] { session.apply(line, now: at(seconds)) }
+
+check(feed("hello 1.2.0 My Logger") == [.send("time 1800000000000")] && session.firmware == "1.2.0" && session.deviceName == "My Logger", "hello asks for the time")
+check(LoggerState("usb") == .usb && LoggerState("new") == .unknown("new"), "logger states")
+
+// the replayed last round is as old as the status before it says, and is not added twice
+feed(status("active", uptime: 1000))
+feed("live 400000 soc_pct=50,power_kw=-3")
+check(session.signals.date(of: "soc_pct") == at(-600) && session.signals.isStale("soc_pct", now: t0), "replayed round dated by its age")
+feed(status("active", uptime: 1000), 3)
+feed("live 400000 soc_pct=50,power_kw=-3", 3)
+check(session.signals.history("soc_pct", now: at(3)).count == 1 && session.signals.date(of: "soc_pct") == at(-600), "same round not added twice")
+feed("live 1005000 soc_pct=51", 5)
+check(session.signals.date(of: "soc_pct") == at(5) && session.signals["soc_pct"] == 51 && session.signals["power_kw"] == -3, "a fresh round is now")
+feed("miss 1 vin=refused")
+check(session.missing["vin"]?.cause == .refused, "missing value noted")
+feed("live 1010000 vin=1", 10)
+check(session.missing["vin"] == nil, "and cleared when it comes")
+
+// disconnect in the middle of the settings, then a clean load
+session.beginConfigLoad()
+feed("meta interval_s int 1 3600 0"); feed("cfg interval_s=5")
+session.disconnected(now: at(11))
+check(!session.configLoading && session.config.isEmpty, "settings load ends with the connection")
+session.beginConfigLoad()
+feed("meta interval_s int 1 3600 0"); feed("cfg interval_s=5"); feed("cfg-end unsaved")
+check(session.config.count == 1 && session.configUnsaved && !session.configLoading, "settings loaded once")
+
+session.beginWifiSearch()
+feed("wifi -70 1 wpa2 Home"); feed("wifi -50 36 wpa2 Home"); feed("wifi -60 6 open Cafe")
+check(session.searchingWifi && session.networks.map(\.ssid) == ["Home", "Cafe"] && session.networks[0].rssi == -50, "networks merged, strongest first")
+session.disconnected(now: at(12))
+check(!session.searchingWifi, "search ends with the connection")
+session.beginWifiSearch()
+feed("err unknown command")
+check(!session.searchingWifi && session.replies.isEmpty, "firmware without the search")
+
+// saving
+check(session.beginSave(connected: true), "save starts")
+feed("ok set interval_s")
+feed("err set ble_pin value not allowed")
+session.disconnected(now: at(13))
+check(session.replies == [ConfigReply(key: "interval_s", ok: true), ConfigReply(key: "ble_pin", ok: false, reason: "value not allowed"),
+                          ConfigReply(key: nil, ok: false, reason: "connection lost")], "lost save is a visible failure: \(session.replies)")
+check(session.beginSave(connected: true), "save again")
+feed("err time")
+feed("ok save restart to apply")
+session.disconnected(now: at(14))
+check(session.replies == [ConfigReply(key: nil, ok: true, reason: "restart to apply")] && !session.configUnsaved, "answered save stays as it was")
+check(!session.beginSave(connected: false) && session.replies.first?.ok == false, "save without a connection fails at once")
+
+// firmware update
+var bin = Data(count: 20000); bin[0] = 0xE9
+check(FirmwareImage.isValid(bin) && !FirmwareImage.isValid(Data(count: 20000)) && !FirmwareImage.isValid(Data([0xE9])), "firmware image")
+check(!session.beginUpdate(bin, connected: false) && session.ota == .failed("Not connected to the logger"), "update needs a connection")
+check(session.beginUpdate(bin, connected: true) && session.ota == .preparing && session.ota.busy, "preparing")
+check(feed("ok ota ready 8192") == [.pumpOta] && session.ota == .sending(done: 0, total: 20000), "ready")
+var written = 0
+while let piece = session.nextOtaPiece(maxChunk: 180) { written += piece.count }
+check(written == 8192, "one window: \(written)")
+feed("ota at 4096")
+check(session.ota == .sending(done: 4096, total: 20000) && session.ota.progress == 4096.0 / 20000, "sending")
+feed("ota at 20000")
+check(session.ota == .verifying && session.ota.busy && session.ota.progress == 1, "all acknowledged is not installed yet")
+feed("ok ota done 1.3.0")
+check(session.ota == .installed(version: "1.3.0") && !session.ota.busy, "installed")
+session.disconnected(now: at(15))
+check(session.ota == .installed(version: "1.3.0"), "installed survives the restart's disconnect")
+feed("hello 1.3.0 My Logger")
+check(session.ota == .idle, "and ends with the next hello")
+_ = session.beginUpdate(bin, connected: true)
+feed("ok ota ready 8192")
+session.disconnected(now: at(16))
+check(session.ota == .failed("Connection lost during the update") && session.nextOtaPiece(maxChunk: 180) == nil, "update lost with the connection")
+_ = session.beginUpdate(bin, connected: true)
+session.cancelUpdate()
+feed("ok ota ready 8192"); feed("ok ota cancel"); feed("err ota cancelled"); feed("err ota timeout, no data for 15 s")
+check(session.ota == .cancelled && session.replies.count == 1, "cancel ends as cancelled: \(session.ota)")
+_ = session.beginUpdate(bin, connected: true)
+feed("err ota cancelled")                       // the abandoned one speaking late
+check(session.ota == .preparing, "late cancel leaves the new update alone")
+feed("err ota checksum does not match")
+check(session.ota == .failed("checksum does not match"), "update error")
+
+// stop listening while out of reach: the logger still listens, and must be told
+session.startSniffing()
+feed(status("sniff", uptime: 2000))
+check(sn.state == .listening, "listening")
+let first = sn.recording
+session.stopSniffing(connected: false)
+check(sn.state == .off, "stopped here")
+feed("c 1.000000 17FC0076#0322F19055555555")
+check(sn.state == .off, "frames do not restart it")
+check(feed(status("sniff", uptime: 2001)) == [.send("sniff stop")] && sn.state == .off, "stop sent on reconnect")
+feed(status("active", uptime: 2002))
+check(feed(status("sniff", uptime: 2003)).isEmpty && sn.state == .listening, "a later session is taken up again")
+session.disconnected(now: at(17))
+check(sn.state == .listening, "the logger keeps listening through a lost connection")
+let second = sn.recording
+sn.end(reason: nil)                             // closes the file, so that it can go
+for f in [first, second].compactMap({ $0 }) { try? FileManager.default.removeItem(at: f) }
+if !sniffFolderExisted { try? FileManager.default.removeItem(at: Sniffer.folder) }
+
+// trips and charges: when they were
+feed("hello 1.3.0 My Logger", 100)
+feed("trip 100 duration_s=600i,distance_km=10,energy_kwh=2", 102)        // replayed: nobody knows when
+feed("trip 200 duration_s=300i,distance_km=1", 103)
+feed("charge 300 duration_s=60i,energy_kwh=5,dc=1i", 200)                 // just ended
+feed("trip 400 duration_s=100i,ago_s=1000", 104)
+check(session.summaries.map(\.reading.deviceMs) == [300, 400, 200, 100], "dated newest first, undated by the logger's order: \(session.summaries.map(\.reading.deviceMs))")
+check(session.summaries[0].ended == at(200) && session.summaries[1].started == at(-896) && session.summaries[3].ended == nil, "dates")
+feed("trip 100 duration_s=600i,distance_km=10,energy_kwh=2,start_utc_s=1799000000i", 300)
+let dated = session.summaries.first { $0.reading.deviceMs == 100 }
+check(session.summaries.count == 4 && dated?.started == Date(timeIntervalSince1970: 1_799_000_000) && dated?.reading["start_utc_s"] == nil, "a later replay dates it")
+let reread = Summary.newestFirst(DataLog.loadSummaries(from: sums))
+check(reread.count == 4 && reread.map(\.ended) == session.summaries.map(\.ended), "and the file is rewritten")
+try? Data("1000000.0 trip 1 duration_s=60i\n".utf8).write(to: dir.appendingPathComponent("old.txt"))
+check(DataLog.loadSummaries(from: dir.appendingPathComponent("old.txt")).first?.ended == Date(timeIntervalSince1970: 1_000_000), "old file format")
+
+// what the car showed last survives the app
+session.disconnected(now: at(400))
+let later = LoggerSession(sniffer: sn, summaryFile: sums, snapshotFile: snap)
+check(later.signals["soc_pct"] == 51 && later.signals.date(of: "soc_pct") == at(5) && later.signals.latestAt == at(10)
+      && later.signals.history("soc_pct", now: at(400)).isEmpty && later.summaries.count == 4, "snapshot read back")
+later.forget()
+check(later.signals.isEmpty && later.summaries.count == 4 && !FileManager.default.fileExists(atPath: snap.path), "forget keeps the trips only")
+try? FileManager.default.removeItem(at: dir)
+
+// signal history
+var store = SignalStore()
+for (sec, v) in [(0.0, 1.0), (5, 2), (100, 3)] { store.add(Reading(deviceMs: Int64(sec), fields: [("a", v)]), at: at(sec)) }
+check(store.history("a", now: at(100)).map(\.segment) == [0, 0, 1], "a gap starts a new segment")
+check(!store.isStale("a", now: at(160)) && store.isStale("a", now: at(161)) && store.isStale("b", now: t0), "stale after 60 s")
+check(store.history("a", now: at(1803)).map(\.value) == [2, 3] && store.history("a", now: at(4000)).isEmpty && store["a"] == 3, "30 minutes by now, the value stays")
+store.add(Reading(deviceMs: 4000, fields: [("a", 4)]), at: at(4000))
+check(store.history("a", now: at(4000)).map(\.value) == [4], "old points dropped")
+
+// settings draft
+func entry(_ key: String, _ type: ConfigType, _ min: Double, _ secret: Bool, _ value: String) -> ConfigEntry {
+    ConfigEntry(meta: ConfigMeta(key: key, type: type, min: min, max: 64, secret: secret), value: value)
+}
+let entries = [entry("wifi1_pass", .str, 0, true, "***"), entry("ble_pin", .str, 6, true, "***"), entry("v_awake", .real, 6, false, "13.2")]
+var draft = ConfigDraft()
+check(draft.isEmpty && draft.text(entries[0]) == "" && draft.text(entries[2]) == "13.2" && draft.changes(entries).isEmpty, "untouched")
+draft.set("wifi1_pass", ""); draft.set("v_awake", "13.2")
+check(draft.changes(entries).isEmpty, "an empty secret field leaves the secret")
+draft.set("v_awake", "13,5"); draft.clear("wifi1_pass"); draft.clear("ble_pin"); draft.set("wifi1_pass", "")
+check(draft.changes(entries) == ["v_awake": "13.5", "wifi1_pass": ""] && draft.problems(entries).isEmpty, "cleared where allowed: \(draft.changes(entries))")
+draft.set("wifi1_pass", "new"); draft.set("v_awake", "99")
+check(draft.changes(entries)["wifi1_pass"] == "new" && !draft.isCleared("wifi1_pass") && draft.problems(entries).count == 1, "typing again, and a problem")
+check(ConfigDraft.replyText(ConfigReply(key: nil, ok: true, reason: "nothing changed")) == "Nothing changed"
+      && ConfigDraft.replyText(ConfigReply(key: "ble_pin", ok: false, reason: "value not allowed")) == "PIN: value not allowed"
+      && ConfigDraft.replyText(ConfigReply(key: nil, ok: false, reason: "connection lost")) == "Could not save: connection lost", "reply texts")
+
+// sums and export
+var utc = Calendar(identifier: .gregorian)
+utc.timeZone = TimeZone(identifier: "UTC")!
+let jan = 1_767_225_600.0      // 2026-01-01 00:00 UTC
+let kept2 = [
+    Summary(line: "trip 1 duration_s=600i,distance_km=10,energy_kwh=2,recup_kwh=0.5,start_utc_s=\(Int(jan))i", now: t0),
+    Summary(line: "trip 2 duration_s=300i,distance_km=30,start_utc_s=\(Int(jan) + 3600)i", now: t0),
+    Summary(line: "charge 3 duration_s=60i,energy_kwh=40,dc=1i,start_utc_s=\(Int(jan) + 40 * 86400)i", now: t0),
+    Summary(line: "charge 4 duration_s=60i,energy_kwh=10,dc=0i", now: t0, fresh: false),
+].compactMap { $0 }
+let total = TripStats(kept2)
+check(total.trips == 2 && total.distanceKm == 40 && total.energyKwh == 2 && total.recupKwh == 0.5 && total.durationS == 900, "trip sums")
+check(total.consumption == 20, "consumption only from trips with both: \(String(describing: total.consumption))")
+check(total.charges == 2 && total.dcCharges == 1 && total.acKwh == 10 && total.dcKwh == 40 && total.cost(perKwh: 0.5) == 25, "charge sums")
+let months = TripStats.months(kept2, calendar: utc)
+check(months.count == 2 && months[0].stats.charges == 1 && months[1].stats.trips == 2 && months[1].start == Date(timeIntervalSince1970: jan), "months, newest first")
+check(TripStats([]).consumption == nil, "no consumption without distance")
+let rows = TripStats.csv(kept2).components(separatedBy: "\r\n")
+check(rows.count == 6 && rows[0].hasPrefix("start,kind,duration_s,soc_start,") && rows[5] == "", "csv rows")
+check(rows[1].hasPrefix("2026-01-01T00:00:00Z,trip,600,,,,,10,2,0.5,") && rows[4].hasPrefix(",charge,60,"), "csv cells: \(rows[1])")
+check(rows.dropLast().allSatisfy { $0.split(separator: ",", omittingEmptySubsequences: false).count == 22 }, "csv columns line up")
+check(TripStats.csvField("a,\"b\"") == "\"a,\"\"b\"\"\"" && TripStats.csvField("plain") == "plain", "csv escaping")
+
+// time to a charge level
+func minutes(_ target: Double, soc: Double? = 50, kw: Double? = 11, content: Double? = 38.5, battery: Double? = 60) -> Double? {
+    ChargeEstimate.minutes(to: target, soc: soc, powerKw: kw, energyContentKwh: content, batteryKwh: battery)
+}
+check(abs((minutes(80) ?? 0) - 126) < 1e-9 && abs((minutes(100) ?? 0) - 210) < 1e-9, "from the energy content: \(String(describing: minutes(80)))")
+check(abs((minutes(80, content: nil) ?? 0) - 0.3 * 60 / 11 * 60) < 1e-9 && minutes(40) == 0, "from the battery capacity, already there")
+check(minutes(80, kw: 0.2) == nil && minutes(80, kw: -20) == nil && minutes(80, soc: nil) == nil && minutes(80, content: 1000, battery: nil) == nil, "no guess")
+check(minutes(90, kw: 100) == nil && minutes(80, kw: 100) != nil, "DC above 80 %")
+
+// sniffer: the list is capped, the counting is not
+var long = SniffDecoder()
+for i in 0..<6000 {
+    long.frame(SniffFrame(t: Double(i), id: 0x710, ext: false, data: [3, 0x22, 0xF1, 0x87]))
+    long.frame(SniffFrame(t: Double(i) + 0.01, id: 0x77A, ext: false, data: [4, 0x62, 0xF1, 0x87, 0x31]))
+}
+check(long.rows.count <= 5500 && long.requests == 6000 && long.rows.last?.a != nil && zip(long.rows, long.rows.dropFirst()).allSatisfy { $0.id < $1.id }, "capped: \(long.rows.count)")
+
+// Car2X hazards: sub-causes, cancellation and expiry
+check(DenmParser.Cause(causeCode: 14, subCauseCode: 2).sublabel == "(wrong direction)"
+      && DenmParser.Cause(causeCode: 26, subCauseCode: 1).sublabel == "(maintenance)", "wrong-way and slow vehicle")
+/// A DENM "stationary vehicle" in the logger's stream format.
+func denm(cancel: Bool = false, validity: Int? = nil) -> Data {
+    var bits: [Int] = []
+    func put(_ v: Int, _ n: Int) { for i in stride(from: n - 1, through: 0, by: -1) { bits.append(i < 63 ? v >> i & 1 : 0) } }
+    put(1, 1); put(0, 2); put(0, 1)                                         // situation container
+    put(cancel ? 1 : 0, 1); put(0, 2); put(validity == nil ? 0 : 1, 1); put(0, 1)
+    put(0, 48); put(0, 84)
+    if cancel { put(0, 1) }
+    put(900_000_000 + 481_000_000, 31); put(1_800_000_000 + 91_000_000, 32); put(0, 36); put(900_001, 20); put(0, 4)
+    if let validity { put(validity, 17) }
+    put(5, 8); put(0, 7); put(94, 8); put(2, 8)
+    let body = stride(from: 0, to: bits.count, by: 8).map { i in (0..<8).reduce(UInt8(0)) { $0 << 1 | UInt8(i + $1 < bits.count ? bits[i + $1] : 0) } }
+    var f: [UInt8] = [0x88, 0, 0, 0] + [UInt8](repeating: 0xFF, count: 6) + [2, 0, 0, 0, 0, 1] + [UInt8](repeating: 0xFF, count: 6) + [0, 0]
+    f += [0xAA, 0xAA, 3, 0, 0, 0, 0x89, 0x47, 0x11, 0, 5, 1, 0x20, 0x50, 0, 0, 0, 0, 0, 0]
+    f += [0x14, 0, 0, 0, 0, 0, 0, 1] + [UInt8](repeating: 0, count: 20) + [0x07, 0xD2, 0, 0, 2, 1, 0, 0, 0, 7]
+    f += body
+    return Data("ITS5".utf8) + Data([0, 0, 0, 0, 0, 0, 0, 0, UInt8(f.count & 0xFF), UInt8(f.count >> 8)]) + Data(f)
+}
+let hz = Car2X()
+let now = Date()
+hz.feed(denm(), now: now)
+check(hz.stations.values.first?.denmCause == DenmParser.Cause(causeCode: 94, subCauseCode: 2), "DENM read: \(String(describing: hz.stations.values.first?.denmCause))")
+check(hz.stations.values.first?.denmUntil == now.addingTimeInterval(600), "valid for 10 minutes by default")
+hz.feed(denm(cancel: true), now: now)
+check(hz.stations.values.first?.denmCause == nil && hz.stations.values.first?.msgType == .unknown, "cancelled")
+hz.feed(denm(validity: 5), now: now)
+check(hz.stations.values.first?.denmCause != nil, "back")
+hz.feed(Data(), now: now.addingTimeInterval(40))
+check(hz.stations.values.first?.denmCause == nil, "lapsed")
 
 print("\(checks) checks, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

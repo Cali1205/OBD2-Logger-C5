@@ -19,17 +19,17 @@ enum Format {
         return "\(seconds / 3600) h \(seconds % 3600 / 60) min"
     }
 
-    static func state(_ s: String) -> (String, Color, String) {
+    static func state(_ s: LoggerState) -> (String, Color, String) {
         switch s {
-        case "active": return ("Reading the car", .green, "dot.radiowaves.left.and.right")
-        case "quiet": return ("Leaving the bus alone", .orange, "pause.circle")
-        case "setup": return ("Waiting for the app", .teal, "iphone.radiowaves.left.and.right")
-        case "sleep": return ("About to sleep", .indigo, "moon.zzz")
-        case "bench": return ("On USB, no car on the bus", .yellow, "wrench.and.screwdriver")
-        case "usb": return ("Reading the car, powered by USB", .green, "cable.connector")
-        case "boot": return ("Starting", .gray, "power")
-        case "sniff": return ("Listening to another tester", .blue, "ear")
-        default: return (s, .gray, "questionmark.circle")
+        case .active: return ("Reading the car", .green, "dot.radiowaves.left.and.right")
+        case .quiet: return ("Leaving the bus alone", .orange, "pause.circle")
+        case .setup: return ("Waiting for the app", .teal, "iphone.radiowaves.left.and.right")
+        case .sleep: return ("About to sleep", .indigo, "moon.zzz")
+        case .bench: return ("On USB, no car on the bus", .yellow, "wrench.and.screwdriver")
+        case .usb: return ("Reading the car, powered by USB", .green, "cable.connector")
+        case .boot: return ("Starting", .gray, "power")
+        case .sniff: return ("Listening to another tester", .blue, "ear")
+        case .unknown(let raw): return (raw, .gray, "questionmark.circle")
         }
     }
 }

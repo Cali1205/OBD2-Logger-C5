@@ -7,12 +7,12 @@ struct TripsView: View {
 
     var body: some View {
         NavigationStack {
-            List(link.summaries) { s in
+            List(link.session.summaries) { s in
                 NavigationLink { SummaryDetail(summary: s) } label: { SummaryRow(summary: s) }
             }
             .navigationTitle("Trips & charging")
             .overlay {
-                if link.summaries.isEmpty {
+                if link.session.summaries.isEmpty {
                     ContentUnavailableView("Nothing finished yet", systemImage: "road.lanes",
                                            description: Text("A trip ends after 5 minutes of standstill, a charging session 2 minutes after the charging current stops. The logger keeps the last eight and hands them over when the app connects."))
                 }
@@ -35,7 +35,7 @@ struct SummaryRow: View {
                 Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
-            Text(summary.received.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+            Text(summary.ended?.formatted(date: .abbreviated, time: .shortened) ?? "date unknown").font(.caption).foregroundStyle(.secondary)
         }
     }
 

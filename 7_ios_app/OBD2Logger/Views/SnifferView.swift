@@ -249,7 +249,7 @@ struct SnifferView: View {
                     ShareLink(item: url) { Label("Share recording (candump)", systemImage: "doc") }
                 }
                 if !sniffer.decoder.rows.isEmpty {
-                    ShareLink(item: Transcript(make: sniffer.transcript), preview: SharePreview("Sniffer transcript")) {
+                    ShareLink(item: Transcript(make: sniffer.transcriptExport()), preview: SharePreview("Sniffer transcript")) {
                         Label("Share transcript", systemImage: "text.alignleft")
                     }
                 }
@@ -292,7 +292,7 @@ private struct SniffHeader: View {
                 Divider().frame(height: 30)
                 Stat(label: "per second", value: s.state == .listening ? Int(s.rate.rounded()).formatted() : "–")
                 Divider().frame(height: 30)
-                Stat(label: "Requests", value: s.decoder.rows.filter { $0.kind == .tx }.count.formatted())
+                Stat(label: "Requests", value: s.decoder.requests.formatted())
                 Divider().frame(height: 30)
                 Stat(label: "Lost", value: s.lost.formatted(), warn: s.lost > 0)
             }

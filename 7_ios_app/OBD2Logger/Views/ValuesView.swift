@@ -36,7 +36,7 @@ struct ValuesView: View {
                     Section {
                         ForEach(missing, id: \.key) { m in
                             LabeledContent {
-                                Text(m.value)
+                                Text(m.value.text)
                             } label: {
                                 Text(Signals.info(m.key).title)
                                 Text(m.key).font(.caption2).foregroundStyle(.secondary)
@@ -52,18 +52,21 @@ struct ValuesView: View {
             .searchable(text: $query, prompt: "Search values")
             .navigationTitle("All values")
             .overlay {
-                if link.history.isEmpty { ContentUnavailableView("No values yet", systemImage: "car", description: Text("They arrive about every 5 seconds while the car is on.")) }
+                if link.session.signals.isEmpty { ContentUnavailableView("No values yet", systemImage: "car", description: Text("They arrive about every 5 seconds while the car is on.")) }
             }
         }
     }
 
-    private var missing: [(key: String, value: String)] {
-        link.missing.filter { query.isEmpty || $0.key.localizedCaseInsensitiveContains(query) || Signals.info($0.key).title.localizedCaseInsensitiveContains(query) }
+    private var missing: [(key: String, value: MissReason)] {
+        link.session.missing.filter { query.isEmpty || $0.key.localizedCaseInsensitiveContains(query) || Signals.info($0.key).title.localizedCaseInsensitiveContains(query) }
             .sorted { $0.key < $1.key }
     }
 
     private var groups: [(String, [(name: String, value: Double, at: Date)])] {
-        let fields = link.history.compactMap { name, points in points.last.map { (name: name, value: $0.value, at: $0.date) } }.filter { f in
+        let signals = link.session.signals
+        let fields: [(name: String, value: Double, at: Date)] = signals.names.compactMap { name in
+            signals[name].flatMap { v in signals.date(of: name).map { (name: name, value: v, at: $0) } }
+        }.filter { f in
             query.isEmpty || f.name.localizedCaseInsensitiveContains(query) || Signals.info(f.name).title.localizedCaseInsensitiveContains(query)
         }
         let byGroup = Dictionary(grouping: fields) { Signals.info($0.name).group }
@@ -88,26 +91,26 @@ struct ValuesView: View {
     }
 }
 
-/// The last 30 minutes of one value.
+/// The newest value and the last 30 minutes of it.
 struct SignalDetail: View {
     @Environment(LoggerLink.self) private var link
     let name: String
 
     var body: some View {
         let s = Signals.info(name)
-        let points = link.history[name] ?? []
+        let points = link.session.signals.history(name, now: Date())
         List {
             Section {
-                Text(Format.signal(name, points.last?.value))
+                Text(Format.signal(name, link.session.signals[name]))
                     .font(.largeTitle.weight(.semibold)).monospacedDigit()
-                if let at = points.last?.date { Text(at, style: .relative).font(.caption).foregroundStyle(.secondary) }
+                if let at = link.session.signals.date(of: name) { Text(at, style: .relative).font(.caption).foregroundStyle(.secondary) }
             }
             Section("Last 30 minutes") {
                 if points.count < 2 {
                     Text("Collecting values …").foregroundStyle(.secondary)
                 } else {
                     Chart(points) { p in
-                        LineMark(x: .value("Time", p.date), y: .value(s.unit, p.value))
+                        LineMark(x: .value("Time", p.date), y: .value(s.unit, p.value), series: .value("Segment", p.segment))
                             .interpolationMethod(.monotone)
                     }
                     .chartYScale(domain: .automatic(includesZero: false))

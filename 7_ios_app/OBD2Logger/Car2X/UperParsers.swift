@@ -95,7 +95,8 @@ enum DenmParser {
             switch causeCode {
             case 1: table = subTraffic
             case 2: table = subAccident
-            case 14: table = subSlow
+            case 14: table = subWrongWay
+            case 26: table = subSlow
             case 91: table = subBreakdown
             case 94: table = subStationary
             default: table = nil
@@ -111,6 +112,7 @@ enum DenmParser {
         let longitude: Double?
         let altitudeM: Double?
         let stationType: Int
+        let validityS: Int      // 0: the hazard is cancelled or negated
     }
 
     static func extractCause(_ p: [UInt8], btpOff: Int) -> Cause? {
@@ -134,7 +136,7 @@ enum DenmParser {
         let pos = b.referencePosition()                // eventPosition (123 bits)
         if relDist == 1 { b.skip(3) }
         if relDir == 1 { b.skip(2) }
-        if valDur == 1 { b.skip(17) }
+        let validity = valDur == 1 ? b.bits(17) : 600
         if transInt == 1 { b.skip(14) }
         let stationType = b.bits(8)
         let cause: Cause?
@@ -147,22 +149,24 @@ enum DenmParser {
             cause = nil
         }
         return Info(cause: cause, latitude: pos.latitude, longitude: pos.longitude,
-                    altitudeM: pos.altitudeM, stationType: stationType)
+                    altitudeM: pos.altitudeM, stationType: stationType, validityS: term == 1 ? 0 : validity)
     }
 
+    // CauseCodeType and SubCauseCodeType of ETSI TS 102 894-2
     private static let causeLabels: [Int: String] = [
         1: "Traffic condition", 2: "Accident", 3: "Roadworks", 6: "Hazardous road surface",
-        9: "Obstacle", 12: "Person on the road", 14: "Wrong-way driver", 15: "Rescue operation",
-        17: "Extreme weather", 18: "Poor visibility", 19: "Heavy rain/snow", 26: "Slow vehicle",
+        9: "Road surface", 10: "Obstacle", 11: "Animal on the road", 12: "Person on the road", 14: "Wrong-way driver",
+        15: "Rescue operation", 17: "Extreme weather", 18: "Poor visibility", 19: "Heavy rain/snow", 26: "Slow vehicle",
         27: "End of queue", 91: "Breakdown", 92: "Post-crash", 93: "Human problem",
         94: "Stationary vehicle", 95: "Emergency vehicle", 96: "Dangerous curve",
         97: "Collision risk", 98: "Signal violation", 99: "Dangerous situation",
     ]
-    private static let subTraffic: [Int: String] = [0: "", 1: "(heavy traffic)", 2: "(queue forming)", 3: "(jam)", 4: "(heavy jam)", 5: "(standstill)", 6: "(slow)"]
-    private static let subAccident: [Int: String] = [0: "", 1: "(no rescue)", 2: "(with rescue)", 3: "(multiple)", 4: "(obstacle)", 5: "(aquaplaning)", 6: "(ice)"]
-    private static let subSlow: [Int: String] = [0: "", 1: "(dangerous goods)", 2: "(breakdown)", 3: "(roadworks)", 4: "(overtake on the left)"]
-    private static let subBreakdown: [Int: String] = [0: "", 1: "(no danger)", 2: "(on fire)", 3: "(leaking)", 4: "(dangerous goods)", 5: "(unknown)"]
-    private static let subStationary: [Int: String] = [0: "", 1: "(hazard lights)", 2: "(road assistance)", 3: "(breakdown)", 4: "(accident)", 5: "(dangerous vehicle)"]
+    private static let subTraffic: [Int: String] = [0: "", 1: "(heavy traffic)", 2: "(queue forming)", 3: "(jam)", 4: "(heavy jam)", 5: "(standstill)", 6: "(jam easing)"]
+    private static let subAccident: [Int: String] = [0: "", 1: "(several vehicles)", 2: "(serious)", 3: "(truck)", 4: "(bus)", 5: "(dangerous goods)", 6: "(opposite lane)", 7: "(not secured)", 8: "(help requested)"]
+    private static let subWrongWay: [Int: String] = [0: "", 1: "(wrong lane)", 2: "(wrong direction)"]
+    private static let subSlow: [Int: String] = [0: "", 1: "(maintenance)", 2: "(looking at an accident)", 3: "(abnormal load)", 4: "(wide load)", 5: "(convoy)", 6: "(snowplough)", 7: "(de-icing)", 8: "(salting)"]
+    private static let subBreakdown: [Int: String] = [0: "", 1: "(out of fuel)", 2: "(battery empty)", 3: "(engine)", 4: "(transmission)", 5: "(engine cooling)", 6: "(brakes)", 7: "(steering)", 8: "(flat tyre)"]
+    private static let subStationary: [Int: String] = [0: "", 1: "(human problem)", 2: "(breakdown)", 3: "(post-crash)", 4: "(public transport stop)", 5: "(dangerous goods)"]
 }
 
 /// CAM (EN 302 637-2 v1.4, CDD v1.3): vehicle state from basic, high-, low-frequency & special-vehicle containers.

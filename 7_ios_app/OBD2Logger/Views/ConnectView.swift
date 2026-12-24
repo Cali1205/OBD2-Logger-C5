@@ -28,6 +28,15 @@ struct ConnectView: View {
                 } footer: {
                     Text("The logger can be reached while the car is on and during the first minutes after plugging it in. On the first connection the iPhone asks for the PIN from CONFIG.TXT (default 123456). Pairing only works during the first 5 minutes after plugging in.")
                 }
+                if link.phase == .connecting || link.phase == .pairing {
+                    Section {
+                        HStack(spacing: 12) {
+                            ProgressView()
+                            Text(link.phase == .pairing ? "Pairing …" : "Connecting …")
+                        }
+                        Button("Cancel", role: .destructive) { link.cancelConnect(); link.startScan() }
+                    }
+                }
                 if case .failed(let why) = link.phase {
                     Section { Text(why).foregroundStyle(.red) }
                 }
