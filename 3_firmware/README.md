@@ -24,17 +24,27 @@ components/core/        hardware-independent, tested on the PC
   geoid.c               GENERATED EGM96 sea level above the GPS ellipsoid, 2° grid (for the car's altitude)
 main/
   app_main.c            flow: sleep – check voltage – poll – let the car rest
+  obd_round.c           one round of requests into a stored line; the car's clock
+  trips.c               trip and charge summaries, and the running one kept over a lost supply
   can_bus.c             request/response (ISO-TP flow, timeouts)
   can_twai.c            CAN through the built-in TWAI controller (board or transceiver board)
   can_mcp2515.c         CAN through an MCP2515 module on the SPI bus (breadboard; selected by sdkconfig.mcp2515)
-  storage.c             microSD: power switching, log files, upload pointer, settings;
-                        without a card the flash buffer (or RAM) and the clock references in NVS
-  net.c                 WiFi, HTTP upload, time reference
+  storage.c             waiting lines: card or no card
+  sd_card.c, sdlog.c    microSD power and mount; log files, upload pointer
+  cfg_store.c           settings: CONFIG.TXT, or NVS without a card
+  flashbuf.c            without a card: lines in the flash buffer (or RAM) until they are uploaded
+  net.c, wifi.c         upload task; joining a known WiFi, scan, hotspot keepalive
+  influx.c              HTTP upload, time reference
+  jolt_report.c         live report to jolt
   power.c, led.c        voltage measurement, deep sleep, status LED
-  ble.c                 Bluetooth LE for the app: values, state, configuration (protocol: ../7_ios_app/PROTOCOL.md)
+  ble_gatt.c            Bluetooth LE for the app: services, connection, pairing (protocol: ../7_ios_app/PROTOCOL.md)
+  ble_tx.c, ble_cmd.c   values and state to the app; its commands (configuration, update, sniffer)
+  ble_v2x.c             Car2X stream over Bluetooth
   ota.c                 firmware update over Bluetooth, with fallback to the old version
   v2x_radio.c           Car2X reception, shares the radio with WiFi and Bluetooth
-  webtest.c             CAN test build (sdkconfig.cantest): live status page on the chip's own WLAN
+  v2x_window.c          Car2X pauses for a WiFi upload window
+  v2x_capture.c         capture build: frames into the free firmware slot, desk test
+  webtest.c             CAN test build (sdkconfig.cantest): the test and its live status page on the chip's own WLAN
   sniff_ble.c           sniffer in the logger: listen only, every frame to the app over Bluetooth
   sniff.c, sniff.html   separate sniffer build: listen only (Y-cable), its own WiFi with a web page
 components/core/v2x.c    Car2X decoder: ITS-G5 frames, CAM, following the own car (tested on the PC)

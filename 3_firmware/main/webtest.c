@@ -16,6 +16,8 @@
 #include "can_drv.h"
 #include "logger.h"
 
+static const char *TAG = "main";   /* the CAN test logs as the main program */
+
 #define LINES 30
 #define LEN   110
 static char werr[300] = "begin";
@@ -24,7 +26,7 @@ static unsigned head;
 static int r_ok, r_neg, r_none; static unsigned r_n;
 static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 
-void web_log(const char *fmt, ...)
+static void web_log(const char *fmt, ...)
 {
     char b[LEN]; va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
     portENTER_CRITICAL(&mux);
@@ -32,7 +34,7 @@ void web_log(const char *fmt, ...)
     portEXIT_CRITICAL(&mux);
 }
 
-void web_round(unsigned n, int ok, int neg, int none) { ESP_LOGI("web", "wifi init: %s", werr); r_n = n; r_ok = ok; r_neg = neg; r_none = none; }
+static void web_round(unsigned n, int ok, int neg, int none) { ESP_LOGI("web", "wifi init: %s", werr); r_n = n; r_ok = ok; r_neg = neg; r_none = none; }
 
 static esp_err_t page(httpd_req_t *r)
 {
@@ -76,7 +78,7 @@ static void web_task(void *a)
     vTaskDelete(NULL);
 }
 
-void web_start(void) { xTaskCreate(web_task, "web", 6144, NULL, 4, NULL); }
+static void web_start(void) { xTaskCreate(web_task, "web", 6144, NULL, 4, NULL); }
 
 static void web_run(void)
 {
@@ -108,5 +110,48 @@ static void web_run(void)
     httpd_uri_t u2 = { .uri = "/s", .method = HTTP_GET, .handler = status };
     httpd_register_uri_handler(h, &u1);
     httpd_register_uri_handler(h, &u2);
+}
+
+/* Test build: no card, no WLAN, no sleep, no voltage check. Asks every query once per round and
+ * prints the outcome of each on the serial console. */
+#define TLOGI(...) do { ESP_LOGI(TAG, __VA_ARGS__); web_log(__VA_ARGS__); } while (0)
+#define TLOGW(...) do { ESP_LOGW(TAG, __VA_ARGS__); web_log(__VA_ARGS__); } while (0)
+#define TLOGE(...) do { ESP_LOGE(TAG, __VA_ARGS__); web_log(__VA_ARGS__); } while (0)
+void can_test(const cfg_t *c)
+{
+    web_start();
+    const pf_profile_t *p = &profile_meb;
+    TLOGW("CAN TEST - no card, no sleep; %u queries per round", (unsigned)p->nqueries);
+    if (!can_start()) { for (;;) { TLOGE("CAN did not start"); vTaskDelay(pdMS_TO_TICKS(5000)); } }
+    for (uint32_t round = 1;; round++) {
+        int ok = 0, neg = 0, none = 0;
+        led_rgb(0, 6, 0);
+        for (size_t qi = 0; qi < p->nqueries; qi++) {
+            const pf_query_t *q = &p->queries[qi];
+            const pf_addr_t *a = &p->addrs[q->addr];
+            const uint8_t *pl; size_t pn;
+            int r = can_query(a, q->req, (uint8_t)c->can_pad, &pl, &pn);
+            if (r == Q_OK) {
+                ok++;
+                char b[160]; size_t n = 0; b[0] = 0;
+                for (uint8_t k = 0; k < q->nvals && n < sizeof b - 40; k++) {
+                    double v;
+                    if (pf_decode(&q->vals[k], pl, pn, &v)) n += snprintf(b + n, sizeof b - n, " %s=%.3f", q->vals[k].name, v);
+                }
+                TLOGI("%s %02X%02X%02X OK%s", a->name, q->req[0], q->req[1], q->req[2], b);
+            } else if (r == Q_NEGATIVE) {
+                neg++;
+                TLOGW("%s %02X%02X%02X negative response", a->name, q->req[0], q->req[1], q->req[2]);
+            } else {
+                none++;
+                TLOGW("%s %02X%02X%02X %s", a->name, q->req[0], q->req[1], q->req[2], r == Q_TX_FAILED ? "TX FAILED (no ACK on the bus?)" : "no answer");
+                if (q->required) break;     /* car asleep or bus not connected: do not fire the rest */
+            }
+        }
+        led_rgb(0, 0, 0);
+        web_round(round, ok, neg, none);
+        TLOGI("round %u: %d ok, %d negative, %d silent", (unsigned)round, ok, neg, none);
+        vTaskDelay(pdMS_TO_TICKS(5000));
+    }
 }
 #endif

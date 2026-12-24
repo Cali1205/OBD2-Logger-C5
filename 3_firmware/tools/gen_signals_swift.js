@@ -25,7 +25,7 @@ for (const r of p.vals) {
   add(r.name, r.title || r.name, r.unit, typeof r.put === "number" ? r.put : 1, r.address);
   for (const a of r.also || []) add(a.name, a.title || a.name, a.unit, typeof a.put === "number" ? a.put : 1, r.address);
 }
-// computed on the logger (app_main.c read_round)
+// computed on the logger (obd_round.c read_round)
 add("soc_pct", "State of charge", "%", 1, "LOGGER");
 add("soc_bms_pct", "State of charge BMS gross", "%", 1, "LOGGER");
 add("power_kw", "Power", "kW", 1, "LOGGER");

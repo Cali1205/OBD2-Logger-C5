@@ -14,8 +14,6 @@
 #include <string.h>
 #include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "esp_ota_ops.h"
-#include "esp_partition.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
@@ -25,26 +23,19 @@
 #include "freertos/task.h"
 #include "logger.h"
 #include "v2x.h"
+#include "v2x_priv.h"
 
 void phy_11p_set(int enable, int unknown);
 void phy_change_channel(int mhz, int a, int b, int c);
 
 static const char *TAG = "v2x";
 #define V2X_MHZ 5900                  /* G5CC, the control channel CAMs go out on */
-#define MAX_FRAME 1600
-
-typedef struct { int64_t dev_ms; int8_t rssi; uint16_t len; uint8_t b[]; } rx_t;
 
 static QueueHandle_t q;
 static SemaphoreHandle_t radio_mtx;
 static TaskHandle_t coex_h;
 static volatile bool wanted;
 static bool phy_on, logged_start;
-#ifdef CONFIG_LOGGER_V2X_CAPTURE
-static const esp_partition_t *cap;    /* the firmware slot not running */
-static uint32_t cap_off, cap_erased;  /* write position, end of the erased part */
-static bool cap_full;
-#endif
 
 /* counters since the last round's fields; the car as OBD last saw it */
 static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
@@ -52,54 +43,7 @@ static uint32_t n_frames, n_ego, n_drop, n_cam_lines, n_ble_lost;
 static int32_t rssi_ego_sum;
 static int64_t rx_since_us, rx_on_us, rx_t0_us;
 static double car_lat = NAN, car_lon = NAN, car_kmh = NAN;
-static int64_t last_win_ms = -1; static int last_win_ok = -1;
-static int64_t win_t0 = -1, win_before;          /* WLAN window open since (dev ms), -1: closed */
-static bool win_was;
 static v2x_ego_t ego;
-
-#ifdef CONFIG_LOGGER_V2X_CAPTURE
-/* ---------------------------------------------------------------- capture into the free firmware slot */
-static void cap_open(void)
-{
-    cap = esp_ota_get_next_update_partition(NULL);
-    if (!cap) { ESP_LOGW(TAG, "no free firmware slot: no capture"); return; }
-    uint32_t magic = 0;
-    esp_partition_read(cap, 0, &magic, 4);
-    if (magic != 0xa1b2c3d4u) {
-        /* pcap, version 2.4, snaplen 65535, linktype 127 (radiotap) */
-        static const uint32_t hdr[6] = { 0xa1b2c3d4u, 0x00040002u, 0, 0, 65535, 127 };
-        esp_partition_erase_range(cap, 0, 4096);
-        esp_partition_write(cap, 0, hdr, sizeof hdr);
-        cap_off = 24; cap_erased = 4096;
-    } else {
-        /* carry on behind the last record: an erased length ends the list */
-        uint32_t o = 24, h[4];
-        while (o + 16 <= cap->size && esp_partition_read(cap, o, h, 16) == ESP_OK && h[2] != 0xFFFFFFFFu && h[2] <= MAX_FRAME + 16)
-            o += 16 + h[2];
-        cap_off = o; cap_erased = (o + 4095) & ~4095u;
-    }
-    ESP_LOGI(TAG, "capture in %s at %u of %u kB", cap->label, (unsigned)(cap_off / 1024), (unsigned)(cap->size / 1024));
-}
-
-static void cap_put(const rx_t *r)
-{
-    if (!cap || cap_full || ota_running()) return;
-    static uint8_t rec[16 + 9 + MAX_FRAME];      /* single-threaded (v2x_task): keep 1.6 kB off the task stack */
-    uint32_t incl = 9 + r->len;
-    uint32_t h[4] = { (uint32_t)(r->dev_ms / 1000), (uint32_t)(r->dev_ms % 1000) * 1000, incl, incl };
-    /* radiotap: version 0, length 9, present: dBm antenna signal */
-    const uint8_t rt[9] = { 0, 0, 9, 0, 0x20, 0, 0, 0, (uint8_t)r->rssi };
-    memcpy(rec, h, 16); memcpy(rec + 16, rt, 9); memcpy(rec + 25, r->b, r->len);
-    uint32_t n = 16 + incl;
-    if (cap_off + n > cap->size) { cap_full = true; ESP_LOGW(TAG, "capture slot full"); return; }
-    while (cap_off + n > cap_erased) { esp_partition_erase_range(cap, cap_erased, 4096); cap_erased += 4096; }
-    esp_partition_write(cap, cap_off, rec, n);
-    cap_off += n;
-}
-#else
-static void cap_open(void) {}
-static void cap_put(const rx_t *r) { (void)r; }
-#endif
 
 /* ---------------------------------------------------------------- receive */
 static void on_rx(void *buf, wifi_promiscuous_pkt_type_t type)
@@ -314,7 +258,7 @@ void v2x_radio_start(void)
 
 void v2x_radio_stop(void)
 {
-    win_t0 = -1;                                       /* stopped from outside: an open window must not restart it */
+    v2x_window_cancel();                               /* stopped from outside: an open window must not restart it */
     if (!radio_mtx) return;
     if (wanted) {
         xSemaphoreTake(radio_mtx, portMAX_DELAY);
@@ -333,76 +277,7 @@ void v2x_car(double lat, double lon, double kmh)
     portEXIT_CRITICAL(&mux);
 }
 
-/* WLAN window: the radio goes to the WLAN for one upload attempt, then back to Car2X if it was running.
- * The caller keeps reading OBD meanwhile. */
-
-static SemaphoreHandle_t win_mtx;                      /* drive loop and BLE task both open windows */
-static StaticSemaphore_t win_mtx_buf;
-
-static void win_lock(void)
-{
-    if (!win_mtx) win_mtx = xSemaphoreCreateMutexStatic(&win_mtx_buf);
-    xSemaphoreTake(win_mtx, portMAX_DELAY);
-}
-
-void v2x_window_begin(bool road)
-{
-    win_lock();
-    if (win_t0 < 0) {
-        char ssid[33]; int64_t jolt;
-        net_status(ssid, sizeof ssid, &win_before, &jolt);
-        bool was = wanted;
-        if (was) v2x_radio_stop();
-        storage_rotate();
-        if (road) net_flush_road(); else net_flush(0); /* only asks: the net task does the attempt */
-        win_was = was;
-        win_t0 = dev_ms();
-    }
-    xSemaphoreGive(win_mtx);
-}
-
-static void window_end(void)                           /* win_mtx held */
-{
-    char ssid[33]; int64_t jolt, after;
-    net_status(ssid, sizeof ssid, &after, &jolt);
-    int64_t t0 = win_t0;
-    win_t0 = -1;
-    if (win_was) v2x_radio_start();
-    last_win_ms = dev_ms() - t0;
-    last_win_ok = after != win_before;
-    ESP_LOGI(TAG, "WLAN window: %lld ms, upload %s", (long long)last_win_ms, last_win_ok ? "done" : "not done");
-}
-
-/* Every round: closes the window once the attempt is over and the WLAN has let go, so that
- * v2x_radio_start() does not wait in net_hold(). True while the window is open. */
-bool v2x_window_poll(void)
-{
-    win_lock();
-    bool open = win_t0 >= 0;
-    if (open && net_flush_done() && (!win_was || net_release())) { window_end(); open = false; }
-    xSemaphoreGive(win_mtx);
-    return open;
-}
-
-/* Blocking window (app "Upload now", bench). Returns the time it took. */
-int64_t v2x_window(int timeout_s)
-{
-    int64_t t0 = dev_ms();
-    v2x_window_begin(false);
-    while (v2x_window_poll() && dev_ms() - t0 < timeout_s * 1000LL) vTaskDelay(pdMS_TO_TICKS(200));
-    win_lock();
-    if (win_t0 >= 0) window_end();                     /* timed out: Car2X back, net_hold waits for the attempt */
-    xSemaphoreGive(win_mtx);
-    return dev_ms() - t0;
-}
-
-void v2x_wifi_scan(void)
-{
-    bool was = wanted;
-    if (was) v2x_radio_stop();
-    net_scan();
-    if (was) v2x_radio_start();
-}
+bool v2x_radio_wanted(void) { return wanted; }
 
 /* the counters into a round's line, then from zero */
 size_t v2x_round_fields(char *line, size_t cap_, size_t n)
@@ -427,39 +302,11 @@ size_t v2x_round_fields(char *line, size_t cap_, size_t n)
     }
     n = lp_field(line, cap_, n, "v2x_cam_lines", cl);
 #ifdef CONFIG_LOGGER_V2X_CAPTURE
-    n = lp_field(line, cap_, n, "v2x_cap_kb", cap_off / 1024);
+    n = lp_field(line, cap_, n, "v2x_cap_kb", v2x_cap_kb());
 #endif
     n = lp_field(line, cap_, n, "v2x_changes", ego.changes);
     n = lp_field(line, cap_, n, "heap_min_kb", esp_get_minimum_free_heap_size() / 1024);
-    if (last_win_ms >= 0) {
-        n = lp_field(line, cap_, n, "v2x_win_ms", (double)last_win_ms);
-        n = lp_field(line, cap_, n, "v2x_win_ok", last_win_ok);
-        last_win_ms = -1;
-    }
-    return n;
+    return v2x_window_fields(line, cap_, n);
 }
 
-#ifdef CONFIG_LOGGER_V2X_CAPTURE
-/* On the desk (no car): 30 s listening, a WLAN window, again - twenty times, everything on the console. */
-void v2x_bench(bool (*car)(void))
-{
-    ESP_LOGW(TAG, "bench test: 20 x (30 s Car2X, WLAN upload window)");
-    for (int i = 1; i <= 20; i++) {
-        /* A car on the bus (the USB set-up in the car, pin 16 not wired) ends the desk test. Without
-         * this the first 13 minutes of every drive went unread. car() returns once the car stops answering. */
-        if (car()) { ESP_LOGW(TAG, "bench test ended: a car answered"); return; }
-        v2x_radio_start();
-        for (int k = 0; k < 6; k++) {
-            vTaskDelay(pdMS_TO_TICKS(5000));
-            static char l[300]; size_t n = v2x_round_fields(l, sizeof l, 0);
-            l[n] = 0;
-            ESP_LOGI(TAG, "cycle %d: %s, heap now %u", i, l, (unsigned)esp_get_free_heap_size());
-            if (vbat_read() > 6.0) esp_restart();
-        }
-        v2x_window(30);
-    }
-    v2x_radio_stop();
-    ESP_LOGW(TAG, "bench test done");
-}
-#endif
 #endif

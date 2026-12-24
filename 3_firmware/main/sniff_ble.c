@@ -77,7 +77,7 @@ void sniff_ble(double v_off)
         if (lost != lost_told && (int32_t)lost > 0) { ble_say("sniff lost %" PRIu32, lost); lost_told = lost; }
         gone_since = ble_connected() ? 0 : gone_since ? gone_since : now;
         double v = vbat_read();
-        low_since = v >= 6.0 && v < v_off ? (low_since ? low_since : now) : 0;   /* on USB (below 6 V) the car is not ours to protect */
+        low_since = v >= VBAT_NO_SUPPLY && v < v_off ? (low_since ? low_since : now) : 0;   /* on USB (below 6 V) the car is not ours to protect */
         if (gone_since && now - gone_since > GONE_S * 1000000LL) ble_sniff_off("app gone");
         else if (low_since && now - low_since > ASLEEP_S * 1000000LL) ble_sniff_off("car asleep");
     }
