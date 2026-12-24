@@ -74,7 +74,7 @@ static void cmd_save(char *arg)
     (void)arg;
     if (!staged_valid) { tx_line("ok save nothing changed"); return; }
     if (storage_save_config(&staged)) { saved = staged; saved_valid = true; staged_valid = false; tx_line("ok save restart to apply"); }
-    else tx_line("err save card not writable");
+    else tx_line("err save card not writable or too little memory, try again");
 }
 
 static void cmd_wifi_scan(char *arg)

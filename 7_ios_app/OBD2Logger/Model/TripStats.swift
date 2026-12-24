@@ -53,7 +53,7 @@ struct TripStats: Equatable {
             .sorted { $0.start > $1.start }
     }
 
-    // every field core.c writes into a trip or a charge
+    // every field session.c writes into a trip or a charge
     private static let columns = ["duration_s", "soc_start", "soc_end", "odo_start", "odo_end", "distance_km", "energy_kwh",
         "recup_kwh", "kwh_per_100km", "speed_max_kmh", "power_max_kw", "power_avg_kw", "dc", "lat_start", "lon_start",
         "lat_end", "lon_end", "lat", "lon", "outside_temp_c"]

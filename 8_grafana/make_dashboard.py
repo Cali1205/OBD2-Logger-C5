@@ -1,6 +1,6 @@
 """Writes obd2logger.json, the Grafana dashboard for the logger's InfluxDB 3 data (SQL data source).
 
-Tables the logger writes (see 3_firmware/components/core/core.c, line_to_lp):
+Tables the logger writes (see 3_firmware/components/core/session.c, line_to_lp):
   signals  one row per read round, tag vehicle, fields as named in profile_meb.c plus soc_pct, power_kw, vbat_v
   trips    one row per trip (time = start)
   charges  one row per charge (time = start)

@@ -42,7 +42,7 @@ check(LoggerMessage.parse("wifi -61 149 wpa2/3 Anna’s iPhone") == .wifi(WifiNe
 check(LoggerMessage.parse("wifi-end 7") == .wifiEnd && LoggerMessage.parse("wifi x") == .unknown("wifi x"), "wifi-end, broken wifi line")
 check(LoggerMessage.parse("status {broken") == .unknown("status {broken"), "broken JSON is unknown, not a crash")
 
-// validation mirrors core.c cfg_set
+// validation mirrors cfg.c cfg_set
 let iv = ConfigMeta(key: "interval_s", type: .int, min: 1, max: 3600, secret: false)
 check(iv.problem(with: "5") == nil && iv.problem(with: "0") != nil && iv.problem(with: "5.5") != nil && iv.problem(with: "") != nil, "int range")
 check(ConfigMeta(key: "can_pad", type: .int, min: 0, max: 255, secret: false).problem(with: "0x55") == nil, "hex")

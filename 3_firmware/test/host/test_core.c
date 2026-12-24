@@ -347,6 +347,7 @@ static void test_cfg(void)
     CHECK(!strcmp(v, "***"), "secret redacted: %s", v);
     cfg_get(&c, cfg_find("wifi3_pass"), v, sizeof v, true);
     CHECK(!strcmp(v, ""), "empty secret reads empty: %s", v);
+    CHECK(cfg_line(&c, "ble_pin=012345") && c.ble_pin == 12345 && cfg_line(&c, "ble_pin=098765") && c.ble_pin == 98765, "PIN with a leading zero");
     cfg_get(&c, cfg_find("can_pad"), v, sizeof v, false);
     CHECK(!strcmp(v, "0xAA"), "pad as hex: %s", v);
 

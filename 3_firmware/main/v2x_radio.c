@@ -35,6 +35,7 @@ static QueueHandle_t q;
 static SemaphoreHandle_t radio_mtx;
 static TaskHandle_t coex_h;
 static volatile bool wanted;
+static volatile uint32_t n_stops;                      /* calls of v2x_radio_stop() */
 static bool phy_on, logged_start;
 
 /* counters since the last round's fields; the car as OBD last saw it */
@@ -258,6 +259,7 @@ void v2x_radio_start(void)
 
 void v2x_radio_stop(void)
 {
+    n_stops++;
     v2x_window_cancel();                               /* stopped from outside: an open window must not restart it */
     if (!radio_mtx) return;
     if (wanted) {
@@ -278,6 +280,7 @@ void v2x_car(double lat, double lon, double kmh)
 }
 
 bool v2x_radio_wanted(void) { return wanted; }
+uint32_t v2x_radio_stops(void) { return n_stops; }
 
 /* the counters into a round's line, then from zero */
 size_t v2x_round_fields(char *line, size_t cap_, size_t n)

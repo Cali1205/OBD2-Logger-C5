@@ -333,7 +333,8 @@ void app_main(void)
         ble_state("boot", v);
         if (cold) app_window_s = 120;
     }
-    ota_confirm();          /* storage, network and Bluetooth are up: an image that crashes before this rolls back */
+    ota_confirm();          /* storage, network and Bluetooth are up: an image that crashes before this rolls back.
+                             * Until the next start the flash buffer therefore leaves the old image's slot alone. */
     ESP_LOGI(TAG, "pin 16: %.2f V, vehicle %s, %u queries%s", v, cfg.vehicle, (unsigned)profile_meb.nqueries, cfg.car2x ? ", Car2X on" : "");
 
     if (v < VBAT_NO_SUPPLY) bench();

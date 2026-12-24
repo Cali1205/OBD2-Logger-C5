@@ -68,8 +68,8 @@ int cfg_set(cfg_t *c, const char *key, const char *val)
         memcpy(dst, val, l); dst[l] = 0;
         return CFG_OK;
     }
-    char *end;
-    double v = f->type == CF_INT ? (double)strtol(val, &end, 0) : strtod(val, &end);
+    char *end;                               /* never base 0: a PIN with a leading zero would be read as octal */
+    double v = f->type == CF_INT ? (double)strtol(val, &end, strpbrk(val, "xX") ? 16 : 10) : strtod(val, &end);
     if (end == val || *end || !(v >= f->min && v <= f->max)) return CFG_BAD_VALUE;
     if (f->type == CF_INT) *(int *)dst = (int)v; else *(double *)dst = v;
     return CFG_OK;

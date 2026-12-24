@@ -80,8 +80,9 @@ void v2x_wifi_scan(void)
 {
     bool was = v2x_radio_wanted();
     if (was) v2x_radio_stop();
+    uint32_t stops = v2x_radio_stops();
     net_scan();
-    if (was) v2x_radio_start();
+    if (was && v2x_radio_stops() == stops) v2x_radio_start();   /* not if the car went to sleep meanwhile */
 }
 
 void v2x_window_cancel(void) { win_t0 = -1; }

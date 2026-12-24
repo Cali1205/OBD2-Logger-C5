@@ -10,6 +10,7 @@ typedef struct { int64_t dev_ms; int8_t rssi; uint16_t len; uint8_t b[]; } rx_t;
 
 /* ---- v2x_radio.c */
 bool v2x_radio_wanted(void);                   /* Car2X is running (a WLAN window stops it) */
+uint32_t v2x_radio_stops(void);                /* counts v2x_radio_stop(), to see that someone else stopped it */
 
 /* ---- v2x_window.c */
 void v2x_window_cancel(void);

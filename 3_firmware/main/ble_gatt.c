@@ -201,6 +201,16 @@ static void on_sync(void)
     advertise();
 }
 
+/* The bond store is full. Outside the pairing time a stranger can still pair without the PIN (it gets nothing
+ * from it): that must not push out the owner's phone. */
+static int on_store_status(struct ble_store_status_event *ev, void *arg)
+{
+    int t = ev->event_code == BLE_STORE_EVENT_OVERFLOW ? ev->overflow.obj_type : -1;
+    bool bond = t == BLE_STORE_OBJ_TYPE_OUR_SEC || t == BLE_STORE_OBJ_TYPE_PEER_SEC || t == BLE_STORE_OBJ_TYPE_PEER_ADDR;
+    if (bond && esp_timer_get_time() >= ble_link.pair_until_us) return BLE_HS_ESTORE_CAP;
+    return ble_store_util_status_rr(ev, arg);
+}
+
 static void on_reset(int reason) { ESP_LOGW(TAG, "host reset (%d)", reason); }
 
 static void host_task(void *arg)
@@ -225,7 +235,7 @@ void ble_start(cfg_t *c, int pair_window_s, uint32_t epoch)
     if (nimble_port_init() != ESP_OK) { ESP_LOGE(TAG, "NimBLE did not start"); return; }
     ble_hs_cfg.sync_cb = on_sync;
     ble_hs_cfg.reset_cb = on_reset;
-    ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
+    ble_hs_cfg.store_status_cb = on_store_status;
     ble_hs_cfg.sm_io_cap = BLE_HS_IO_DISPLAY_ONLY;
     ble_hs_cfg.sm_bonding = 1;
     ble_hs_cfg.sm_mitm = 1;
