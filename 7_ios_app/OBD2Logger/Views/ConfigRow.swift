@@ -21,7 +21,7 @@ struct ConfigRow: View {
     @Binding var draft: ConfigDraft
 
     private var text: Binding<String> {
-        Binding(get: { draft.text(entry) }, set: { draft.set(entry.meta.key, $0) })
+        Binding(get: { draft.text(entry) }, set: { draft.set(entry, $0) })
     }
 
     var body: some View {

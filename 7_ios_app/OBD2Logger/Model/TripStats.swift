@@ -5,10 +5,7 @@ struct TripStats: Equatable {
     private(set) var trips = 0
     private(set) var distanceKm = 0.0
     private(set) var energyKwh = 0.0
-    private(set) var recupKwh = 0.0
-    private(set) var durationS = 0.0
     private(set) var charges = 0
-    private(set) var dcCharges = 0
     private(set) var acKwh = 0.0
     private(set) var dcKwh = 0.0
     private var measuredKwh = 0.0          // of the trips that know both energy and distance
@@ -26,13 +23,10 @@ struct TripStats: Equatable {
                 trips += 1
                 distanceKm += r["distance_km"] ?? 0
                 energyKwh += r["energy_kwh"] ?? 0
-                recupKwh += r["recup_kwh"] ?? 0
-                durationS += r["duration_s"] ?? 0
                 if let e = r["energy_kwh"], let km = r["distance_km"] { measuredKwh += e; measuredKm += km }
             case .charge:
                 charges += 1
-                if r["dc"] == 1 { dcCharges += 1; dcKwh += r["energy_kwh"] ?? 0 }
-                else { acKwh += r["energy_kwh"] ?? 0 }
+                if r["dc"] == 1 { dcKwh += r["energy_kwh"] ?? 0 } else { acKwh += r["energy_kwh"] ?? 0 }
             }
         }
     }
@@ -54,7 +48,7 @@ struct TripStats: Equatable {
     }
 
     // every field session.c writes into a trip or a charge
-    private static let columns = ["duration_s", "soc_start", "soc_end", "odo_start", "odo_end", "distance_km", "energy_kwh",
+    static let columns = ["duration_s", "soc_start", "soc_end", "odo_start", "odo_end", "distance_km", "energy_kwh",
         "recup_kwh", "kwh_per_100km", "speed_max_kmh", "power_max_kw", "power_avg_kw", "dc", "lat_start", "lon_start",
         "lat_end", "lon_end", "lat", "lon", "outside_temp_c"]
 

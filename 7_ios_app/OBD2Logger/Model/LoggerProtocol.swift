@@ -249,7 +249,6 @@ struct OtaPacer {
     init(image: Data, window: Int) { self.image = image; self.window = window }
 
     var done: Bool { acked >= image.count }
-    var progress: Double { image.isEmpty ? 0 : Double(acked) / Double(image.count) }
 
     mutating func acknowledge(_ n: Int) { acked = Swift.max(acked, Swift.min(n, image.count)) }
 

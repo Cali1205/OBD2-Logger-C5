@@ -11,6 +11,7 @@ struct ConfigView: View {
     @State private var confirmBluetoothOff = false
 
     private var changes: [String: String] { draft.changes(link.session.config) }
+    private var problems: [String] { draft.problems(link.session.config) }
     private var canSend: Bool { link.phase == .ready && !link.session.ota.busy }
 
     var body: some View {
@@ -41,7 +42,7 @@ struct ConfigView: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") { save() }
-                    .disabled(changes.isEmpty || !draft.problems(link.session.config).isEmpty || !canSend)
+                    .disabled(changes.isEmpty || !problems.isEmpty || !canSend)
             }
         }
         .task(id: link.phase) {
@@ -83,13 +84,6 @@ struct ConfigView: View {
             if link.phase != .ready { Text("Not connected. Save once the logger is back.") }
             if link.session.ota.busy { Text("A firmware update is running. Save afterwards.") }
             Button("Discard changes", role: .destructive) { confirmDiscard = true }
-        }
-    }
-
-    private var problems: [String] {
-        let c = changes
-        return link.session.config.compactMap { e in
-            c[e.meta.key].flatMap { e.meta.problem(with: $0) }.map { "\(ConfigCatalog.label(e.meta.key).title): \($0)" }
         }
     }
 

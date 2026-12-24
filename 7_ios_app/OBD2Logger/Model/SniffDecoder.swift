@@ -207,12 +207,17 @@ struct SniffDecoder {
         dids[key] = e
     }
 
+    private static let clockTime: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss.SSS"
+        f.timeZone = .autoupdatingCurrent
+        return f
+    }()
+
     /// Wall-clock time of a moment on the logger's clock, when known.
     func timeText(_ t: Double) -> String {
         guard let clock else { return String(format: "%.3f s", t) }
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm:ss.SSS"
-        return f.string(from: clock.date.addingTimeInterval(t - clock.t))
+        return Self.clockTime.string(from: clock.date.addingTimeInterval(t - clock.t))
     }
 
     /// The flow as text, with notes as headings: for a message or a forum post.
@@ -303,7 +308,7 @@ enum UDS {
         return String(decoding: a.filter { $0 != 0 }, as: UTF8.self)
     }
 
-    static func hex2(_ b: UInt8) -> String { String(format: "%02X", b) }
+    static func hex2(_ b: UInt8) -> String { (b < 16 ? "0" : "") + String(b, radix: 16, uppercase: true) }
     static func hex(_ a: [UInt8]) -> String { a.map(hex2).joined(separator: " ") }
     static func hexId(_ id: UInt32, ext: Bool) -> String { String(format: ext ? "%08X" : "%03X", id) }
     static func time(_ t: Double) -> String {

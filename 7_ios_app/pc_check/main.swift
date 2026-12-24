@@ -62,7 +62,7 @@ while let c = pacer.next(maxChunk: 180) { out.append(c) }
 check(pacer.sent == 4096 + 8192, "window slides with the acknowledgement")
 pacer.acknowledge(20000)
 while let c = pacer.next(maxChunk: 180) { out.append(c) }
-check(out == image && pacer.done && pacer.progress == 1, "image arrives whole and in order")
+check(out == image && pacer.done, "image arrives whole and in order")
 
 check(Signals.info("soc_pct").unit == "%" && Signals.info("gps_lat").decimals == 6 && Signals.info("nope").title == "nope", "signal catalog")
 
@@ -132,7 +132,7 @@ if let file = live.recording, let back = Sniffer.read(file) {
 // why values are missing
 check(LoggerMessage.parse("miss 5000 outside_temp_c=none-dropped,vin=refused")
       == .miss(["outside_temp_c": MissReason(cause: .noAnswer, dropped: true), "vin": MissReason(cause: .refused)]), "miss line")
-check(MissReason("txfail-dropped")?.text == "txfail-dropped" && MissReason("x") == nil, "miss reasons")
+check(MissReason("txfail-dropped") == MissReason(cause: .txfail, dropped: true) && MissReason("x") == nil, "miss reasons")
 
 // a trip seen as it ended, then replayed from the logger's memory: one trip, ended at the same time
 let ended = Date(timeIntervalSince1970: 1_000_000)
@@ -179,6 +179,8 @@ c2x.own("CE:4E:70:36:60:66")
 check(c2x.isOwn(heard!) && c2x.visible.count == 1, "the logger names the own car")
 c2x.own("11:22:33:44:55:66")
 check(c2x.visible.isEmpty, "the own car's old pseudonym leaves the map")
+c2x.own("CE:4E:70:36:60:66")
+check(c2x.visible.count == 1, "and is back when the car uses it again")
 c2x.clear()
 check(c2x.frames == 0 && c2x.stations.isEmpty && c2x.ownMac == nil, "clear resets stations and own car")
 
@@ -337,12 +339,13 @@ func entry(_ key: String, _ type: ConfigType, _ min: Double, _ secret: Bool, _ v
 let entries = [entry("wifi1_pass", .str, 0, true, "***"), entry("ble_pin", .int, 0, true, "***"), entry("v_awake", .real, 6, false, "13.2")]
 var draft = ConfigDraft()
 check(draft.isEmpty && draft.text(entries[0]) == "" && draft.text(entries[2]) == "13.2" && draft.changes(entries).isEmpty, "untouched")
-draft.set("wifi1_pass", ""); draft.set("v_awake", "13.2")
-check(draft.changes(entries).isEmpty, "an empty secret field leaves the secret")
-draft.set("v_awake", "13,5"); draft.clear("wifi1_pass"); draft.clear("ble_pin"); draft.set("wifi1_pass", "")
+draft.set(entries[0], ""); draft.set(entries[2], "13"); draft.set(entries[2], "13.2")
+check(draft.isEmpty && draft.changes(entries).isEmpty, "an empty secret field leaves the secret, an edit taken back is none")
+draft.set(entries[2], "13,5"); draft.clear("wifi1_pass"); draft.clear("ble_pin"); draft.set(entries[0], "")
 check(draft.changes(entries) == ["v_awake": "13.5", "wifi1_pass": ""] && draft.problems(entries).isEmpty, "cleared where allowed: \(draft.changes(entries))")
-draft.set("wifi1_pass", "new"); draft.set("v_awake", "99")
-check(draft.changes(entries)["wifi1_pass"] == "new" && !draft.isCleared("wifi1_pass") && draft.problems(entries).count == 1, "typing again, and a problem")
+draft.set(entries[0], "new"); draft.set(entries[2], "99")
+check(draft.changes(entries)["wifi1_pass"] == "new" && !draft.isCleared("wifi1_pass") && draft.problems(entries).count == 1
+      && draft.problems(entries)[0].hasPrefix(ConfigCatalog.label("v_awake").title + ": "), "typing again, and a problem")
 draft.forget("wifi1_pass")
 check(draft.changes(entries) == ["v_awake": "99"], "what the logger took over is no longer a change, the rest stays")
 check(ConfigDraft.replyText(ConfigReply(key: nil, ok: true, reason: "nothing changed")) == "Nothing changed"
@@ -360,9 +363,9 @@ let kept2 = [
     Summary(line: "charge 4 duration_s=60i,energy_kwh=10,dc=0i", now: t0, fresh: false),
 ].compactMap { $0 }
 let total = TripStats(kept2)
-check(total.trips == 2 && total.distanceKm == 40 && total.energyKwh == 2 && total.recupKwh == 0.5 && total.durationS == 900, "trip sums")
+check(total.trips == 2 && total.distanceKm == 40 && total.energyKwh == 2, "trip sums")
 check(total.consumption == 20, "consumption only from trips with both: \(String(describing: total.consumption))")
-check(total.charges == 2 && total.dcCharges == 1 && total.acKwh == 10 && total.dcKwh == 40 && total.cost(perKwh: 0.5) == 25, "charge sums")
+check(total.charges == 2 && total.acKwh == 10 && total.dcKwh == 40 && total.cost(perKwh: 0.5) == 25, "charge sums")
 let months = TripStats.months(kept2, calendar: utc)
 check(months.count == 2 && months[0].stats.charges == 1 && months[1].stats.trips == 2 && months[1].start == Date(timeIntervalSince1970: jan), "months, newest first")
 check(TripStats([]).consumption == nil, "no consumption without distance")
@@ -446,7 +449,7 @@ check(note(#""state":"active","trip_s":-1,"charge_s":60"#)?.text.hasPrefix("Char
 check(note(#""state":"sleep""#)?.tone == .parked && note(#""state":"bench""#) == nil && note(#""state":"active""#, ready: false)?.text.hasPrefix("Not connected") == true, "no session")
 let sections = CarSummary.sections(Summary.newestFirst(kept2), calendar: utc)
 check(sections.map(\.items.count) == [1, 2, 1] && sections[1].month == Date(timeIntervalSince1970: jan) && sections[2].month == nil, "month sections, undated last")
-check(CarSummary.missText(MissReason(cause: .noAnswer)) == "No answer" && CarSummary.missText(MissReason(cause: .refused, dropped: true)).hasSuffix("until the logger restarts"), "miss reasons")
+check(CarSummary.missText(MissReason(cause: .noAnswer)) == "No answer" && CarSummary.missText(MissReason(cause: .refused, dropped: true)).hasSuffix("only once a minute"), "miss reasons")
 
 // fault codes: the codes themselves, the logger's lines, and where a scan stands
 let p0 = FaultCode("0A1F00", status: "09")

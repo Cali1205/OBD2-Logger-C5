@@ -61,11 +61,7 @@ struct TripDetailView: View {
         MKMapItem.openMaps(with: items, launchOptions: nil)
     }
 
-    private static let known: Set<String> = [
-        "duration_s", "soc_start", "soc_end", "distance_km", "kwh_per_100km", "energy_kwh", "recup_kwh", "speed_max_kmh",
-        "dc", "power_max_kw", "power_avg_kw", "outside_temp_c", "odo_start", "odo_end",
-        "lat_start", "lon_start", "lat_end", "lon_end", "lat", "lon",
-    ]
+    private static let known = Set(TripStats.columns)
 
     private var rows: [(String, String)] {
         let r = summary.reading

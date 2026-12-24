@@ -19,9 +19,10 @@ struct ConfigDraft: Equatable {
     func text(_ e: ConfigEntry) -> String { cleared.contains(e.meta.key) ? "" : typed[e.meta.key] ?? Self.original(e) }
     func isCleared(_ key: String) -> Bool { cleared.contains(key) }
 
-    mutating func set(_ key: String, _ value: String) {
+    mutating func set(_ e: ConfigEntry, _ value: String) {
+        let key = e.meta.key
         if value.isEmpty && cleared.contains(key) { return }     // a text field hands back what it shows
-        typed[key] = value
+        typed[key] = value == Self.original(e) ? nil : value     // typed back to what it was: nothing to keep over a reload
         cleared.remove(key)
     }
 
@@ -51,7 +52,9 @@ struct ConfigDraft: Equatable {
 
     func problems(_ config: [ConfigEntry]) -> [String] {
         let c = changes(config)
-        return config.compactMap { e in c[e.meta.key].flatMap { e.meta.problem(with: $0) } }
+        return config.compactMap { e in
+            c[e.meta.key].flatMap { e.meta.problem(with: $0) }.map { "\(ConfigCatalog.label(e.meta.key).title): \($0)" }
+        }
     }
 
     static func replyText(_ r: ConfigReply) -> String {

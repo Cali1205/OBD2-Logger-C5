@@ -73,6 +73,7 @@ final class Car2X {
         let m = mac.lowercased()
         guard m != ownMac else { return }
         if let old = ownMac { ownBefore.insert(old) }
+        ownBefore.remove(m)                 // pseudonyms come back
         ownMac = m
     }
 

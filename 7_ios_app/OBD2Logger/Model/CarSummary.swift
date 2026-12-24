@@ -104,6 +104,6 @@ enum CarSummary {
         case .refused: why = "Not known to the control unit"
         case .txfail: why = "Could not be asked"
         }
-        return r.dropped ? why + ", given up until the logger restarts" : why
+        return r.dropped ? why + ", now asked only once a minute" : why
     }
 }

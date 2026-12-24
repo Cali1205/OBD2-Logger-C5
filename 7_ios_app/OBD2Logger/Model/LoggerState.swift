@@ -25,12 +25,11 @@ extension LoggerStatus {
     var loggerState: LoggerState { LoggerState(state) }
 }
 
-/// Why the logger got no answer for a value; `dropped` once it stops asking until its next start.
+/// Why the logger got no answer for a value; `dropped` once it asks for it only about once a minute.
 struct MissReason: Equatable {
     enum Cause: String { case noAnswer = "none", refused, txfail }
     var cause: Cause
     var dropped = false
-    var text: String { cause.rawValue + (dropped ? "-dropped" : "") }
 }
 
 extension MissReason {

@@ -78,11 +78,11 @@ struct WifiNetworkView: View {
         .navigationTitle("WiFi network")
         .navigationBarTitleDisplayMode(.inline)
         .keyboardDone()
-        .sheet(isPresented: $pick) { WifiPicker { draft.set(slot.ssid.id, $0) } }
+        .sheet(isPresented: $pick) { WifiPicker { draft.set(slot.ssid, $0) } }
     }
 
     private func remove() {
-        draft.set(slot.ssid.id, "")
+        draft.set(slot.ssid, "")
         if let pass = slot.pass { draft.clear(pass.id) }
         dismiss()
     }
