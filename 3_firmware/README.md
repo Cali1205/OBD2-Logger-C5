@@ -236,7 +236,7 @@ in ESP-IDF 5.5.6 (as used by github.com/pit711/V2X2MAP); an IDF update may chang
 The logger has no real-time clock and usually no network in the car. Every line therefore gets the **device clock**
 (keeps running in deep sleep, starts at 0 after a power loss). On every contact with the server it reads its
 `Date` header and stores the pair device clock ↔ UTC in `SYNC.CSV`. While the car answers it also reads the car's
-own clock (OCU `17FC00BA`, `22 22 B3`, UTC to the second) every 10 minutes and stores it the same way. On upload, times are converted linearly between
+own clock (OCU `17FC00BA`, `22 22 B3`, UTC to the second) every 10 minutes (every 30 s until it gets one) and stores it the same way. On upload, times are converted linearly between
 two such points, which compensates the drift of the internal oscillator. Accuracy: about ±1 s at the
 reference points. Data from a power phase without any server contact, app connection or car clock cannot be dated and is put aside as
 `.ORP`. A file the card cannot read to its end is set aside as `.BAD`.

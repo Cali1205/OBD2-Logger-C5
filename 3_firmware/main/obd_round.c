@@ -89,7 +89,8 @@ int read_round(const cfg_t *c, uint32_t round, uint8_t *fail, bool *dropped, sam
 }
 
 /* The car's own clock (OCU, 22 22 B3, UTC) as a time reference: drives without WLAN or app can be
- * dated too. Like the server's Date header, one reference per ten minutes. */
+ * dated too. Like the server's Date header, one reference per ten minutes; until it gives one, every 30 s,
+ * as a short trip needs it early: an OCU that just woke is silent (costs 0.3 s) or has no time yet. */
 void car_clock(const cfg_t *c, uint32_t epoch)
 {
     static const pf_addr_t ocu = { "OCU", 0x17FC00BAu, 0x17FE00BAu, true };
@@ -98,11 +99,11 @@ void car_clock(const cfg_t *c, uint32_t epoch)
     const uint8_t *pl; size_t pn;
     int64_t t = dev_ms();
     if (t < next_due) return;
-    next_due = t + TIME_REF_EVERY_MS;                     /* also after a failure: no timeout in every round */
+    next_due = t + 30000;
     if (can_query(&ocu, req, (uint8_t)c->can_pad, &pl, &pn) != Q_OK) return;
     int64_t utc = meb_car_utc_ms(pl, pn);
-    /* the OCU answers but has no time yet (just woke): ask again in 30 s, a short trip needs it early */
-    if (utc < 0) { ESP_LOGW(TAG, "car clock not set yet"); next_due = t + 30000; return; }
+    if (utc < 0) { ESP_LOGW(TAG, "car clock not set yet"); return; }
+    next_due = t + TIME_REF_EVERY_MS;
     storage_add_sync(epoch, (t + dev_ms()) / 2, utc);    /* the answer took a while (response pending) */
 }
 
