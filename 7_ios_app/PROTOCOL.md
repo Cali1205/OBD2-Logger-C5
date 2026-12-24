@@ -93,7 +93,7 @@ sniff off car asleep
   30 s while it runs and closed at the next start; it then comes as one of these replayed lines.
 - `miss <dev_ms> <value>=<why>,…`: before a `live`, the values of that round that came without an answer:
   `none` (no answer in time), `refused` (negative response), `txfail` (could not send). `-dropped` means the
-  logger stopped asking after three misses in a row, until its next start. Only over Bluetooth, not on the card.
+  logger asks for it only about once a minute after three misses in a row. Only over Bluetooth, not on the card.
 - `dtc` reads the stored fault codes of every control unit (UDS `19 02 0D`: active, pending, confirmed);
   nothing is cleared. Per unit `dtc <name> <count>` followed by `dtc-code <name> <code> <status>` per code (6 and 2
   hex digits, ISO 14229 status bits), or `dtc <name> none` (no answer, or the request did not go out) or

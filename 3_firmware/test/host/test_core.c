@@ -1,5 +1,6 @@
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "core.h"
 #include "vectors.h"
@@ -311,6 +312,170 @@ static void test_round(void)
     CHECK(n == strlen(l) && x.has_soc && !strcmp(l, "soc_raw=180,soc_bms_pct=72,soc_pct=73.426,power_kw=-8"), "derived: %s", l);
 }
 
+/* ---- reading: a simulated car. What a query gets depends only on the query and the round, so a round must come
+ * out the same whether a unit is asked one by one or for several values at once. */
+enum { TAKES, REFUSES, IGNORES, ONLY_FIRST, SWAPS, LEAVES_OUT, A_BYTE_MORE, A_BYTE_LESS, LATE, NMODES };
+static struct { uint32_t seed, round; int mode; unsigned asked, frames; bool bad; } car;      /* mode: all units, or NMODES: each its own, changing */
+
+static uint32_t mix(uint32_t a, uint32_t b, uint32_t c)
+{
+    uint32_t h = (a + 1) * 2654435761u ^ (b + 1) * 2246822519u ^ (c + 1) * 3266489917u;
+    h = (h ^ h >> 15) * 2246822519u; h = (h ^ h >> 13) * 3266489917u;
+    return h ^ h >> 16;
+}
+
+/* query q in this round: Q_OK and n bytes of data, or why not */
+static int car_value(size_t q, uint8_t *d, size_t *n)
+{
+    const pf_query_t *pq = &profile_meb.queries[q];
+    uint32_t kind = car.seed ? mix(car.seed, q, 1) % 12 : 9, now = mix(car.seed + 77, q, car.round), extra = mix(car.seed, q, 2) % 4;
+    if (pq->required) { if (car.seed && now % 9 == 0) return now & 16 ? Q_NO_ANSWER : Q_NEGATIVE; }     /* asleep */
+    else if (kind == 0) return Q_NO_ANSWER;
+    else if (kind == 1) return Q_NEGATIVE;
+    else if (kind == 2 && now % 3) return now & 16 ? Q_NO_ANSWER : Q_NEGATIVE;                            /* now and then */
+    else if (kind == 3 && car.round / 40 % 2) return Q_TX_FAILED;                                         /* a while */
+    if (kind == 4) extra = now % 4;                                                                       /* its length changes */
+    *n = extra;
+    for (uint8_t v = 0; v < pq->nvals; v++) {
+        size_t need = pq->vals[v].decode ? 30 : (size_t)pq->vals[v].first + pq->vals[v].len;
+        if (*n < need + extra) *n = need + extra;
+    }
+    double x;
+    for (uint32_t t = 0; t < 200; t++) {                                                                  /* something plausible, mostly */
+        for (size_t i = 0; i < *n; i++) d[i] = (uint8_t)(mix(now, (uint32_t)i, t) >> (t % 3 * 4));
+        if (pq->vals[0].decode) { memset(d, 0, *n); memcpy(d, "9\xB0" "10'50.2\"E", 11); memcpy(d + 14, "48\xB0" "46'33.6\"N", 12); }
+        if (pf_decode(&pq->vals[0], d, *n, &x)) break;
+    }
+    return Q_OK;
+}
+
+static int car_ask(const pf_addr_t *a, const uint8_t *req, uint8_t n, const uint8_t **pl, size_t *pn)
+{
+    static uint8_t resp[300], late[300];
+    static size_t nlate;                                                          /* an answer that comes when the next request is out */
+    size_t k = (n - 1u) / 2, len = 0, unit = (size_t)(a - profile_meb.addrs), id[3] = { 0 };
+    int mode = car.mode < NMODES ? car.mode : (int)(mix(car.seed, (uint32_t)unit, 1000 + car.round / 30) % NMODES), first = Q_OK;
+    if (n != 3 && n != 5 && n != 7) { car.bad = true; return Q_NO_ANSWER; }
+    car.asked++; car.frames++;
+    resp[len++] = 0x62;
+    for (size_t i = 0; i < k; i++) {
+        size_t w = k > 1 && mode == SWAPS && i ? k - i : i;                       /* the others in the wrong order */
+        while (id[i] < profile_meb.nqueries && (profile_meb.queries[id[i]].addr != unit || memcmp(profile_meb.queries[id[i]].req + 1, req + 1 + 2 * w, 2))) id[i]++;
+        if (id[i] == profile_meb.nqueries) { car.bad = true; return Q_NO_ANSWER; }  /* another unit's */
+        uint8_t d[64]; size_t dn = 0;
+        int r = car_value(id[i], d, &dn);
+        if (!i) first = r;
+        if (k > 1 && i && ((mode == LEAVES_OUT && i == k - 1) || mode == ONLY_FIRST)) continue;
+        if (r != Q_OK) continue;                                                  /* a unit leaves out what it cannot give */
+        memcpy(resp + len, req + 1 + 2 * w, 2); memcpy(resp + len + 2, d, dn); len += 2 + dn;
+    }
+    size_t was = nlate; nlate = 0;
+    if (k == 1 && was && uds_check(late, was, req, pl, pn) == UDS_OK) return Q_OK;
+    if (k == 1 && first != Q_OK) return first;
+    if (k > 1 && (mode == REFUSES || len == 1)) return Q_NEGATIVE;
+    if (k > 1 && mode == LATE) memcpy(late, resp, nlate = len);
+    if (k > 1 && (mode == IGNORES || mode == LATE)) return Q_NO_ANSWER;
+    if (k > 1 && mode == A_BYTE_MORE) resp[len++] = 0;
+    if (k > 1 && mode == A_BYTE_LESS) len--;
+    car.frames += len <= 7 ? 1 : 2 + (unsigned)(len - 6 + 6) / 7;
+    return uds_check(resp, len, req, pl, pn) == UDS_OK ? Q_OK : Q_NO_ANSWER;      /* anything else is waited out */
+}
+
+/* the same round with every value asked on its own, as the logger did it before */
+static int round_alone(uint8_t *fail, bool *dropped, uint32_t round, char *line, size_t cap, char *miss, size_t mcap, sample_t *x)
+{
+    size_t n = 0, mn = 0;
+    int answered = 0;
+    double soc_raw = -1;
+    bool awake = false, early[PF_QUERIES] = { false };
+    line[0] = miss[0] = 0;
+    for (size_t qi = 0; qi < profile_meb.nqueries; qi++) {
+        const pf_query_t *q = &profile_meb.queries[qi];
+        if ((dropped[qi] && round % 12 != 0) || (q->rarely && round % q->rarely != 0)) continue;
+        const uint8_t *pl; size_t pn;
+        int r = car_ask(&profile_meb.addrs[q->addr], q->req, 3, &pl, &pn);
+        if (r != Q_OK) {
+            if (r == Q_NEGATIVE) answered++;
+            if (q->required) { miss[0] = 0; return answered; }
+            if (!awake) early[qi] = true;
+            else if (!dropped[qi] && ++fail[qi] >= 3) dropped[qi] = true;
+            if (mn < mcap - 64) mn += (size_t)sprintf(miss + mn, "%s%s=%s%s", mn ? "," : "", q->vals[0].name,
+                                                      r == Q_NEGATIVE ? "refused" : r == Q_TX_FAILED ? "txfail" : "none", dropped[qi] ? "-dropped" : "");
+            continue;
+        }
+        answered++; fail[qi] = 0; dropped[qi] = false;
+        if (q->required) {
+            awake = true;
+            for (size_t i = 0; i < qi; i++) if (early[i] && !dropped[i] && ++fail[i] >= 3) dropped[i] = true;
+        }
+        for (uint8_t k = 0; k < q->nvals; k++) {
+            double v;
+            if (!pf_decode(&q->vals[k], pl, pn, &v)) continue;
+            n = lp_field_prec(line, cap, n, q->vals[k].name, v, q->vals[k].put > 3 ? q->vals[k].put : 3);
+            round_value(x, &soc_raw, q->vals[k].name, v);
+        }
+    }
+    if (soc_raw >= 0) round_derived(line, cap, n, x, soc_raw);
+    return answered;
+}
+
+static int by_text(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+static size_t fields(char *line, char **f)                                        /* sorted: the order in the line does not matter */
+{
+    size_t n = 0;
+    for (char *t = strtok(line, ","); t; t = strtok(NULL, ",")) f[n++] = t;
+    qsort(f, n, sizeof *f, by_text);
+    return n;
+}
+
+static void test_round_read(void)
+{
+    static char l1[4600], l2[4600], m1[700], m2[700], c1[4600], c2[4600];
+    char *f1[300], *f2[300];
+    size_t longest = 0, values = 0;
+    for (size_t i = 0; i < profile_meb.nqueries; i++) {
+        const pf_query_t *q = &profile_meb.queries[i];
+        CHECK(q->req[0] == 0x22 && q->addr < profile_meb.naddrs, "query %u", (unsigned)i);
+        for (size_t j = 0; j < i; j++) CHECK(q->addr != profile_meb.queries[j].addr || memcmp(q->req, profile_meb.queries[j].req, 3), "query %u is %u again", (unsigned)i, (unsigned)j);
+    }
+    for (uint32_t seed = 0; seed < 60; seed++) for (int mode = 0; mode <= NMODES; mode++) {
+        round_t r;
+        uint8_t fail[PF_QUERIES] = { 0 };
+        bool dropped[PF_QUERIES] = { false };
+        unsigned asked[2] = { 0 }, frames[2] = { 0 };
+        memset(&r, 0, sizeof r);
+        for (uint32_t round = 0; round < 280; round++) {
+            sample_t x1, x2;
+            memset(&x1, 0, sizeof x1); memset(&x2, 0, sizeof x2);
+            car.seed = seed; car.round = round; car.mode = mode;
+            car.asked = car.frames = 0;
+            int a1 = round_alone(fail, dropped, round, l1, sizeof l1, m1, sizeof m1, &x1);
+            asked[0] += car.asked; frames[0] += car.frames; car.asked = car.frames = 0;
+            int a2 = round_read(&r, round, car_ask, l2, sizeof l2, m2, sizeof m2, &x2);
+            asked[1] += car.asked; frames[1] += car.frames;
+            if (strlen(l1) > longest) longest = strlen(l1);
+            strcpy(c1, l1); strcpy(c2, l2);
+            size_t n1 = fields(l1, f1), n2 = fields(l2, f2);
+            bool same = n1 == n2;
+            for (size_t i = 0; same && i < n1; i++) same = !strcmp(f1[i], f2[i]);
+            values += n1;
+            CHECK(same, "seed %u mode %d round %u: values\n one by one: %s\n together:   %s", seed, mode, round, c1, c2);
+            CHECK(!strcmp(m1, m2), "seed %u mode %d round %u: missing\n one by one: %s\n together:   %s", seed, mode, round, m1, m2);
+            CHECK(!car.bad, "seed %u mode %d round %u: a request no unit understands", seed, mode, round);
+            CHECK(a1 == a2 && !memcmp(&x1, &x2, sizeof x1), "seed %u mode %d round %u: answered %d, %d", seed, mode, round, a1, a2);
+            size_t i = 0;
+            while (i < profile_meb.nqueries && r.q[i].dropped == dropped[i] && r.q[i].fail == fail[i]) i++;
+            CHECK(i == profile_meb.nqueries, "seed %u mode %d round %u: query %u given up or not", seed, mode, round, (unsigned)i);
+        }
+        if (!seed && mode <= IGNORES) printf("280 rounds, a unit that %s several identifiers: %u requests, %u frames; one by one %u, %u\n",
+                                             mode == TAKES ? "takes" : mode == REFUSES ? "refuses" : "ignores", asked[1], frames[1], asked[0], frames[0]);
+        if (!seed && mode == TAKES) CHECK(asked[1] * 2 < asked[0] && frames[1] < frames[0], "no gain");
+        CHECK(asked[1] <= asked[0] + 280 / 12 * profile_meb.naddrs * (mode == NMODES ? 3 : 1) + 8, "seed %u mode %d: %u requests instead of %u", seed, mode, asked[1], asked[0]);
+    }
+    CHECK(longest < sizeof l1 - 200, "longest line %u", (unsigned)longest);
+    printf("reading compared: %u values, longest line %u\n", (unsigned)values, (unsigned)longest);
+}
+
 static void test_jolt(void)
 {
     report_t r = { .lat = 48.1, .lon = 9.1, .soc = 73.44, .speed = 50, .temp = 7, .has_speed = true, .has_temp = true };
@@ -603,7 +768,7 @@ int main(void)
 {
     test_ring(); test_pack(); test_flog(); test_flog_ext();
     test_fixture(); test_gps(); test_isotp(); test_time(); test_text(); test_cfg(); test_sessions();
-    test_cfg_blanks(); test_syncs(); test_dtc(); test_status(); test_kept(); test_kept_utc(); test_round(); test_jolt();
+    test_cfg_blanks(); test_syncs(); test_dtc(); test_status(); test_kept(); test_kept_utc(); test_round(); test_round_read(); test_jolt();
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

@@ -43,6 +43,8 @@ typedef struct {
 } pf_profile_t;
 
 extern const pf_profile_t profile_meb;
+#define PF_ADDRS 8           /* at most, for tables with an entry per unit or query: the generated file checks it */
+#define PF_QUERIES 128
 
 /* MEB: gross charge level of the battery and the one the dashboard shows. */
 static inline double meb_soc_bms(double raw) { return raw / 2.5; }

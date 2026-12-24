@@ -124,6 +124,7 @@ enum Signals {
         "soc_bms_pct": Signal(title: "State of charge BMS gross", unit: "%", decimals: 1, group: "LOGGER"),
         "power_kw": Signal(title: "Power", unit: "kW", decimals: 1, group: "LOGGER"),
         "vbat_v": Signal(title: "Voltage OBD pin 16", unit: "V", decimals: 2, group: "LOGGER"),
+        "round_ms": Signal(title: "Reading the car took", unit: "ms", decimals: 0, group: "LOGGER"),
     ]
 
     static func info(_ name: String) -> Signal {

@@ -16,7 +16,7 @@ is listed under "Test status".
 components/core/        hardware-independent, tested on the PC
   core.h                the declarations, grouped by file
   isotp.c, decode.c     ISO-TP and UDS checks, answers to numbers
-  round.c, session.c    a read round's values; trips, charging sessions, stored line to line protocol
+  round.c, session.c    a read round: requests and values; trips, charging sessions, stored line to line protocol
   cfg.c                 configuration (CONFIG.TXT)
   text.c, syncs.c       line protocol fields, dates, time mapping, RAM ring; clock references
   status_json.c, kept.c, jolt.c   what goes to the app and to jolt
@@ -24,7 +24,7 @@ components/core/        hardware-independent, tested on the PC
   geoid.c               GENERATED EGM96 sea level above the GPS ellipsoid, 2° grid (for the car's altitude)
 main/
   app_main.c            flow: sleep – check voltage – poll – let the car rest
-  obd_round.c           one round of requests into a stored line; the car's clock
+  obd_round.c           a read round into a stored line; the car's clock; its fault codes
   trips.c               trip and charge summaries, and the running one kept over a lost supply
   can_bus.c             request/response (ISO-TP flow, timeouts)
   can_twai.c            CAN through the built-in TWAI controller (board or transceiver board)
@@ -224,6 +224,9 @@ in ESP-IDF 5.5.6 (as used by github.com/pit711/V2X2MAP); an IDF update may chang
 - **Awake:** if the voltage is above `v_awake` (13.0 V, DC/DC running = car on or charging), it polls the due
   values every `interval_s` (5 s). State of charge first: if that does not answer, the round is aborted.
   A request that does not answer three times is then asked only every 12th round (about once a minute) until it answers again: some units wake a while after the car starts.
+  Up to three values of a unit share one request (`22` with three identifiers), once each has answered on its own:
+  5 requests instead of 12 in most rounds. An answer counts only if it holds exactly the values asked, each as long as
+  before; otherwise the unit is asked one value at a time for the next 12 rounds, and nothing is missing.
 - **Letting the car rest:** with no driving and no charging for `quiet_after_s` (5 min) it stops polling for
   `quiet_len_s` (3 min). If the voltage then drops, the car was only awake because of the logger → sleep.
   If it stays up, it carries on. **Nothing is recorded during these 3 minutes.**
@@ -282,7 +285,7 @@ All tables carry the `vehicle` tag.
 
 | Table | Timestamp | Fields |
 |---|---|---|
-| `signals` | time of measurement | all values from the profile under their jolt names, plus `soc_bms_pct`, `soc_pct` (displayed state of charge, `bms·51/46−6.4`), `power_kw`, `vbat_v`. The car's GPS as `gps_lat`/`gps_lon` (6 decimals) and `gps_alt` (m above sea level) |
+| `signals` | time of measurement | all values from the profile under their jolt names, plus `soc_bms_pct`, `soc_pct` (displayed state of charge, `bms·51/46−6.4`), `power_kw`, `vbat_v`; every 7th round `round_ms` (how long reading took). The car's GPS as `gps_lat`/`gps_lon` (6 decimals) and `gps_alt` (m above sea level) |
 | `trips` | start of trip | `duration_s`, `soc_start`, `soc_end`, `odo_start`, `odo_end`, `distance_km`, `energy_kwh` (net, from the energy counters), `recup_kwh`, `kwh_per_100km`, `speed_max_kmh`, `outside_temp_c`, with GPS `lat_start`, `lon_start`, `lat_end`, `lon_end` |
 | `charges` | start of charging | `duration_s`, `soc_start`, `soc_end`, `energy_kwh` (into the battery, from the charge counter), `power_max_kw`, `power_avg_kw`, `dc` (1 at > 12.5 kW), `outside_temp_c`, with GPS `lat`, `lon` (charging location) |
 | `uploads` | start of the upload | `batches`, `ms` (upload duration), `heap_min_kb`, `road` (1 = a WLAN window on the road). Arrives with the following upload |

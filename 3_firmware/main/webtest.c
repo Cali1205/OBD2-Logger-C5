@@ -122,7 +122,7 @@ void can_test(const cfg_t *c)
     web_start();
     const pf_profile_t *p = &profile_meb;
     TLOGW("CAN TEST - no card, no sleep; %u queries per round", (unsigned)p->nqueries);
-    if (!can_start()) { for (;;) { TLOGE("CAN did not start"); vTaskDelay(pdMS_TO_TICKS(5000)); } }
+    if (!can_start(c->can_pad)) { for (;;) { TLOGE("CAN did not start"); vTaskDelay(pdMS_TO_TICKS(5000)); } }
     for (uint32_t round = 1;; round++) {
         int ok = 0, neg = 0, none = 0;
         led_rgb(0, 6, 0);
@@ -130,7 +130,7 @@ void can_test(const cfg_t *c)
             const pf_query_t *q = &p->queries[qi];
             const pf_addr_t *a = &p->addrs[q->addr];
             const uint8_t *pl; size_t pn;
-            int r = can_query(a, q->req, (uint8_t)c->can_pad, &pl, &pn);
+            int r = can_query(a, q->req, sizeof q->req, &pl, &pn);
             if (r == Q_OK) {
                 ok++;
                 char b[160]; size_t n = 0; b[0] = 0;

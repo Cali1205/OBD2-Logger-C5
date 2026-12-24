@@ -46,6 +46,6 @@ p.vals.forEach((r, i) => {
   if (ai < 0) throw new Error(`${r.name}: unknown address ${r.address}`);
   out.push(`    { { ${d} }, ${ai}, ${r.rarely | 0}, ${!!r.required}, ${1 + (r.also || []).length}, v${i} },   /* ${r.name} */`);
 });
-out.push(`};`, ``);
+out.push(`};`, `_Static_assert(sizeof addrs / sizeof addrs[0] <= PF_ADDRS && sizeof queries / sizeof queries[0] <= PF_QUERIES, "profile.h");`, ``);
 out.push(`const pf_profile_t profile_${p.id} = { "${p.id}", addrs, sizeof addrs / sizeof addrs[0], queries, sizeof queries / sizeof queries[0] };`);
 console.log(out.join("\n"));

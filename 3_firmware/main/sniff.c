@@ -258,8 +258,8 @@ static esp_err_t h_soc(httpd_req_t *r)
     candrv_listen_only = false;
     const uint8_t *pl; size_t pn; double raw;
     char out[240], pos[64];
-    bool up = can_start();
-    int res = up ? can_query(&p->addrs[q->addr], q->req, (uint8_t)c.can_pad, &pl, &pn) : Q_TX_FAILED;
+    bool up = can_start(c.can_pad);
+    int res = up ? can_query(&p->addrs[q->addr], q->req, sizeof q->req, &pl, &pn) : Q_TX_FAILED;
     int o;
     if (res == Q_OK && pf_decode(&q->vals[0], pl, pn, &raw)) {
         double bms = meb_soc_bms(raw);
@@ -268,7 +268,7 @@ static esp_err_t h_soc(httpd_req_t *r)
     else if (res == Q_OK) o = snprintf(out, sizeof out, "BMS answer not readable");
     else o = snprintf(out, sizeof out, "%s", why(res, "BMS"));
     if (res != Q_TX_FAILED) {                    /* no ACK at all: the second question would only repeat that */
-        int g = up ? can_query(&ocu, gps_req, (uint8_t)c.can_pad, &pl, &pn) : Q_TX_FAILED;
+        int g = up ? can_query(&ocu, gps_req, sizeof gps_req, &pl, &pn) : Q_TX_FAILED;
         if (g == Q_OK) gps_text(pl, pn, pos, sizeof pos);
         snprintf(out + o, sizeof out - o, " · GPS: %s", g != Q_OK ? why(g, "OCU") : pos[0] ? pos : "empty (no fix?)");
     }

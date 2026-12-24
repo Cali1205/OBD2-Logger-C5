@@ -169,6 +169,18 @@ bool sync_list_add(nsync_t *list, size_t *n, size_t max, uint16_t epoch, int64_t
 size_t sync_list_points(const nsync_t *list, size_t n, uint16_t epoch, sync_pt_t *pts, size_t max);
 
 /* ---------------------------------------------------------------- round.c: one read round */
+enum { Q_OK = 0, Q_NO_ANSWER = -1, Q_NEGATIVE = -2, Q_TX_FAILED = -3 };
+/* One request of n bytes (service, one to three identifiers), one complete answer. On Q_OK *pl points behind the
+ * echo of the first identifier. */
+typedef int (*ask_fn)(const pf_addr_t *a, const uint8_t *req, uint8_t n, const uint8_t **pl, size_t *pn);
+typedef struct {                                 /* zeroed before round 0 */
+    struct { uint8_t len, fail : 2, dropped : 1; } q[PF_QUERIES];        /* len: payload bytes when last asked alone, 0: no answer */
+    uint32_t alone_until[PF_ADDRS];              /* a unit that did not take several identifiers is asked one by one up to this round */
+} round_t;
+/* Asks all queries that are due and decodes the answers into line ("name=value,..."); miss gets the reasons for
+ * missing values. x->has_soc stays false without a charge level. Both texts are empty if the required query failed
+ * (the car sleeps). Returns how many queries were answered. */
+int round_read(round_t *r, uint32_t round, ask_fn ask, char *line, size_t cap, char *miss, size_t mcap, sample_t *x);
 void round_value(sample_t *x, double *soc_raw, const char *name, double v);    /* one decoded value */
 /* soc_bms_pct, soc_pct and power_kw appended to the line; only with a soc_raw */
 size_t round_derived(char *line, size_t cap, size_t len, sample_t *x, double soc_raw);

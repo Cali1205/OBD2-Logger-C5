@@ -394,5 +394,6 @@ static const pf_query_t queries[] = {
     { { 0x22, 0x26, 0x09 }, 1, 20, false, 1, v88 },   /* outside_temp_c */
     { { 0x22, 0x26, 0x13 }, 1, 20, false, 1, v89 },   /* inside_temp_c */
 };
+_Static_assert(sizeof addrs / sizeof addrs[0] <= PF_ADDRS && sizeof queries / sizeof queries[0] <= PF_QUERIES, "profile.h");
 
 const pf_profile_t profile_meb = { "meb", addrs, sizeof addrs / sizeof addrs[0], queries, sizeof queries / sizeof queries[0] };

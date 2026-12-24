@@ -19,13 +19,11 @@ void led_init(void);
 void led_rgb(uint8_t r, uint8_t g, uint8_t b);
 
 /* ---- can_bus.c */
-bool can_start(void);
+bool can_start(uint8_t pad);                  /* pad: fills up request frames */
 void can_stop(void);
 bool can_present(void);                       /* a powered transceiver is there (the bus may still be silent) */
-enum { Q_OK = 0, Q_NO_ANSWER = -1, Q_NEGATIVE = -2, Q_TX_FAILED = -3 };
-/* One request, one complete response (ISO-TP reassembled, "response pending" waited out).
- * On Q_OK *payload points behind the acknowledgement inside an internal buffer. */
-int can_query(const pf_addr_t *a, const uint8_t req[3], uint8_t pad, const uint8_t **payload, size_t *plen);
+/* An ask_fn (core.h): ISO-TP reassembled, "response pending" waited out. *payload points into an internal buffer. */
+int can_query(const pf_addr_t *a, const uint8_t *req, uint8_t n, const uint8_t **payload, size_t *plen);
 
 /* ---- storage.c: card or no card (sdlog.c, flashbuf.c); sd_card.c mounts, cfg_store.c keeps the settings */
 bool storage_mount(void);
@@ -99,10 +97,10 @@ bool ota_running(void);
 void ota_confirm(void);                    /* a freshly updated image came up with storage, network and BLE: keep it */
 
 /* ---- obd_round.c */
-/* One round of requests: stores and sends the line, fills x; returns how many control units answered. */
-int read_round(const cfg_t *c, uint32_t round, uint8_t *fail, bool *dropped, sample_t *x);
-void car_clock(const cfg_t *c, uint32_t epoch);   /* the car's clock as a time reference */
-void read_faults(const cfg_t *c);                 /* fault codes of all control units to the app; CAN must be up */
+/* One round of requests (counted from 0 for every drive): stores and sends the line, fills x; returns how many were answered. */
+int read_round(const cfg_t *c, uint32_t round, sample_t *x);
+void car_clock(uint32_t epoch);                   /* the car's clock as a time reference */
+void read_faults(void);                           /* fault codes of all control units to the app; CAN must be up */
 
 /* ---- trips.c */
 void sessions_feed(sess_t *s, const sample_t *x);          /* summaries that are done go to storage and the app */

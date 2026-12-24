@@ -12,14 +12,16 @@
 bool candrv_listen_only;
 static QueueHandle_t rxq;
 static bool up;
+static uint8_t pad;          /* fills up request frames */
 static isotp_rx_t rx;
 
 #define ANSWER_MS   300      /* first frame of an answer (jolt waits a second on the ELM; the bus itself is fast) */
 #define FRAME_MS    150      /* between the frames of a multi-part answer */
 #define PENDING_MS  3000     /* after "response pending" */
 
-bool can_start(void)
+bool can_start(uint8_t pad_byte)
 {
+    pad = pad_byte;
     if (up) return true;
     if (!rxq) rxq = xQueueCreate(32, sizeof(can_frame_t));
     up = candrv_start(rxq);
@@ -36,14 +38,14 @@ bool can_present(void) { return up || candrv_present(); }
 
 static bool send(const pf_addr_t *a, const uint8_t data[8]) { return candrv_send(a->tx_id, a->ext, data); }
 
-int can_query(const pf_addr_t *a, const uint8_t req[3], uint8_t pad, const uint8_t **payload, size_t *plen)
+int can_query(const pf_addr_t *a, const uint8_t *req, uint8_t n, const uint8_t **payload, size_t *plen)
 {
     if (!up) return Q_TX_FAILED;
     uint8_t out[8];
     can_frame_t f;
     xQueueReset(rxq);
     isotp_rx_reset(&rx);
-    isotp_build_single(out, req, 3, pad);
+    isotp_build_single(out, req, n, pad);
     if (!send(a, out)) return Q_TX_FAILED;
 
     int64_t deadline = esp_timer_get_time() + ANSWER_MS * 1000LL;

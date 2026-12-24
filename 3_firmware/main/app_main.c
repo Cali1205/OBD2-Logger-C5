@@ -124,7 +124,7 @@ static bool active_usb_exit(sess_t *sess, bool heard)
 /* a round with a charge level: time reference, jolt, trip and charge bookkeeping */
 static void handle_sample(sess_t *sess, const sample_t *x)
 {
-    car_clock(&cfg, rtc.epoch);
+    car_clock(rtc.epoch);
     net_report(x, sess->charge.active);
     sessions_feed(sess, x);
     ble_session(sess->trip.active ? sess->trip.start_ms : -1, sess->charge.active ? sess->charge.start_ms : -1);
@@ -158,7 +158,7 @@ static int64_t scan_if_asked(void)
 {
     if (!ble_dtc_take()) return 0;
     int64_t t = dev_ms();
-    read_faults(&cfg);
+    read_faults();
     return dev_ms() - t;
 }
 
@@ -168,7 +168,7 @@ static void quiet_wait(void)
     int64_t until = dev_ms() + cfg.quiet_len_s * 1000LL;
     while (dev_ms() < until) {
         if (ble_dtc_take()) {
-            if (can_start()) { read_faults(&cfg); can_stop(); }
+            if (can_start(cfg.can_pad)) { read_faults(); can_stop(); }
             else ble_say("err dtc car not reachable");
         }
         nap(until - dev_ms());
@@ -189,19 +189,15 @@ static bool quiet_phase(sess_t *sess, bool usb, int silent)
     }
     double v = vbat_read();
     if (!usb && v < cfg.v_awake) { ESP_LOGI(TAG, "%.2f V - the car is off", v); go_to_sleep(sess); }
-    if (!can_start()) { if (usb) return false; go_to_sleep(sess); }
+    if (!can_start(cfg.can_pad)) { if (usb) return false; go_to_sleep(sess); }
     return true;
 }
 
 static bool active(bool usb)
 {
-    static uint8_t fail[160]; static bool dropped[160];
-    _Static_assert(sizeof fail == sizeof dropped, "same length");
-    memset(fail, 0, sizeof fail); memset(dropped, 0, sizeof dropped);
-    if (profile_meb.nqueries > sizeof fail) { ESP_LOGE(TAG, "profile has too many queries"); if (usb) return false; go_to_sleep(NULL); }
     static sess_t sess;
     sess_init(&sess, cfg.trip_gap_s);
-    if (!can_start()) { ESP_LOGE(TAG, "CAN did not start"); if (usb) return false; go_to_sleep(NULL); }
+    if (!can_start(cfg.can_pad)) { ESP_LOGE(TAG, "CAN did not start"); if (usb) return false; go_to_sleep(NULL); }
     /* On 12 V start Car2X at once; on USB wait until a car actually answers so probing does not toggle the radio */
     if (cfg.car2x && !usb) v2x_radio_start();
     car2x_t car2x = { .still_since = -1, .last_window = v2x_on(&cfg) ? dev_ms() : 0 };
@@ -218,12 +214,12 @@ static bool active(bool usb)
             can_stop();
             ble_dtc_drop();                       /* asked for in the same breath as the sniffer */
             sniff_ble(cfg.v_awake);
-            if (!can_start()) { if (usb) return active_usb_exit(&sess, heard); go_to_sleep(&sess); }
+            if (!can_start(cfg.can_pad)) { if (usb) return active_usb_exit(&sess, heard); go_to_sleep(&sess); }
             last_busy = dev_ms(); silent = 0;
         }
         if (!usb) ble_state("active", vbat_read());
         led_rgb(0, 6, 0);
-        int answered = read_round(&cfg, round, fail, dropped, &x);
+        int answered = read_round(&cfg, round, &x);
         led_rgb(0, 0, 0);
         if (usb && answered) {
             ble_state("usb", vbat_read());
