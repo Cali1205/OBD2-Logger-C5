@@ -43,8 +43,9 @@ static void ota_task(void *arg)
     static uint8_t buf[4096];
     size_t acked = 0;
     while (got < total) {
+        size_t n = 0;                                           /* 15 s in short waits: a cancel applies at once */
+        for (int i = 0; i < 60 && !n && !abort_req; i++) n = xStreamBufferReceive(sb, buf, sizeof buf, pdMS_TO_TICKS(250));
         if (abort_req) { finish(false, "cancelled"); goto out; }
-        size_t n = xStreamBufferReceive(sb, buf, sizeof buf, pdMS_TO_TICKS(15000));
         if (n == 0) { finish(false, "timeout, no data for 15 s"); goto out; }
         if (n > total - got) { finish(false, "more data than announced"); goto out; }
         if (esp_ota_write(handle, buf, n) != ESP_OK) { finish(false, "flash write failed"); goto out; }

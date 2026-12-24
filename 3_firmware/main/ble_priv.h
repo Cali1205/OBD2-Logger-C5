@@ -16,6 +16,9 @@ typedef struct {
 } ble_link_t;
 extern ble_link_t ble_link;
 
+/* ---- ble_gatt.c */
+void ble_adv_check(void);                       /* advertises again if it stopped */
+
 /* ---- ble_tx.c */
 void ble_tx_setup(void);
 bool ble_secured(uint16_t c);

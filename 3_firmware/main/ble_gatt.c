@@ -172,6 +172,13 @@ static void advertise(void)
     if (rc && rc != BLE_HS_EALREADY) ESP_LOGE(TAG, "advertising did not start (%d)", rc);
 }
 
+/* A connection that breaks while it is being set up is reported before NimBLE frees it: with one connection
+ * advertising cannot start again right there, and nothing else would try. ble_cmd.c calls this every second. */
+void ble_adv_check(void)
+{
+    if (ble_link.running && ble_hs_synced() && ble_link.conn == BLE_HS_CONN_HANDLE_NONE && !ble_gap_adv_active()) advertise();
+}
+
 /* Tell bonded phones (especially iOS) to drop their cached GATT table when car2x toggles
  * between off (1 service) and on (2 services). */
 static void check_gatt_changed(void)

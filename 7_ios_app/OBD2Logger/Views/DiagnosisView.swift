@@ -12,7 +12,7 @@ struct DiagnosisView: View {
                 Section {
                     LabeledContent("Voltage at pin 16", value: "\(Format.value(s.vbat, decimals: 2)) V")
                     LabeledContent("Polling rounds", value: s.rounds.formatted())
-                    LabeledContent("Awake for", value: Format.duration(s.uptime_s))
+                    LabeledContent("Powered for", value: Format.duration(s.uptime_s))
                     LabeledContent("Free memory", value: ByteCountFormatter.string(fromByteCount: Int64(s.heap), countStyle: .memory))
                     if let r = s.reset, !r.isEmpty { LabeledContent("Last start after", value: r) }
                     if let j = s.jolt_s, j >= 0 { LabeledContent("Last report to jolt", value: "\(Format.duration(j)) before this state") }

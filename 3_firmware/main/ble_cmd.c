@@ -194,6 +194,7 @@ static void cmd_task(void *arg)
     static cmd_t c;
     for (;;) {
         if (xQueueReceive(ble_cmd_q, &c, pdMS_TO_TICKS(1000)) == pdTRUE) run_cmd(c.s);
+        else ble_adv_check();
         if (reboot_at_us && esp_timer_get_time() > reboot_at_us) esp_restart();
     }
 }
