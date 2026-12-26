@@ -24,6 +24,7 @@ final class ScreenshotTests: XCTestCase {
             ("8_settings", AnyView(NavigationStack { ConfigView() })),
             ("9_faults", AnyView(NavigationStack { FaultCodesView() })),
             ("10_connect", AnyView(ConnectView())),
+            ("11_phone_upload", AnyView(NavigationStack { PhoneUploadView() })),
         ]
         // a window without a scene stays blank
         let limit = Date().addingTimeInterval(20)
@@ -65,6 +66,7 @@ final class ScreenshotTests: XCTestCase {
             "meta wifi1_ssid str 0 32 0", "cfg wifi1_ssid=Home", "meta wifi1_pass str 0 64 1", "cfg wifi1_pass=***",
             "meta wifi2_ssid str 0 32 0", "cfg wifi2_ssid=", "meta wifi2_pass str 0 64 1", "cfg wifi2_pass=",
             "meta influx_url str 0 127 0", "cfg influx_url=https://influx.example.org", "meta influx_token str 0 159 1", "cfg influx_token=***",
+            "meta jolt_url str 0 127 0", "cfg jolt_url=https://jolt.example.org",
             "meta car2x int 0 1 0", "cfg car2x=0", "meta ble int 0 1 0", "cfg ble=1", "meta ble_pin int 0 999999 1", "cfg ble_pin=***",
             "meta interval_s int 1 3600 0", "cfg interval_s=5", "cfg-end saved",
         ]

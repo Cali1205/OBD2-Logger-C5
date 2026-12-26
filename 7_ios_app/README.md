@@ -31,6 +31,10 @@ checked on the PC (`pc_check/`). The app runs from TestFlight on an iPhone again
   *Search for networks* lets the logger search and lists what it sees; picking one copies the name exactly (an
   iPhone hotspot only shows while Settings › Personal Hotspot is open, and needs Maximize Compatibility: on
   5 GHz the logger loses it seconds after joining). Leaving with unsaved changes and turning Bluetooth off ask first.
+- **Phone upload** (Logger tab): while driving, the logger hands its InfluxDB and jolt uploads to the app over
+  Bluetooth and the app sends them over the phone's internet (mobile data), even in the background with the phone
+  locked. Tokens are entered in the app and kept in the Keychain; only `https://` servers are offered. After
+  parking, the logger uses WiFi as before.
 - **Fault codes** (Logger tab): reads the control units' stored codes and shares them as text. Nothing is cleared.
 - **Firmware** (Logger tab): **update over Bluetooth** from the release `firmware-latest` (built by
   `.github/workflows/firmware.yml`, its title is the version; no GitHub account needed) or from a file.
@@ -107,7 +111,9 @@ From then on it works over Bluetooth.
 
 | File | Contents |
 |---|---|
-| `OBD2Logger/Link/LoggerLink.swift` | the connection: scanning, pairing, reconnecting, commands, update pumping |
+| `OBD2Logger/Link/LoggerLink.swift` | the connection: scanning, pairing, reconnecting, state restoration, commands, update pumping |
+| `OBD2Logger/Link/PhoneUploader.swift`, `Keychain.swift` | forwarding uploads over the phone's internet while driving; Keychain storage for tokens |
+| `OBD2Logger/Model/PhoneUpload.swift` | pure upload relay logic: request assembly, origin check, token injection, reply formatting |
 | `OBD2Logger/Model/LoggerSession.swift` | what the logger told us, and the handling of every message (no Bluetooth) |
 | `OBD2Logger/Model/LoggerProtocol.swift` | assembling lines, parsing messages, checking input, update window |
 | `OBD2Logger/Model/LoggerState.swift`, `OtaState.swift` | typed logger state, miss reasons, config replies, update state |

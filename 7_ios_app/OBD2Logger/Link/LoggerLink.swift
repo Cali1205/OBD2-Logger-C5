@@ -42,6 +42,7 @@ final class LoggerLink: NSObject {
     let sniffer: Sniffer
     let car2x = Car2X()
     let dataLog = DataLog()
+    let phoneUpload = PhoneUploader()
 
     @ObservationIgnored private var central: CBCentralManager!
     @ObservationIgnored private var peripheral: CBPeripheral?
@@ -62,7 +63,9 @@ final class LoggerLink: NSObject {
         self.sniffer = sniffer
         session = LoggerSession(sniffer: sniffer)
         super.init()
-        central = CBCentralManager(delegate: self, queue: nil)
+        phoneUpload.onReply = { [weak self] line in self?.sendQuiet(line) }
+        phoneUpload.onRelayChanged = { [weak self] in self?.sendRelay() }
+        central = CBCentralManager(delegate: self, queue: nil, options: [CBCentralManagerOptionRestoreIdentifierKey: "de.obd2logger.app.central"])
     }
 
     // MARK: actions
@@ -110,9 +113,20 @@ final class LoggerLink: NSObject {
     }
 
     func send(_ command: String) {
-        guard let p = peripheral, let rx, phase == .ready else { return }
-        p.writeValue(Data((command + "\n").utf8), for: rx, type: .withResponse)
+        guard sendQuiet(command) else { return }
         session.note("→ " + (command.hasPrefix("set ") ? String(command.prefix { $0 != "=" }) + "=…" : command))   // values may be secrets
+    }
+
+    @discardableResult
+    private func sendQuiet(_ command: String) -> Bool {
+        guard let p = peripheral, let rx, phase == .ready else { return false }
+        p.writeValue(Data((command + "\n").utf8), for: rx, type: .withResponse)
+        return true
+    }
+
+    private func sendRelay() {
+        guard phase == .ready else { return }
+        send(phoneUpload.relayCommand())
     }
 
     func refreshStatus() { send("status") }
@@ -176,15 +190,21 @@ final class LoggerLink: NSObject {
     private func attach(_ p: CBPeripheral) {
         peripheral = p
         p.delegate = self
-        phase = .connecting
         assembler.reset()
-        central.connect(p, options: nil)   // a pending connect never times out: it completes when the car is in range
+        if p.state == .connected {
+            phase = .pairing
+            p.discoverServices([LoggerUUID.service, LoggerUUID.car2xService])
+        } else {
+            phase = .connecting
+            central.connect(p, options: nil)   // a pending connect never times out: it completes when the car is in range
+        }
     }
 
     /// The connection is gone, and with it everything that belonged to it.
     private func dropped() {
         rx = nil; tx = nil; otaChar = nil; car2xChar = nil
         assembler.reset()
+        phoneUpload.disconnected()
         car2x.resetStream()
         session.disconnected()
         keepAwake()
@@ -233,6 +253,7 @@ final class LoggerLink: NSObject {
     }
 
     private func handle(_ line: String) {
+        if UploadAssembler.handles(line) { phoneUpload.handle(line); return }   // too many for DataLog and the session log
         if line.hasPrefix("v2x own ") { car2x.own(String(line.dropFirst(8))); return }   // every 10 s while driving
         if !line.hasPrefix("c ") { dataLog.record(line) }     // sniffed frames have their own file
         for effect in session.apply(line) {
@@ -240,6 +261,10 @@ final class LoggerLink: NSObject {
             case .send(let command): send(command)
             case .pumpOta: pumpOta()
             }
+        }
+        if line.hasPrefix("hello "), phoneUpload.enabled {
+            let cmd = phoneUpload.relayCommand()
+            if cmd != "relay" { send(cmd) }
         }
         keepAwake()
     }
@@ -267,6 +292,14 @@ extension LoggerLink: CBCentralManagerDelegate {
         case .unauthorized: dropped(); phase = .unauthorized
         default: dropped(); phase = .bluetoothOff       // no disconnect callback comes for this
         }
+    }
+
+    func centralManager(_ c: CBCentralManager, willRestoreState dict: [String: Any]) {
+        guard let list = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral],
+              let p = list.first(where: { $0.identifier == knownDevice }) ?? list.first else { return }
+        peripheral = p
+        p.delegate = self
+        if p.state == .connected { phase = .pairing }
     }
 
     func centralManager(_ c: CBCentralManager, didDiscover p: CBPeripheral, advertisementData ad: [String: Any], rssi: NSNumber) {
@@ -337,8 +370,19 @@ extension LoggerLink: CBPeripheralDelegate {
             }
         }
         guard let tx else { fail("Logger firmware is too old", error); return }
+        if tx.isNotifying {
+            becomeReady(p)      // restored link is already paired and notifying
+            return
+        }
         // The read is protected: on first contact iOS pairs here and asks for the PIN.
         p.readValue(for: tx)
+    }
+
+    private func becomeReady(_ p: CBPeripheral) {
+        phase = .ready
+        knownDevice = p.identifier
+        if let car2xChar { p.setNotifyValue(true, for: car2xChar) }   // paired now: the logger sends frames only then
+        send("hello")
     }
 
     func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
@@ -357,10 +401,7 @@ extension LoggerLink: CBPeripheralDelegate {
         guard isCurrent(p), ch.uuid == LoggerUUID.tx else { return }
         if let error { fail("Subscribing failed", error); return }
         if ch.isNotifying {
-            phase = .ready
-            knownDevice = p.identifier
-            if let car2xChar { p.setNotifyValue(true, for: car2xChar) }   // paired now: the logger sends frames only then
-            send("hello")
+            becomeReady(p)
         }
     }
 
