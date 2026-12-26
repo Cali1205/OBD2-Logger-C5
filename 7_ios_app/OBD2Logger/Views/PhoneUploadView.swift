@@ -17,7 +17,7 @@ struct PhoneUploadView: View {
                     set: { upload.enabled = $0 }
                 ))
             } footer: {
-                Text("While driving, the logger sends its uploads through this iPhone over mobile data. The app may stay in the background, but do not swipe it away. After parking, the logger uses WiFi as before. Tokens are asked for again here because the logger never gives them away.")
+                Text("While driving, the logger sends its uploads through this iPhone over mobile data. The app may stay in the background, but do not swipe it away. After parking, the logger uses WiFi as before. Tokens are asked for again here because the logger never gives them away. Needs logger firmware 1.3.2 or newer.")
             }
             serverSection(.influx, token: $influxToken)
             serverSection(.jolt, token: $joltToken)
@@ -26,7 +26,7 @@ struct PhoneUploadView: View {
         .navigationBarTitleDisplayMode(.inline)
         .keyboardDone()
         .task(id: link.phase) {
-            if link.phase == .ready && link.session.config.isEmpty && !link.session.configLoading {
+            if link.phase == .ready && !link.session.configLoading {
                 link.loadConfig()
             }
         }
@@ -37,8 +37,7 @@ struct PhoneUploadView: View {
         let loggerURL = configURL(kind)
         let storedURL = upload.servers[kind]
         let effectiveURL = (loggerURL?.isEmpty == false ? loggerURL : storedURL) ?? ""
-        let isHTTP = !effectiveURL.isEmpty && UploadOrigin.isInsecure(effectiveURL)
-        let storedIsHTTP = storedURL.map(UploadOrigin.isInsecure) ?? false
+        let usable = UploadOrigin.usable(effectiveURL)
         let mismatch = upload.needsReenter(kind: kind, loggerURL: loggerURL)
         let savedHost = upload.host(of: kind)
         let hasToken = upload.tokenSaved[kind] == true
@@ -63,9 +62,9 @@ struct PhoneUploadView: View {
                 Text("Not set on the logger (\(kind.configKey)).").foregroundStyle(.secondary)
             }
 
-            if isHTTP || storedIsHTTP {
+            if !effectiveURL.isEmpty && !usable {
                 Label {
-                    Text("Plain http:// servers cannot be reached by iOS (App Transport Security). Use https:// on the logger; this server is not offered.")
+                    Text("The iPhone reaches only servers with an https:// address. The logger goes on using WiFi for this one.")
                 } icon: {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 }
@@ -104,7 +103,7 @@ struct PhoneUploadView: View {
                 .font(.footnote)
             }
 
-            if !effectiveURL.isEmpty && !isHTTP {
+            if usable {
                 SecureField(hasToken ? "New token" : "Token", text: token)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)

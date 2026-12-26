@@ -5,11 +5,10 @@ import Foundation
 import FoundationNetworking
 #endif
 
-enum UploadKind: String, CaseIterable, Identifiable {
+enum UploadKind: String, CaseIterable {
     case influx
     case jolt
 
-    var id: String { rawValue }
     var configKey: String { rawValue == "influx" ? "influx_url" : "jolt_url" }
     var title: String { rawValue == "influx" ? "InfluxDB" : "jolt" }
 }
@@ -55,10 +54,8 @@ struct UploadOrigin: Equatable {
         return oa == ob
     }
 
-    /// iOS App Transport Security blocks plain HTTP unless explicitly bypassed.
-    static func isInsecure(_ url: String) -> Bool {
-        UploadOrigin(url: url)?.scheme == "http"
-    }
+    /// App Transport Security lets the app reach nothing else.
+    static func usable(_ url: String) -> Bool { UploadOrigin(url: url)?.scheme == "https" }
 }
 
 /// Collects `up` / `+` / `up-end` lines from the logger into complete upload requests.
@@ -134,26 +131,20 @@ struct UploadAssembler {
 
 enum PhoneUploadProtocol {
     static let maxAnswerBytes = 90
-    static let maxReplyLineBytes = 199   // strictly below 200 bytes
-
-    enum BuildError: Error, Equatable {
-        case otherServer
-    }
 
     static func relayCommand(enabled: Bool, servers: [UploadKind: String], joltRejected: Bool) -> String {
         guard enabled else { return "relay" }
         let offered = UploadKind.allCases.filter { kind in
-            guard let server = servers[kind], let origin = UploadOrigin(url: server) else { return false }
-            if origin.scheme != "https" { return false }
-            if kind == .jolt && joltRejected { return false }
-            return true
+            guard let server = servers[kind], UploadOrigin.usable(server) else { return false }
+            return !(kind == .jolt && joltRejected)
         }
         return offered.isEmpty ? "relay" : "relay " + offered.map(\.rawValue).joined(separator: " ")
     }
 
-    static func buildRequest(_ req: UploadRequest, server: String, token: String, timeout: TimeInterval = 15) -> Result<URLRequest, BuildError> {
-        guard UploadOrigin.sameServer(req.url, server) else { return .failure(.otherServer) }
-        var r = URLRequest(url: req.url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+    /// nil: another server than the one the token was entered for.
+    static func buildRequest(_ req: UploadRequest, server: String, token: String) -> URLRequest? {
+        guard UploadOrigin.sameServer(req.url, server) else { return nil }
+        var r = URLRequest(url: req.url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
         r.httpMethod = "POST"
         switch req.kind {
         case .influx:
@@ -164,7 +155,7 @@ enum PhoneUploadProtocol {
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
             r.httpBody = injectJoltToken(req.body, token: token)
         }
-        return .success(r)
+        return r
     }
 
     /// Replaces only the first `"token":""` occurrence with the JSON-escaped token.
@@ -201,13 +192,9 @@ enum PhoneUploadProtocol {
     }
 
     /// Strips any secret occurrence, turns line breaks and control characters into blanks, and truncates to
-    /// at most 90 UTF-8 bytes without cutting a character while keeping the whole line below 200 bytes.
+    /// at most 90 UTF-8 bytes without cutting a character.
     static func formatReply(id: Int, status: Int, text: String, redact: String = "") -> String {
-        var clean = redact.isEmpty ? text : text.replacingOccurrences(of: redact, with: "***")
-        if !redact.isEmpty {
-            let escaped = jsonEscape(redact)
-            if escaped != redact { clean = clean.replacingOccurrences(of: escaped, with: "***") }
-        }
+        let clean = sanitizeError(text, redact: redact)
         var scalars = String.UnicodeScalarView()
         scalars.reserveCapacity(clean.unicodeScalars.count)
         for s in clean.unicodeScalars {
@@ -219,8 +206,7 @@ enum PhoneUploadProtocol {
         }
         let sanitized = String(scalars).trimmingCharacters(in: .whitespaces)
         let prefix = "up \(id) \(status) "
-        let budget = max(0, min(maxAnswerBytes, maxReplyLineBytes - prefix.utf8.count))
-        let clipped = truncateUTF8(sanitized, maxBytes: budget)
+        let clipped = truncateUTF8(sanitized, maxBytes: maxAnswerBytes)
         return clipped.isEmpty ? "up \(id) \(status)" : prefix + clipped
     }
 

@@ -13,6 +13,7 @@ typedef struct {
     int64_t pair_until_us;          /* INT64_MAX = always (bench), 0 = never */
     TaskHandle_t main_task;         /* woken when the app wants something of the main loop */
     uint32_t boot_epoch;            /* the device clock restarts with every power-on: kept summaries name theirs */
+    volatile int relay;             /* RELAY_*: what the app said it serves, for this connection */
 } ble_link_t;
 extern ble_link_t ble_link;
 
@@ -26,6 +27,8 @@ size_t ble_chunk(uint16_t c);                   /* bytes in one notification */
 void ble_send_status(void);
 void ble_send_last_round(void);
 void ble_replay_summaries(void);
+bool ble_car_read(void);                        /* state "active" or "usb" */
+void ble_up_answer(const char *arg);            /* "<id> <status> <answer>" from the app */
 
 /* ---- ble_cmd.c */
 #define CMD_MAX 260                       /* one command line; the longest real one is about 150 */

@@ -1,4 +1,4 @@
-/* What the main loop needs of ESP-IDF, for test_app.c on a PC. */
+/* What the main loop, the network task and ble_tx.c need of ESP-IDF, for the tests on a PC. */
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -13,7 +13,8 @@
 void sim_log(const char *fmt, ...) __attribute__((format(__printf__, 1, 2)));
 typedef int esp_err_t;
 enum { ESP_OK, ESP_ERR_NVS_NO_FREE_PAGES, ESP_ERR_NVS_NEW_VERSION_FOUND, ESP_ERR_NVS_NOT_FOUND };
-typedef enum { ESP_RST_POWERON, ESP_RST_SW, ESP_RST_DEEPSLEEP } esp_reset_reason_t;
+typedef enum { ESP_RST_POWERON, ESP_RST_SW, ESP_RST_DEEPSLEEP, ESP_RST_PANIC, ESP_RST_CPU_LOCKUP, ESP_RST_BROWNOUT, ESP_RST_PWR_GLITCH,
+               ESP_RST_INT_WDT, ESP_RST_TASK_WDT, ESP_RST_WDT } esp_reset_reason_t;
 esp_reset_reason_t esp_reset_reason(void);
 void esp_restart(void) __attribute__((noreturn));
 #define pdTRUE 1
@@ -21,7 +22,7 @@ void esp_restart(void) __attribute__((noreturn));
 void vTaskDelay(int64_t ms);
 int ulTaskNotifyTake(int clear, int64_t ms);
 typedef int nvs_handle_t;
-enum { NVS_READWRITE };
+enum { NVS_READWRITE, NVS_READONLY };
 esp_err_t nvs_flash_init(void);
 esp_err_t nvs_flash_erase(void);
 esp_err_t nvs_open(const char *ns, int mode, nvs_handle_t *h);

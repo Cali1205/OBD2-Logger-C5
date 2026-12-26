@@ -1,6 +1,9 @@
 /* The app's protocol layer, run on any machine with Swift (also Windows/Linux):
  *   sh typecheck.sh */
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 var failures = 0, checks = 0
 func check(_ ok: Bool, _ what: String) {
@@ -530,18 +533,18 @@ let protoRes = upAsm.feed("up-end 17 109")
 let expectedBody = "signals,vehicle=idbuzz soc_raw=180,voltage_v=398.5 1766740000000\ncam,vehicle=idbuzz speed=13.9 1766740000400\n"
 if case .request(let req) = protoRes {
     check(req.id == 17 && req.kind == .influx && req.body == Data(expectedBody.utf8) && req.body.count == 109, "PROTOCOL.md 109-byte body")
-    if case .success(let built) = PhoneUploadProtocol.buildRequest(req, server: "https://influx.example.org:443", token: "tok_secret") {
+    if let built = PhoneUploadProtocol.buildRequest(req, server: "https://influx.example.org:443", token: "tok_secret") {
         check(built.httpMethod == "POST"
               && built.value(forHTTPHeaderField: "Content-Type") == "text/plain; charset=utf-8"
               && built.value(forHTTPHeaderField: "Authorization") == "Bearer tok_secret"
               && built.httpBody == Data(expectedBody.utf8), "influx POST request with bearer token")
     } else { check(false, "same server with default port matches") }
-    if case .success(let noTok) = PhoneUploadProtocol.buildRequest(req, server: "https://influx.example.org", token: "") {
+    if let noTok = PhoneUploadProtocol.buildRequest(req, server: "https://influx.example.org", token: "") {
         check(noTok.value(forHTTPHeaderField: "Authorization") == nil, "empty influx token omits Authorization header")
     } else { check(false, "influx request without token") }
-    check(PhoneUploadProtocol.buildRequest(req, server: "https://other.example.org", token: "tok") == .failure(.otherServer), "other host rejected")
-    check(PhoneUploadProtocol.buildRequest(req, server: "https://influx.example.org:8443", token: "tok") == .failure(.otherServer), "other port rejected")
-    check(PhoneUploadProtocol.buildRequest(req, server: "http://influx.example.org", token: "tok") == .failure(.otherServer), "other scheme rejected")
+    check(PhoneUploadProtocol.buildRequest(req, server: "https://other.example.org", token: "tok") == nil, "other host rejected")
+    check(PhoneUploadProtocol.buildRequest(req, server: "https://influx.example.org:8443", token: "tok") == nil, "other port rejected")
+    check(PhoneUploadProtocol.buildRequest(req, server: "http://influx.example.org", token: "tok") == nil, "other scheme rejected")
 } else { check(false, "PROTOCOL.md example assembled") }
 
 // missing line gives -2 incomplete
@@ -583,7 +586,7 @@ check(upAsm.feed("up-end 19 80002") == .error(id: 19, text: "incomplete"), "body
 let joltBody = Data(#"{"token":"","msg":"hi","nested":{"token":""}}"#.utf8)
 let joltReq = UploadRequest(id: 21, kind: .jolt, url: URL(string: "https://jolt.example.org/api")!, body: joltBody)
 let weirdToken = "a\"b\\c\nd"
-if case .success(let built) = PhoneUploadProtocol.buildRequest(joltReq, server: "https://jolt.example.org", token: weirdToken) {
+if let built = PhoneUploadProtocol.buildRequest(joltReq, server: "https://jolt.example.org", token: weirdToken) {
     let bodyStr = String(decoding: built.httpBody ?? Data(), as: UTF8.self)
     check(built.value(forHTTPHeaderField: "Content-Type") == "application/json"
           && built.value(forHTTPHeaderField: "Authorization") == nil
@@ -616,6 +619,28 @@ check(PhoneUploadProtocol.relayCommand(enabled: true, servers: srvBoth, joltReje
 check(PhoneUploadProtocol.relayCommand(enabled: false, servers: srvBoth, joltRejected: false) == "relay", "relay switched off")
 check(PhoneUploadProtocol.relayCommand(enabled: true, servers: srvBoth, joltRejected: true) == "relay influx", "relay after jolt 401")
 check(PhoneUploadProtocol.relayCommand(enabled: true, servers: srvHttp, joltRejected: false) == "relay jolt", "relay skips http://")
+
+// the uploader itself, against a server that does not exist
+let uploader = PhoneUploader()
+var said: [String] = []
+uploader.onReply = { said.append($0) }
+uploader.save(kind: .influx, server: "https://nobody.invalid", token: " tok ")
+func handOver(_ id: Int) { for l in ["up \(id) influx https://nobody.invalid/x?db=car", "+a b=1 1", "up-end \(id) 8"] { uploader.handle(l) } }
+func settle(_ s: TimeInterval) { let end = Date() + s; while said.isEmpty && Date() < end { RunLoop.main.run(until: Date() + 0.05) } }
+handOver(1); settle(10)
+check(said.count == 1 && said[0].hasPrefix("up 1 -1 "), "no connection is told: \(said)")
+said = []; handOver(2); uploader.disconnected(); settle(3)
+check(said.isEmpty, "nothing after the connection is gone: \(said)")
+handOver(3); handOver(4); settle(10); RunLoop.main.run(until: Date() + 0.5)
+check(said.count == 1 && said[0].hasPrefix("up 4 -1 "), "only the newest request is answered: \(said)")
+let login = URL(string: "https://influx.example.org/login")!
+var followed: URLRequest? = URLRequest(url: login)
+uploader.urlSession(.shared, task: URLSession.shared.dataTask(with: login),
+                    willPerformHTTPRedirection: HTTPURLResponse(url: login, statusCode: 302, httpVersion: nil, headerFields: nil)!,
+                    newRequest: URLRequest(url: login)) { followed = $0 }
+check(followed == nil, "a redirect is not followed: a sign-in page's 200 is no upload")
+uploader.remove(kind: .influx)
+check(uploader.servers.isEmpty && uploader.tokenSaved[.influx] == false, "removed")
 
 print("\(checks) checks, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

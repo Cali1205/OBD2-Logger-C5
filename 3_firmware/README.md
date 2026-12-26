@@ -34,7 +34,7 @@ main/
   cfg_store.c           settings: CONFIG.TXT, or NVS without a card
   flashbuf.c            without a card: lines in the flash buffer (or RAM) until they are uploaded
   net.c, wifi.c         upload task; joining a known WiFi, scan, hotspot keepalive
-  influx.c              HTTP upload, time reference
+  influx.c              upload over WiFi (HTTP) or through the phone, time reference
   jolt_report.c         live report to jolt
   power.c, led.c        voltage measurement, deep sleep, status LED
   ble_gatt.c            Bluetooth LE for the app: services, connection, pairing (protocol: ../7_ios_app/PROTOCOL.md)
@@ -246,6 +246,11 @@ in ESP-IDF 5.5.6 (as used by github.com/pit711/V2X2MAP); an IDF update may chang
 - **Upload:** a separate task looks for a known network every `upload_every_s` and uploads closed
   files. Before falling asleep (arriving home) it goes on for as long as the server takes data, at most 10 min;
   parked with data left it tries again every `pending_retry_s` (15 min).
+  While the car is read and the app is connected and offers it, the uploads due every `upload_every_s` go
+  **through the phone** instead: the logger hands each batch to the app over Bluetooth, the app sends it with the
+  token entered in the app and returns the server's answer (`../7_ios_app/PROTOCOL.md`, "Upload through the
+  phone"). The logger's tokens never leave it. That also works while Car2X has the radio. If the phone fails,
+  WiFi is tried as before; an upload asked for ("Upload now", parking) always uses WiFi.
 
 ### Time
 
@@ -266,6 +271,7 @@ it does not fall asleep (at most 10 minutes after switching the car off). The LE
 - **Values:** after each polling round the app gets the same line that goes to the card, plus trips
   and charging sessions as soon as they are finished.
 - **Fault codes:** `dtc` reads the stored codes of all control units (read only, nothing is cleared).
+- **Upload and live report through the phone:** see *Upload* above and *Live report to jolt* below.
 - **Configuration:** the app reads all keys with type and range, changes single values and has the
   logger rewrite `CONFIG.TXT`: comments and order stay, the old version is kept next to it as
   `CONFIG.BAK`. Takes effect after a restart. Passwords and tokens never leave the logger.
@@ -286,10 +292,13 @@ From a Windows/Linux/macOS PC: `python tools/ble_check.py` (needs `bleak`; pairs
 
 With `jolt_url` and `jolt_token` (the vehicle's logger token from jolt) the logger sends the latest point to
 `POST /api/live/report` every `jolt_every_s` (15 s): position from the car's GPS, state of charge, speed,
-outside temperature, charging yes/no. That only happens while WiFi is connected anyway (the phone's hotspot
+outside temperature, charging yes/no. While the app is connected and offers jolt, the report goes through the
+phone: the logger sends it without a token and the app fills in its own, so the logger's token stays in the logger
+(`jolt_url` is still needed there). Otherwise it only happens while WiFi is connected anyway (the phone's hotspot
 in the car); the logger does not look for a network for jolt. Without a GPS fix or state of charge nothing is sent,
 because jolt requires both. If jolt is not recording a trip at the moment, it answers "not recorded", which is not an error.
-If jolt rejects the token (401), the logger stops until the next start so jolt does not block it. The
+If jolt rejects the logger's token (401), the logger stops until the next start so jolt does not block it; a 401
+through the phone concerns the app's token, and the app then stops offering jolt. The
 app shows under *Logger* when the last report arrived.
 
 ## Data in InfluxDB 3
@@ -335,6 +344,9 @@ Since 1.3.1 a charging car is not asked any more (it is usually locked), so no n
   runs these, the Car2X decoder tests and the sniffer page's test.
 - When the car may be asked: the real main loop (`app_main.c`, `obd_round.c`, `trips.c`) against a simulated car with
   alarm (`test/host/test_app.c`): parking, locking, charging, short stops, restarts, uploads, on USB and on 12 V.
+- The network task (`net.c`, `influx.c`, `jolt_report.c`) against a simulated phone, WiFi and Car2X
+  (`test/host/test_net.c`): when uploads and reports go through the phone, when over WiFi, and that a running phone
+  upload is given up at once. The Bluetooth side (`ble_tx.c`) is built, not simulated.
 - GPS decoding like jolt's `gpsDms`: north/south/east/west, no fix (empty or 0/0), minutes ≥ 60. Altitude from a
   recorded answer of the car, geoid table at its edges, no altitude (0 or answer too short).
 - Configuration: range checks, values too long, control characters, secrets masked, and rewriting `CONFIG.TXT`

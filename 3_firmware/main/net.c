@@ -1,4 +1,5 @@
-/* The network task and the net_* API: when to join a WLAN, upload, report to jolt, or give the radio away. */
+/* The network task and the net_* API: when to join a WLAN, upload, report to jolt, or give the radio away.
+ * While the car is read and the app offers it, the timer's uploads go through the phone instead. */
 #include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -10,22 +11,34 @@ static volatile uint32_t req_gen, done_gen, scan_gen, scan_done;
 volatile bool net_stopping, net_held;
 static volatile bool busy;
 static volatile bool road_req;                  /* the next upload attempt searches 2.4 GHz only */
+static bool held_at;                            /* net_held as this pass of the task found it */
+
+bool net_phone_go(void) { return !net_stopping && req_gen == done_gen && scan_gen == scan_done && net_held == held_at; }
 
 static void net_task(void *arg)
 {
     (void)arg;
     int64_t next_upload = dev_ms() + net_cfg->upload_every_s * 1000LL;
+    int64_t next_phone = next_upload;               /* while held, the uploads through the phone */
     while (!net_stopping) {
         int64_t wait = next_upload - dev_ms();
-        if (jolt_on() && wait > net_cfg->jolt_every_s * 1000LL) wait = net_cfg->jolt_every_s * 1000LL;
+        if (net_held && wait > next_phone - dev_ms()) wait = next_phone - dev_ms();
+        /* with a jolt server: by the WLAN or by a phone that may offer it at any moment */
+        if (net_cfg->jolt_url[0] && wait > net_cfg->jolt_every_s * 1000LL) wait = net_cfg->jolt_every_s * 1000LL;
         if (wifi_has_ip() && wait > KEEPALIVE_MS) wait = KEEPALIVE_MS;
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait > 0 ? wait : 0));
         if (net_stopping) break;
-        if (net_held) {                                     /* Car2X has the radio: no scan, no upload, no keepalive */
+        held_at = net_held;
+        if (held_at) {                                      /* Car2X has the radio: no scan, no upload, no keepalive */
             wifi_off();
             next_upload = dev_ms() + net_cfg->upload_every_s * 1000LL;
             done_gen = req_gen;
             scan_done = scan_gen;
+            if (dev_ms() >= next_phone) {                   /* Bluetooth stays: the phone goes on */
+                if ((ble_relay() & RELAY_INFLUX) && !run_phone() && !net_phone_go()) continue;
+                next_phone = dev_ms() + net_cfg->upload_every_s * 1000LL;
+            }
+            if (!net_stopping) report_once();
             continue;
         }
         if (scan_gen != scan_done) {
@@ -37,13 +50,22 @@ static void net_task(void *arg)
         }
         if (req_gen != done_gen || dev_ms() >= next_upload) {
             uint32_t gen = req_gen;
-            busy = true;
-            bool road = road_req;
-            road_req = false;
-            run_once(road);
-            busy = false;
+            bool phone = false;
+            /* by the timer the phone goes first; what was asked for goes over the WLAN. Not busy: net_hold()
+             * does not wait for the phone. */
+            if (gen == done_gen && (ble_relay() & RELAY_INFLUX)) {
+                phone = run_phone();
+                if (!phone && !net_phone_go()) continue;    /* given up: look again what is wanted */
+            }
+            if (!phone || (jolt_on() && !jolt_by_phone() && !wifi_has_ip())) {   /* or jolt still needs the WLAN */
+                busy = true;
+                bool road = road_req;
+                road_req = false;
+                run_once(road);
+                busy = false;
+            }
             done_gen = gen;
-            next_upload = dev_ms() + net_cfg->upload_every_s * 1000LL;
+            next_upload = next_phone = dev_ms() + net_cfg->upload_every_s * 1000LL;
         }
         if (!net_stopping) report_once();
         wifi_keepalive();

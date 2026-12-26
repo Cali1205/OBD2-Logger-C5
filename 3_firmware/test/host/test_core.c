@@ -178,6 +178,25 @@ static void test_text(void)
     #undef SCAN
 }
 
+static void test_up(void)
+{
+    /* the example in PROTOCOL.md */
+    const char *body = "signals,vehicle=idbuzz soc_raw=180,voltage_v=398.5 1766740000000\n"
+                       "cam,vehicle=idbuzz speed=13.9 1766740000400\n", *line;
+    size_t n, pos = 0, lines = 0, sum = 0, len = strlen(body);
+    while (up_next(body, len, &pos, &line, &n)) { lines++; sum += n + 1; CHECK(n && !memchr(line, '\n', n), "a line without its end"); }
+    CHECK(lines == 2 && sum == 109 && up_bytes(body, len) == 109, "%u lines, %u bytes, %u", (unsigned)lines, (unsigned)sum, (unsigned)up_bytes(body, len));
+    pos = 0;                                                             /* jolt's JSON has no '\n': it gets one */
+    CHECK(up_next("{}", 2, &pos, &line, &n) && n == 2 && !up_next("{}", 2, &pos, &line, &n) && up_bytes("{}", 2) == 3, "a body of one line");
+    char t[8] = "old"; int st = 0;
+    CHECK(up_reply("17 204", 17, &st, t, sizeof t) && st == 204 && !t[0], "no text: %d '%s'", st, t);
+    CHECK(up_reply("17 -2 other server", 17, &st, t, sizeof t) && st == -2 && !strcmp(t, "other s"), "negative, cut: %d '%s'", st, t);
+    st = 5;
+    CHECK(!up_reply("16 204", 17, &st, t, sizeof t) && !up_reply("170 204", 17, &st, t, sizeof t) && !up_reply("17", 17, &st, t, sizeof t) &&
+          !up_reply("17 ok", 17, &st, t, sizeof t) && !up_reply("17 204x", 17, &st, t, sizeof t) && !up_reply("", 0, &st, t, sizeof t) && st == 5,
+          "another id or no status is no answer");
+}
+
 static void test_cfg_blanks(void)
 {
     static const char *vals[] = { " leading", "trailing ", " both ", "\"quoted\"", "\" quoted \"", "\"\"", "\"", "a \"b\"", "plain" };
@@ -876,7 +895,8 @@ static void test_flog_ext(void)
 int main(void)
 {
     test_ring(); test_pack(); test_flog(); test_flog_ext();
-    test_fixture(); test_gps(); test_isotp(); test_time(); test_text(); test_cfg(); test_sessions(); test_climb_and_recup(); test_use();
+    test_fixture(); test_gps(); test_isotp(); test_time(); test_text();
+    test_up(); test_cfg(); test_sessions(); test_climb_and_recup(); test_use();
     test_cfg_blanks(); test_syncs(); test_dtc(); test_status(); test_kept(); test_kept_utc(); test_round(); test_round_read(); test_jolt();
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

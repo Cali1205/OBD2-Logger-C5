@@ -1,5 +1,5 @@
-/* The upload to InfluxDB 3 and the HTTP exchanges. Real time comes from the Date header of the servers'
- * answers - no SNTP, the device clock is never set. */
+/* The upload to InfluxDB 3, over the WLAN or through the phone, and the HTTP exchanges. Real time comes from
+ * the Date header of the servers' answers - no SNTP, the device clock is never set. */
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -16,6 +16,7 @@ static int64_t last_sync_dev = -1;
 int64_t net_last_ok_ms = -1;
 static char upload_err[48];                     /* never a URL or token: the app shows it */
 static volatile uint32_t taken;
+static char url[384];                           /* net task only */
 
 uint32_t net_batches(void) { return taken; }
 const char *net_upload_error(void) { return upload_err; }
@@ -119,13 +120,54 @@ static bool post_lp(const char *body, size_t len, void *ctx)
     return false;
 }
 
+static void write_url(void)
+{
+    char db[3 * sizeof net_cfg->influx_db];
+    url_encode(db, sizeof db, net_cfg->influx_db);
+    snprintf(url, sizeof url, "%s/api/v3/write_lp?db=%s&precision=millisecond&no_sync=true", net_cfg->influx_url, db);
+}
+
+/* a batch handed to the app; it is uploaded by the same rule as over the WLAN */
+static bool post_phone(const char *body, size_t len, void *ctx)
+{
+    (void)ctx;
+    int st = -1;
+    char answer[96] = "";
+    if (ble_up(RELAY_INFLUX, url, body, len, net_phone_go, &st, answer, sizeof answer) &&
+        influx_written(st, influx_scan(0, answer, strlen(answer)), answer)) {
+        if (st == 400) ESP_LOGW(TAG, "InfluxDB rejected part of a batch (400): %s", answer);
+        taken++;
+        if (jolt_by_phone()) report_due();              /* a long backlog does not silence jolt */
+        return true;
+    }
+    if (!net_phone_go() || !(ble_relay() & RELAY_INFLUX)) return false;   /* cut off by us, or the app is gone */
+    if (st < 0) snprintf(upload_err, sizeof upload_err, "phone: %.32s", answer[0] ? answer : "no answer");
+    else set_upload_error(st, answer);
+    ESP_LOGW(TAG, "upload through the phone failed, status %d %s", st, answer);
+    return false;
+}
+
+/* no token from here, the app has its own; no "U" record */
+bool run_phone(void)
+{
+    if (!net_cfg->influx_url[0]) return false;
+    write_url();
+    storage_rotate();
+    uint32_t was = taken;
+    int64_t t0 = dev_ms();
+    if (!storage_upload(net_cfg, post_phone, NULL)) return false;
+    upload_err[0] = 0;
+    net_last_ok_ms = dev_ms();
+    if (taken != was) ESP_LOGI(TAG, "upload through the phone complete (%u batches in %lld ms)", (unsigned)(taken - was), (long long)(dev_ms() - t0));
+    return true;
+}
+
 void run_once(bool road)
 {
     bool any = false;                                   /* network 1 may be empty while 3 is set */
     for (int k = 0; k < CFG_WIFI_MAX; k++) any = any || net_cfg->wifi_ssid[k][0];
     if (!any || (!net_cfg->influx_url[0] && !jolt_on())) return;
     if (!connect_known(road) || !net_cfg->influx_url[0] || net_stopping) return;
-    static char url[384];
     const char *auth = influx_auth();
     influx_up_t u = { 0 };
     snprintf(url, sizeof url, "%s/health", net_cfg->influx_url);
@@ -146,9 +188,7 @@ void run_once(bool road)
         else ESP_LOGI(TAG, "InfluxDB reachable, token %s (%d)", st == 403 ? "known" : "accepted", st);
     }
     if (last_sync_dev < 0) { snprintf(upload_err, sizeof upload_err, "the server sends no time"); ESP_LOGW(TAG, "server sends no Date header - cannot timestamp"); esp_http_client_cleanup(u.h); return; }
-    char db[3 * sizeof net_cfg->influx_db];
-    url_encode(db, sizeof db, net_cfg->influx_db);
-    snprintf(url, sizeof url, "%s/api/v3/write_lp?db=%s&precision=millisecond&no_sync=true", net_cfg->influx_url, db);
+    write_url();
     esp_http_client_set_url(u.h, url);
     esp_http_client_set_method(u.h, HTTP_METHOD_POST);
     esp_http_client_set_header(u.h, "Content-Type", "text/plain; charset=utf-8");

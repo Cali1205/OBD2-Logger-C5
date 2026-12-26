@@ -54,6 +54,8 @@ final class LoggerLink: NSObject {
     @ObservationIgnored private var autoConnect = true     // off after "Disconnect" and after a pairing problem
     @ObservationIgnored private var wantsScan = false      // the connect screen is up, whether Bluetooth is or not
 
+    @ObservationIgnored private var restored = false       // iOS started the app again for the logger, see willRestoreState
+
     @ObservationIgnored private var awake = false
 
     private static let pairingHelp = "Pairing failed. Forget the logger in iOS Settings › Bluetooth, unplug it and plug it in again, then connect and enter the PIN within 5 minutes."
@@ -64,7 +66,7 @@ final class LoggerLink: NSObject {
         session = LoggerSession(sniffer: sniffer)
         super.init()
         phoneUpload.onReply = { [weak self] line in self?.sendQuiet(line) }
-        phoneUpload.onRelayChanged = { [weak self] in self?.sendRelay() }
+        phoneUpload.onRelayChanged = { [weak self] in self.map { $0.send($0.phoneUpload.relayCommand()) } }
         central = CBCentralManager(delegate: self, queue: nil, options: [CBCentralManagerOptionRestoreIdentifierKey: "de.obd2logger.app.central"])
     }
 
@@ -122,11 +124,6 @@ final class LoggerLink: NSObject {
         guard let p = peripheral, let rx, phase == .ready else { return false }
         p.writeValue(Data((command + "\n").utf8), for: rx, type: .withResponse)
         return true
-    }
-
-    private func sendRelay() {
-        guard phase == .ready else { return }
-        send(phoneUpload.relayCommand())
     }
 
     func refreshStatus() { send("status") }
@@ -191,13 +188,10 @@ final class LoggerLink: NSObject {
         peripheral = p
         p.delegate = self
         assembler.reset()
-        if p.state == .connected {
-            phase = .pairing
-            p.discoverServices([LoggerUUID.service, LoggerUUID.car2xService])
-        } else {
-            phase = .connecting
-            central.connect(p, options: nil)   // a pending connect never times out: it completes when the car is in range
-        }
+        phase = .connecting
+        if restored && p.state == .connected { centralManager(central, didConnect: p) }      // iOS kept the connection for us
+        else { central.connect(p, options: nil) }   // a pending connect never times out: it completes when the car is in range
+        restored = false
     }
 
     /// The connection is gone, and with it everything that belonged to it.
@@ -262,10 +256,7 @@ final class LoggerLink: NSObject {
             case .pumpOta: pumpOta()
             }
         }
-        if line.hasPrefix("hello "), phoneUpload.enabled {
-            let cmd = phoneUpload.relayCommand()
-            if cmd != "relay" { send(cmd) }
-        }
+        if line.hasPrefix("hello "), phoneUpload.relayCommand() != "relay" { send(phoneUpload.relayCommand()) }
         keepAwake()
     }
 
@@ -299,7 +290,7 @@ extension LoggerLink: CBCentralManagerDelegate {
               let p = list.first(where: { $0.identifier == knownDevice }) ?? list.first else { return }
         peripheral = p
         p.delegate = self
-        if p.state == .connected { phase = .pairing }
+        restored = true
     }
 
     func centralManager(_ c: CBCentralManager, didDiscover p: CBPeripheral, advertisementData ad: [String: Any], rssi: NSNumber) {

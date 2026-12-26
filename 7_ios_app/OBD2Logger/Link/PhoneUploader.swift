@@ -25,7 +25,10 @@ final class PhoneUploader: NSObject, URLSessionTaskDelegate {
     private(set) var tokenSaved: [UploadKind: Bool] = [:]
     private(set) var lastSuccess: [UploadKind: Date] = [:]
     private(set) var lastError: [UploadKind: String] = [:]
-    private(set) var joltRejected = false
+    /// jolt did not know the token: not offered again before a new one is entered, also after a restart of the app.
+    private(set) var joltRejected = UserDefaults.standard.bool(forKey: "phoneUpload.joltRejected") {
+        didSet { UserDefaults.standard.set(joltRejected, forKey: "phoneUpload.joltRejected") }
+    }
 
     @ObservationIgnored var onReply: ((String) -> Void)?
     @ObservationIgnored var onRelayChanged: (() -> Void)?
@@ -126,8 +129,7 @@ final class PhoneUploader: NSObject, URLSessionTaskDelegate {
             return
         }
         let token = Keychain.get(req.kind.rawValue) ?? ""
-        let built = PhoneUploadProtocol.buildRequest(req, server: server, token: token)
-        guard case .success(let urlRequest) = built else {
+        guard let urlRequest = PhoneUploadProtocol.buildRequest(req, server: server, token: token) else {
             lastError[req.kind] = "Server differs from the saved token."
             onReply?(PhoneUploadProtocol.formatReply(id: req.id, status: -2, text: "other server"))
             return
@@ -218,11 +220,7 @@ final class PhoneUploader: NSObject, URLSessionTaskDelegate {
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        if let original = task.originalRequest?.url, let target = request.url,
-           let o = UploadOrigin(url: original), let t = UploadOrigin(url: target), o == t {
-            completionHandler(request)
-        } else {
-            completionHandler(nil)   // never forward a token to another scheme, host or port
-        }
+        // Followed, a POST becomes a GET without the data, and a sign-in page's 200 would pass for "stored".
+        completionHandler(nil)
     }
 }

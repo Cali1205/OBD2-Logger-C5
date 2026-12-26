@@ -48,8 +48,8 @@ struct DeviceView: View {
                 }
                 if let e = s.upload_err, !e.isEmpty {
                     warning("Last upload failed: \(e)", next: e.hasPrefix("HTTP 401") || e.hasPrefix("HTTP 403")
-                            ? "The server refuses the token. Enter it again under Settings › Upload or Phone upload."
-                            : "Check phone upload, WiFi and upload server under Settings, then tap Upload now.")
+                            ? "The server refuses the token. Enter it again under Settings › Upload, or under Phone upload below."
+                            : "Check Phone upload below, or WiFi and the upload server under Settings, then tap Upload now.")
                 }
                 if s.pairing { Label("Pairing is open for new iPhones", systemImage: "lock.open") }
                 Button { link.uploadNow() } label: { Label("Upload now", systemImage: "icloud.and.arrow.up") }

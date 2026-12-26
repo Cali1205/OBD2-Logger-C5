@@ -1,6 +1,7 @@
 /* Small text helpers: the RAM ring, dates and clock references, line protocol. */
 #include "core.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* ================================================================ RAM buffer */
@@ -143,4 +144,29 @@ bool influx_written(int status, size_t seen, const char *start)
      * without one good line: it would fail for ever and hold up everything behind it. */
     return (status >= 200 && status < 300) ||
            (status == 400 && (seen == sizeof PARTIAL - 1 || strstr(start, "parsing failed")));
+}
+
+/* ================================================================ upload through the phone */
+bool up_next(const char *body, size_t len, size_t *pos, const char **line, size_t *n)
+{
+    if (*pos >= len) return false;
+    *line = body + *pos;
+    const char *end = memchr(*line, '\n', len - *pos);
+    *n = end ? (size_t)(end - *line) : len - *pos;
+    *pos += *n + 1;
+    return true;
+}
+
+size_t up_bytes(const char *body, size_t len) { return len + (len && body[len - 1] != '\n'); }
+
+bool up_reply(const char *arg, uint32_t id, int *status, char *text, size_t cap)
+{
+    char *e;
+    if (strtoul(arg, &e, 10) != id || e == arg || *e != ' ') return false;
+    const char *s = e + 1;
+    long st = strtol(s, &e, 10);
+    if (e == s || (*e && *e != ' ')) return false;
+    *status = (int)st;
+    snprintf(text, cap, "%s", *e ? e + 1 : "");
+    return true;
 }
