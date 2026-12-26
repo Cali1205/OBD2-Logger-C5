@@ -674,6 +674,10 @@ check(ask(9, 401, to: "jolt") == ["up 9 401"] && offers.last == "relay influx" &
 check(PhoneUploader(config: mocked).relayCommand() == "relay influx", "not offered again after a restart of the app")
 uploader.save(kind: .jolt, server: "https://jolt.example.org", token: "new")
 check(offers.last == "relay influx jolt", "a new token: \(offers)")
+Keychain.refuses = true
+uploader.save(kind: .influx, server: "https://other.example.org", token: "tok2")
+Keychain.refuses = false
+check(uploader.host(of: .influx) == "influx.example.org" && uploader.lastError[.influx] != nil, "the old token never goes to a new server")
 Keychain.remove("jolt")
 check(PhoneUploader(config: mocked).relayCommand() == "relay influx", "no jolt without its token")
 uploader.enabled = false

@@ -85,9 +85,13 @@ final class PhoneUploader: NSObject, URLSessionTaskDelegate {
         let trimmed = server.trimmingCharacters(in: .whitespacesAndNewlines)
         guard UploadOrigin(url: trimmed) != nil else { return }
         let token = token.trimmingCharacters(in: .whitespacesAndNewlines)      // pasted
+        guard Keychain.set(token, for: kind.rawValue) else {      // the old token stays with the old server
+            lastError[kind] = "The iPhone could not save the token. Enter it again."
+            return
+        }
         UserDefaults.standard.set(trimmed, forKey: Self.serverKey(kind))
         servers[kind] = trimmed
-        tokenSaved[kind] = Keychain.set(token, for: kind.rawValue) && !token.isEmpty
+        tokenSaved[kind] = !token.isEmpty
         if kind == .jolt { joltRejected = false }
         lastError[kind] = nil
         onRelayChanged?()
