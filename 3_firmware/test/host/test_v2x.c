@@ -72,6 +72,28 @@ static void test_ego(void)
     CHECK(!v2x_ego_feed(&e, &own, t + 20000, NAN, NAN, NAN) && !e.locked, "lost after silence");
 }
 
+/* parked at a road: cars pass, a loud one stands beside it; then the own car is driven off */
+static void test_park(void)
+{
+    v2x_park_t p = { .lat = 50, .lon = 8 };
+    v2x_msg_t m = { .has_pos = true, .mac = { 7 }, .lat = 50, .lon = 8, .speed_kmh = 0 };
+    int64_t t = 0; bool any = false;
+    for (int i = 0; i < 100; i++) any |= v2x_drove_off(&p, &m, -50, t += 400);
+    CHECK(!any, "a car switched on beside the parked one");
+    m.speed_kmh = 50; m.mac[0] = 8;
+    for (int i = -40; i <= 40; i++) {                        /* 6 m per message, at 5 m; the level as in free space */
+        m.lat = 50 + i * 6 / 111195.0;
+        any |= v2x_drove_off(&p, &m, (int)(-55 - 20 * log10(hypot(i * 6, 5) / 5)), t += 400);
+    }
+    CHECK(!any, "a car passing");
+    int at = -1; m.mac[0] = 9;
+    for (int i = 0; i < 60 && at < 0; i++) { m.lat = 50 + i * 6 / 111195.0; if (v2x_drove_off(&p, &m, -57, t += 400)) at = i * 6; }
+    CHECK(at > 120 && at < 160, "own car driven off: noticed after %d m", at);
+    p = (v2x_park_t){ .lat = NAN, .lon = NAN };
+    for (int i = 0; i < 20; i++) any |= v2x_drove_off(&p, &m, -57, t += 400);
+    CHECK(!any, "parking position unknown");
+}
+
 static void test_line(void)
 {
     v2x_msg_t m;
@@ -102,6 +124,7 @@ static void test_capture(const char *path)
     int frames = 0, its = 0, cams = 0, ego = 0, hf = 0, lights = 0;
     double max_kmh = 0, max_dt = 0, err_yaw = 0, err_yaw_flip = 0, err_acc = 0; int n_yaw = 0, n_acc = 0;
     double t0 = -1, toff = 0, tmax = 0, last_t = -1, prev_head = NAN, prev_kmh = NAN, prev_t = 0;
+    v2x_park_t others = { 0 }; int woke = 0;
     for (size_t o = 24; o + 16 <= len;) {
         uint32_t s = *(uint32_t *)(b + o), us = *(uint32_t *)(b + o + 4), il = *(uint32_t *)(b + o + 8);
         const uint8_t *p = b + o + 16; o += 16 + il;
@@ -124,7 +147,12 @@ static void test_capture(const char *path)
          * one heard, or with the logger's RSSI the first one closer than -70 dBm (the own car is at -50..-65,
          * others mostly below -80; a capture spans several power-ons, each starting wherever the car was) */
         bool near = !e.locked && (!rssi || rssi > -70);
-        if (!v2x_ego_feed(&e, &m, (int64_t)((t - t0) * 1000), near ? m.lat : NAN, near ? m.lon : NAN, NAN)) continue;
+        if (!v2x_ego_feed(&e, &m, (int64_t)((t - t0) * 1000), near ? m.lat : NAN, near ? m.lon : NAN, NAN)) {
+            /* as if parked here, all the time: is any sender far away as loud as the own car? */
+            others.lat = e.lat; others.lon = e.lon;
+            if (rssi && t * 1000 - (e.t_ms + t0 * 1000) < 3000) woke += v2x_drove_off(&others, &m, rssi, (int64_t)((t - t0) * 1000));
+            continue;
+        }
         ego++;
         if (last_t >= 0 && t - last_t > max_dt && t - last_t < 60) max_dt = t - last_t;
         last_t = t;
@@ -146,6 +174,7 @@ static void test_capture(const char *path)
            hf, lights, n_yaw ? err_yaw / n_yaw : NAN, n_acc ? err_acc / n_acc : NAN);
     printf("  (yaw with the opposite sign: %.2f °/s)\n", n_yaw ? err_yaw_flip / n_yaw : NAN);
     if (rssi_n) printf("  RSSI mean %.1f dBm over %d frames\n", rssi_sum / rssi_n, rssi_n);
+    CHECK(!woke, "another car taken for the own one, driven off");
     CHECK(its == frames, "every frame decodes");
     CHECK(ego > its * 9 / 10, "own car %d of %d", ego, its);
     /* town driving makes the heading noisy: the sign must fit better than the opposite one */
@@ -155,7 +184,7 @@ static void test_capture(const char *path)
 
 int main(int argc, char **argv)
 {
-    test_frames(); test_ego(); test_line();
+    test_frames(); test_ego(); test_park(); test_line();
     if (argc > 1) test_capture(argv[1]);
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

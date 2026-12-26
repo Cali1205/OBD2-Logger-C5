@@ -53,6 +53,7 @@ void net_start(const cfg_t *c, uint32_t epoch);
 void net_flush(int timeout_s);
 void net_flush_road(void);                    /* net_flush(0) for a window on the road: 2.4 GHz only, no 20 s 5 GHz scan */
 bool net_flush_done(void);                    /* the last net_flush request has been handled */
+uint32_t net_batches(void);                   /* batches the server has taken since the start */
 bool net_release(void);                       /* net_hold(true) without waiting: true once the WLAN is off */
 void net_stop(void);
 void net_scan(void);                             /* the networks in sight go to the app ("wifi ..." lines) */
@@ -73,7 +74,7 @@ bool ble_connected(void);
 bool ble_reboot_pending(void);                   /* the app asked for a restart: close what is open, then restart */
 bool ble_dtc_take(void);                         /* the app asked for the fault codes, once */
 void ble_dtc_drop(void);                         /* a pending request is answered "car not reachable" */
-void ble_state(const char *state, double vbat);   /* what the logger does now: boot setup active quiet sleep bench */
+void ble_state(const char *state, double vbat);   /* what the logger does now: boot setup active usb quiet sleep bench sniff */
 void ble_session(int64_t trip_start_ms, int64_t charge_start_ms);   /* running trip/charge (dev_ms), -1: none; the status shows it */
 void ble_keep(uint32_t epoch, const char *stored);   /* a summary from an earlier power-on, for the app's next connect */
 void ble_send_round(const char *stored);          /* a stored line "S|T|C <dev_ms> <fields>" goes to the app too; T and C are kept for later */
@@ -105,7 +106,7 @@ void read_faults(void);                           /* fault codes of all control 
 
 /* ---- trips.c */
 void sessions_feed(sess_t *s, const sample_t *x);          /* summaries that are done go to storage and the app */
-void keep_open(const sess_t *s, uint32_t epoch);           /* the running one into NVS; NULL: nothing runs */
+void keep_open(const sess_t *s, uint32_t epoch, bool now); /* the running one into NVS, at most every 30 s unless now; NULL: nothing runs */
 void close_left_open(void);                                /* at the start: what a lost supply interrupted */
 void close_sessions(sess_t *s, uint32_t epoch);
 

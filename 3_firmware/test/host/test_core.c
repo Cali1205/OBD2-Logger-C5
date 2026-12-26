@@ -32,7 +32,7 @@ static void test_fixture(void)
             double v = 0; bool has = ok && pf_decode(&q->vals[k], pl, pn, &v);
             CHECK(!strcmp(t->e[k].name, q->vals[k].name), "vector %d name %s vs %s", i, t->e[k].name, q->vals[k].name);
             if (t->e[k].rounded == 2) continue;
-            if (t->e[k].rounded == 1 && has) v = round(v * 1000) / 1000;
+            if (t->e[k].rounded == 1 && has) v = floor(v * 1000 + 0.5) / 1000;      /* as JavaScript rounds */
             const pf_val_t *pv = &q->vals[k];
             bool ff = ok && pv->decode == PF_LINEAR && !pv->sign && !pv->has_mask && pv->len && pn >= (size_t)pv->first + pv->len;
             for (int j = 0; ff && j < pv->len; j++) ff = pl[pv->first + j] == 0xFF;
@@ -553,7 +553,6 @@ static void test_sessions(void)
         if (i >= 10) { x.has_gps = true; x.lat = 48 + i * 0.001; x.lon = 9.123456; }
         FEED(x);
     }
-    CHECK(sess_busy(&s, t), "busy while driving");
     /* short stop at a traffic light does not end it */
     for (int i = 0; i < 12; i++, t += 5000) FEED(smp(t, 0, -2, 75, 1020, 104, 50.5));
     CHECK(trips == 0, "trip ended at a traffic light");
@@ -571,7 +570,6 @@ static void test_sessions(void)
     CHECK(charges == 1, "charge must end when the current stays away");
     CHECK(strstr(charge, "power_max_kw=40") && strstr(charge, "dc=1i") && strstr(charge, "soc_end=100") && strstr(charge, "energy_kwh=19.9"), "charge line: %s", charge);
     CHECK(strstr(charge, "lat=48.24,lon=9.123456"), "charge position: %s", charge);
-    CHECK(!sess_busy(&s, t), "idle after the charge");
     /* a drive cut off by sleep is closed by flush */
     for (int i = 0; i < 30; i++, t += 5000) FEED(smp(t, 30, -20, 99, 1020 + i * 0.05, 104 + i * 0.01, 70.5));
     char peek[640];
@@ -579,6 +577,105 @@ static void test_sessions(void)
     n = sess_flush(&s, o, sizeof o);
     CHECK(n && o[0] == 'T' && !strcmp(o, peek) && sess_flush(&s, o, sizeof o) == 0, "flush (same line as peek)");
     CHECK(sess_peek(&s, peek, sizeof peek) == 0, "nothing to peek after the flush");
+}
+
+/* 5 s rounds: 100 rounds up in steps of 2 m, 50 down with a jitter of one step, then ten seconds of rolling */
+static void test_climb_and_recup(void)
+{
+    sess_t s; sess_init(&s, 300);
+    char o[640]; int64_t t = 0; double alt = 400;
+    for (int i = 0; i < 150; i++, t += 5000) {
+        bool up = i < 100;
+        sample_t x = smp(t, 50, up ? -60 : 240, 80, 1000 + i * 0.07, 100, 50);    /* uphill 24 kW out, downhill 96 kW in */
+        alt += up ? 2 : -4;
+        x.has_alt = x.has_aux = x.has_torque = true; x.aux_kw = 0.4; x.torque_nm = up ? 60 : -210;
+        x.alt = alt + (i % 2 && !up ? 2 : 0);
+        x.has_rpm = i % 6 == 0; x.rpm = 50 * 95.74;
+        sess_feed(&s, &x, o, sizeof o);
+    }
+    for (int i = 0; i < 20; i++, t += 5000) {                       /* parked: the position drifts */
+        sample_t x = smp(t, 0, -1, 80, 1010.5, 100, 50);
+        x.has_alt = true; x.alt = i % 2 ? 380 : 420;
+        sess_feed(&s, &x, o, sizeof o);
+    }
+    CHECK(sess_flush(&s, o, sizeof o), "trip line");
+    int up = -1, down = -1; double eff = -1;
+    char *p = strstr(o, "climb_m="), *q = strstr(o, "recup_eff_pct=");
+    if (p) sscanf(p, "climb_m=%d,descent_m=%d", &up, &down);
+    if (q) sscanf(q, "recup_eff_pct=%lf", &eff);
+    CHECK(abs(up - 198) <= 3 && abs(down - 200) <= 6, "climb %d, descent %d: %s", up, down, o);
+    CHECK(fabs(eff - 100 * 96.4 / (210 * 50 * 95.74 * 2 * 3.14159265 / 60000)) < 0.1, "recuperation %.2f", eff);
+    /* the longest line there is still fits its buffer (trips.c: 600 with the date for the app) */
+    sample_t x = smp(1LL << 40, 188.888, 333.333, 88.888, 888888.888, 88888.888, 88888.888);
+    x.has_gps = x.has_alt = x.has_temp = true; x.lat = -48.888888; x.lon = -118.888888; x.outside_c = -18.888; x.alt = 8888;
+    sess_init(&s, 300);
+    s.trip = (sess_acc_t){ .active = true, .has_soc = true, .soc0 = 88.888, .has_odo = true, .odo0 = 1000.123, .has_dis = true, .dis0 = 1.111,
+                           .has_chg = true, .chg0 = 1.111, .has_gps = true, .lat0 = -48.888888, .lon0 = -118.888888, .up_m = 88888, .down_m = 88888,
+                           .rpm_sum = 95.74, .rpm_kmh = 1, .brake_kw = 8.8, .brake_nmkmh = 1000, .brake_n = 99 };
+    sess_feed(&s, &x, o, sizeof o);
+    size_t n = sess_peek(&s, o, sizeof o);
+    CHECK(n && n < 560 && strstr(o, "recup_eff_pct=") && strstr(o, "outside_temp_c="), "longest trip line %u: %s", (unsigned)n, o);
+}
+
+/* Is the car asked? Rounds as recorded: what the car says while driving, at a traffic light, after switching off. */
+static int64_t say_ms;
+static sample_t say(double speed, double gear, double aux, double mode)      /* NAN: no answer */
+{
+    sample_t x = { .dev_ms = say_ms += 5000, .has_soc = !isnan(mode), .has_mode = !isnan(mode), .has_speed = !isnan(speed),
+                   .has_gear = !isnan(gear), .has_aux = !isnan(aux), .speed = speed, .gear = gear, .aux_kw = aux, .mode = mode };
+    return x;
+}
+
+static int asked;                                    /* rounds until the asking ends, at most n */
+static use_act_t rounds(use_t *u, int n, double speed, double gear, double aux, double mode)
+{
+    use_act_t a = USE_ASK;
+    for (asked = 0; asked < n && a != USE_STOP; asked++) {
+        sample_t x = say(speed, asked % 2 ? gear : NAN, aux, mode);
+        a = use_feed(u, &x);
+    }
+    return a;
+}
+
+static void test_use(void)
+{
+    enum { D = 5, R = 7, P = 8 };
+    use_t u, d, w; use_init(&u, say_ms, 300, 300);
+    #define FROM(x) (u = x, u.since = say_ms)
+    CHECK(rounds(&u, 20, NAN, P, 0, 0) == USE_ASK, "asks for a while before the car is on");
+    CHECK(rounds(&u, 20, 0, P, 0.3, 1) == USE_ASK, "low consumers while it starts");
+    CHECK(rounds(&u, 100, 60, D, 0.2, 1) == USE_ASK, "driving, with little for the consumers");
+    CHECK(rounds(&u, 200, 0, D, 0.2, 1) == USE_ASK, "sixteen minutes in a jam");
+    d = u;                                           /* here every drive below begins */
+    CHECK(rounds(&u, 59, 0, P, 2.9, 1) == USE_ASK, "waiting in P with the car on");
+    CHECK(rounds(&u, 20, 60, D, 1, 1) == USE_ASK, "and on");
+    w = u;
+    CHECK(rounds(&u, 9, 0, P, 0.2, 1) == USE_STOP && asked <= 3, "switched off: %d rounds", asked);
+    FROM(w);
+    CHECK(rounds(&u, 900, 0, P, 2.9, 1) == USE_STOP && asked <= 63, "P for more than quiet_after_s: %d rounds", asked);
+    FROM(w); rounds(&u, 2, 0, P, 2, 1);
+    CHECK(rounds(&u, 9, NAN, P, NAN, 1) == USE_STOP && asked == 2, "speed gone in P: %d rounds", asked);
+    FROM(w); rounds(&u, 2, 0, P, 2, 1);
+    CHECK(rounds(&u, 9, 0, P, 0.2, 4) == USE_STOP && asked == 2, "charging: %d rounds", asked);
+    FROM(w); rounds(&u, 2, 0, P, 2, 1);
+    CHECK(rounds(&u, 9, NAN, NAN, NAN, NAN) == USE_STOP && asked == 2, "silent in P: %d rounds", asked);
+    FROM(w); rounds(&u, 2, 0, P, 2, 1);
+    CHECK(rounds(&u, 1, NAN, P, NAN, 1) == USE_AGAIN && rounds(&u, 3, 0, P, 2, 1) == USE_ASK && !u.off, "one lost answer ends nothing");
+    FROM(d);
+    CHECK(rounds(&u, 5, NAN, NAN, NAN, NAN) == USE_ASK && rounds(&u, 9, NAN, NAN, NAN, NAN) == USE_STOP, "silent at a traffic light");
+    FROM(d); rounds(&u, 3, 60, D, 1, 1);
+    CHECK(rounds(&u, 50, NAN, NAN, NAN, NAN) == USE_ASK && rounds(&u, 50, NAN, NAN, NAN, NAN) == USE_STOP, "silent while driving");
+    FROM(d); rounds(&u, 3, 60, D, 1, 1);
+    CHECK(rounds(&u, 50, NAN, D, 1, 1) == USE_ASK && rounds(&u, 3, 60, D, 1, 1) == USE_ASK, "no speed while driving");
+    use_init(&u, say_ms, 15, 300);
+    CHECK(rounds(&u, 99, NAN, P, 0, 0) == USE_STOP && asked <= 5, "12 V up, but the car is not on: %d rounds", asked);
+    use_init(&u, say_ms, 300, 300);
+    CHECK(rounds(&u, 99, 0, P, 0.2, 4) == USE_STOP && asked == 2, "started while charging: %d rounds", asked);
+    use_init(&u, say_ms, 300, 300); rounds(&u, 10, 0, P, 2, 1);
+    CHECK(rounds(&u, 99, NAN, P, 0, 0) == USE_STOP && asked == 2, "opened, not driven, off again: %d rounds", asked);
+    use_init(&u, say_ms, 300, 300);                       /* a car whose gear is not known */
+    rounds(&u, 20, 60, NAN, 1, 1);
+    CHECK(rounds(&u, 9, 0, NAN, 0.2, 1) == USE_STOP && asked == 2, "gear unknown: %d rounds", asked);
 }
 
 static void test_ring(void)
@@ -767,7 +864,7 @@ static void test_flog_ext(void)
 int main(void)
 {
     test_ring(); test_pack(); test_flog(); test_flog_ext();
-    test_fixture(); test_gps(); test_isotp(); test_time(); test_text(); test_cfg(); test_sessions();
+    test_fixture(); test_gps(); test_isotp(); test_time(); test_text(); test_cfg(); test_sessions(); test_climb_and_recup(); test_use();
     test_cfg_blanks(); test_syncs(); test_dtc(); test_status(); test_kept(); test_kept_utc(); test_round(); test_round_read(); test_jolt();
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

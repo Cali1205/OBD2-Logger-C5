@@ -51,5 +51,10 @@ typedef struct {
 /* true if m comes from the own car. car_*: the newest OBD values, NAN if unknown. */
 bool v2x_ego_feed(v2x_ego_t *e, const v2x_msg_t *m, int64_t now_ms, double car_lat, double car_lon, double car_kmh);
 
+/* Parked, the car must not be asked anything, but its own messages tell when it is driven again: a sender as loud
+ * as only the own car is, well away from the parking position. True once that is certain. */
+typedef struct { double lat, lon; uint8_t mac[6]; int n; int64_t t0_ms; } v2x_park_t;      /* lat, lon NAN: unknown, never true */
+bool v2x_drove_off(v2x_park_t *p, const v2x_msg_t *m, int rssi, int64_t now_ms);
+
 /* stored line "V <dev_ms> lat=..,lon=..,..." of the own car's message (table cam); 0 if it does not fit */
 size_t v2x_line(const v2x_msg_t *m, int64_t dev_ms, char *out, size_t cap);

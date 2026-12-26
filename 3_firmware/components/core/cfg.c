@@ -17,7 +17,6 @@ const cfg_field_t cfg_fields[] = {
     F_NUM("interval_s", CF_INT, interval_s, 1, 3600),
     F_NUM("v_awake", CF_REAL, v_awake, 6, 16),
     F_NUM("quiet_after_s", CF_INT, quiet_after_s, 30, 86400),
-    F_NUM("quiet_len_s", CF_INT, quiet_len_s, 30, 3600),
     F_NUM("sleep_check_s", CF_INT, sleep_check_s, 5, 3600),
     F_NUM("upload_every_s", CF_INT, upload_every_s, 10, 86400),
     F_NUM("pending_retry_s", CF_INT, pending_retry_s, 60, 86400),
@@ -41,7 +40,7 @@ void cfg_defaults(cfg_t *c)
     memset(c, 0, sizeof *c);
     strcpy(c->vehicle, "idbuzz");
     strcpy(c->influx_db, "car");
-    c->interval_s = 5; c->v_awake = 13.0; c->quiet_after_s = 300; c->quiet_len_s = 180;
+    c->interval_s = 5; c->v_awake = 13.0; c->quiet_after_s = 300;
     c->sleep_check_s = 20; c->upload_every_s = 60; c->pending_retry_s = 900; c->trip_gap_s = 300;
     c->keep_files = 0; c->can_pad = 0x55;
     c->ble = 1; c->ble_pin = 123456; strcpy(c->ble_name, "OBD2-Logger");

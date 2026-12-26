@@ -12,6 +12,9 @@ static const struct { const char *name; uint16_t val, has; } feeds[] = {    /* h
     { "discharge_kwh", F(dis_kwh), F(has_dis) },       { "charged_kwh", F(chg_kwh), F(has_chg) },
     { "outside_temp_c", F(outside_c), F(has_temp) },   { "gps_lat", F(lat), 0 },
     { "gps_lon", F(lon), F(has_gps) },                 /* pf_decode gives lat and lon both or neither */
+    { "gps_alt", F(alt), F(has_alt) },                 { "mode", F(mode), F(has_mode) },
+    { "gear_raw", F(gear), F(has_gear) },              { "aux_load_kw", F(aux_kw), F(has_aux) },
+    { "torque_rear_nm", F(torque_nm), F(has_torque) }, { "motor_rpm", F(rpm), F(has_rpm) },
 };
 #undef F
 

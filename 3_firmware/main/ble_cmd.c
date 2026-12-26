@@ -146,7 +146,7 @@ static void cmd_dtc(char *arg)
     if (sniff_wanted || ota_running() || reboot_at_us) { ble_say("err dtc busy"); return; }
     char state[16];
     ble_state_name(state, sizeof state);
-    if (strcmp(state, "active") && strcmp(state, "usb") && strcmp(state, "quiet")) { ble_say("err dtc car not reachable"); return; }
+    if (strcmp(state, "active") && strcmp(state, "usb")) { ble_say("err dtc car not reachable"); return; }
     /* Set before anything that blocks: the main task (lower priority, one core) cannot leave the state in
      * between, and drops the request on every way out. */
     dtc_wanted = true;

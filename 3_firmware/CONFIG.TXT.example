@@ -20,10 +20,8 @@ vehicle=idbuzz
 interval_s=5
 # Voltage at OBD pin 16 above which the car counts as "on or charging"
 v_awake=13.0
-# This long without driving or charging: stop polling ...
+# Standing in P with the car on for this long: stop polling. Switched off, it stops at once.
 quiet_after_s=300
-# ... and leave the bus alone this long before the voltage decides
-quiet_len_s=180
 # Sleep time between two voltage measurements
 sleep_check_s=20
 # How often to look for a known network (while the car is on)

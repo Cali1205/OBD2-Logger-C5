@@ -70,8 +70,7 @@ typedef struct {
     char influx_url[128], influx_db[48], influx_token[160], vehicle[32];
     int interval_s;        /* seconds between two read rounds */
     double v_awake;        /* above this voltage at pin 16 the DC/DC runs: car on or charging */
-    int quiet_after_s;     /* no driving, no charging for this long: stop asking */
-    int quiet_len_s;       /* how long the bus is left alone before the voltage decides */
+    int quiet_after_s;     /* standing in P, or no answer, for this long: stop asking */
     int sleep_check_s;     /* deep sleep between two voltage checks */
     int upload_every_s;    /* how often to look for a known network */
     int pending_retry_s;   /* parked with data left: how often to try */
@@ -119,9 +118,24 @@ size_t cfg_rewrite(const cfg_t *c, const char *old_text, char *out, size_t cap);
 /* ---------------------------------------------------------------- session.c: trips and charges */
 typedef struct {
     int64_t dev_ms;
-    bool has_soc, has_odo, has_speed, has_current, has_voltage, has_dis, has_chg, has_temp, has_gps;
-    double soc, odo, speed, current_a, voltage_v, dis_kwh, chg_kwh, outside_c, lat, lon;
+    bool has_soc, has_odo, has_speed, has_current, has_voltage, has_dis, has_chg, has_temp, has_gps,
+         has_alt, has_mode, has_gear, has_aux, has_torque, has_rpm;
+    double soc, odo, speed, current_a, voltage_v, dis_kwh, chg_kwh, outside_c, lat, lon,
+           alt, mode, gear, aux_kw, torque_nm, rpm;
 } sample_t;
+
+/* May the car be asked? A locked car takes a request for a break-in and sounds the alarm, and it cannot be asked
+ * whether it is locked. So the asking ends when the car is switched off - that comes before the locking - and
+ * nothing the car would have to be asked for starts it again. */
+typedef enum { USE_ASK, USE_AGAIN, USE_STOP } use_act_t;     /* AGAIN: looks switched off, ask once more in a second */
+typedef struct {
+    int wait_ms, quiet_ms;                   /* asks this long: a car that is not on yet; one standing in P or not answering */
+    int64_t since;
+    bool seen, moving, in_gear;              /* seen: it was on */
+    uint8_t off;                             /* rounds in a row that say it is off */
+} use_t;
+void use_init(use_t *u, int64_t now_ms, int wait_s, int quiet_s);
+use_act_t use_feed(use_t *u, const sample_t *x);
 
 typedef struct {
     bool active;
@@ -130,6 +144,8 @@ typedef struct {
     bool has_soc, has_odo, has_dis, has_chg, has_gps;
     double lat0, lon0, lat1, lon1;           /* first and last car GPS fix */
     double vmax, pmax_kw, psum_kw, tsum; int pn, tn;
+    bool has_alt; double alt, up_m, down_m;               /* alt: height the metres are counted from */
+    double rpm_sum, rpm_kmh, brake_kw, brake_nmkmh; int brake_n;   /* recuperation, see acc_add */
 } sess_acc_t;
 
 typedef struct {
@@ -147,7 +163,6 @@ size_t sess_feed(sess_t *s, const sample_t *x, char *out, size_t cap);
 size_t sess_flush(sess_t *s, char *out, size_t cap);
 /* The running trip or charge as sess_flush would close it now, without closing it; 0 if none. */
 size_t sess_peek(const sess_t *s, char *out, size_t cap);
-bool sess_busy(const sess_t *s, int64_t now_ms);   /* driving or charging right now */
 
 /* Stored line "S|T|C <dev_ms> <fields>" -> line protocol "<table>,vehicle=<v> <fields> <utc_ms>".
  * Returns the length, 0 if the line is unusable. */

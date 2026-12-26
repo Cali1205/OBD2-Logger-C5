@@ -15,7 +15,9 @@ uint32_t net_epoch;
 static int64_t last_sync_dev = -1;
 int64_t net_last_ok_ms = -1;
 static char upload_err[48];                     /* never a URL or token: the app shows it */
+static volatile uint32_t taken;
 
+uint32_t net_batches(void) { return taken; }
 const char *net_upload_error(void) { return upload_err; }
 
 static void set_upload_error(int status, const char *answer)
@@ -109,7 +111,7 @@ static bool post_lp(const char *body, size_t len, void *ctx)
     record_date(&u->resp, t1);
     if (influx_written(st, u->resp.partial, u->resp.body)) {
         if (st == 400) ESP_LOGW(TAG, "InfluxDB rejected part of a batch (400): %s", u->resp.body);
-        u->batches++;
+        u->batches++; taken++;
         return true;
     }
     if (!net_held && !net_stopping) set_upload_error(st, u->resp.body);
