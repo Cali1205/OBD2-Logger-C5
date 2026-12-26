@@ -161,17 +161,22 @@ bool v2x_ego_feed(v2x_ego_t *e, const v2x_msg_t *m, int64_t now, double car_lat,
  * passing by is that loud over 160 m at most. */
 #define OWN_DBM (-68)
 #define AWAY_M 250
+#define JUMP_M 100              /* between two messages: a position that was wrong until now */
 bool v2x_drove_off(v2x_park_t *p, const v2x_msg_t *m, int rssi)
 {
     if (!m->has_pos || rssi < OWN_DBM) return false;
-    unsigned i = 0, known = p->next < 4 ? p->next : 4;
-    while (i < known && memcmp(p->from[i].mac, m->mac, 6)) i++;
-    if (i == known) {
-        i = p->next++ % 4;
-        memcpy(p->from[i].mac, m->mac, 6);
-        p->from[i].n = 0; p->from[i].lat = m->lat; p->from[i].lon = m->lon;
+    size_t i = 0;
+    while (i < 3 && memcmp(p->way[i].mac, m->mac, 6)) i++;
+    v2x_way_t w = p->way[i];
+    if (memcmp(w.mac, m->mac, 6) || dist_m(w.lat, w.lon, m->lat, m->lon) > JUMP_M) {
+        w = (v2x_way_t){ .lat0 = m->lat, .lon0 = m->lon };
+        memcpy(w.mac, m->mac, 6);
     }
-    return m->speed_kmh >= 10 && dist_m(p->from[i].lat, p->from[i].lon, m->lat, m->lon) > AWAY_M && ++p->from[i].n >= 5;
+    w.lat = m->lat; w.lon = m->lon;
+    bool off = m->speed_kmh >= 10 && dist_m(w.lat0, w.lon0, m->lat, m->lon) > AWAY_M && ++w.n >= 5;
+    memmove(p->way + 1, p->way, i * sizeof w);
+    p->way[0] = w;
+    return off;
 }
 
 size_t v2x_line(const v2x_msg_t *m, int64_t dev_ms, char *out, size_t cap)

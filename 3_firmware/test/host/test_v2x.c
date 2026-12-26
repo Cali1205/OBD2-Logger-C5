@@ -81,7 +81,9 @@ static void test_park(void)
     for (int i = 0; i < 100; i++) any |= v2x_drove_off(&p, &m, -50);
     m.lat = 50.01;
     for (int i = 0; i < 100; i++) any |= v2x_drove_off(&p, &m, -50);
-    CHECK(!any, "a car switched on beside the parked one, its position jumps");
+    m.speed_kmh = 15;
+    for (int i = 0; i < 20; i++) { m.lat = 50.013 + i * 4 / 111195.0; any |= v2x_drove_off(&p, &m, -60); }
+    CHECK(!any, "a car switched on beside the parked one and driven off, its position jumps");
     m.speed_kmh = 50;
     for (int car = 8; car < 20; car++) for (int i = -80; i <= 80; i++) {    /* 6 m per message, at 5 m; the level as in free space */
         m.mac[0] = (uint8_t)car; m.lat = 50 + (car % 2 ? i : -i) * 6 / 111195.0;
@@ -91,7 +93,7 @@ static void test_park(void)
     int at = -1;                                             /* and with others coming towards it */
     for (int i = 0; i < 80 && at < 0; i++) {
         m.lat = 50 + i * 6 / 111195.0;
-        m.mac[0] = (uint8_t)(20 + i / 20); any |= v2x_drove_off(&p, &m, -60);
+        m.mac[0] = (uint8_t)(20 + i / 2); any |= v2x_drove_off(&p, &m, -60);
         m.mac[0] = 9; if (v2x_drove_off(&p, &m, -57)) at = i * 6;
     }
     CHECK(at > 250 && at < 290 && !any, "own car driven off: noticed after %d m", at);

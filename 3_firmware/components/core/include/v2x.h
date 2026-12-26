@@ -53,7 +53,8 @@ bool v2x_ego_feed(v2x_ego_t *e, const v2x_msg_t *m, int64_t now_ms, double car_l
 
 /* Parked, the car must not be asked anything, but its own messages tell when it is driven again: a sender that stays
  * as loud as only the own car is, over a longer way than another one passing by. Zero the struct on parking. */
-typedef struct { struct { uint8_t mac[6]; int n; double lat, lon; } from[4]; unsigned next; } v2x_park_t;   /* where each was first heard */
+typedef struct { uint8_t mac[6]; int n; double lat0, lon0, lat, lon; } v2x_way_t;      /* first and last position */
+typedef struct { v2x_way_t way[4]; } v2x_park_t;                                       /* the one heard last comes first */
 bool v2x_drove_off(v2x_park_t *p, const v2x_msg_t *m, int rssi);
 
 /* stored line "V <dev_ms> lat=..,lon=..,..." of the own car's message (table cam); 0 if it does not fit */
