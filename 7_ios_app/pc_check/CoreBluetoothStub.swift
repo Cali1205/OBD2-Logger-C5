@@ -63,7 +63,8 @@ enum SHA256 {
 }
 
 enum Keychain {
-    static func get(_ account: String) -> String? { nil }
-    @discardableResult static func set(_ value: String, for account: String) -> Bool { true }
-    static func remove(_ account: String) {}
+    static var kept: [String: String] = [:]
+    static func get(_ account: String) -> String? { kept[account] }
+    @discardableResult static func set(_ value: String, for account: String) -> Bool { kept[account] = value; return true }
+    static func remove(_ account: String) { kept[account] = nil }
 }

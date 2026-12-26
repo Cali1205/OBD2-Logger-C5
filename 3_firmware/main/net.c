@@ -55,7 +55,7 @@ static void net_task(void *arg)
              * does not wait for the phone. */
             if (gen == done_gen && (ble_relay() & RELAY_INFLUX)) {
                 phone = run_phone();
-                if (!phone && !net_phone_go()) continue;    /* given up: look again what is wanted */
+                if (!net_phone_go()) continue;              /* wanted elsewhere meanwhile: look again */
             }
             if (!phone || (jolt_on() && !jolt_by_phone() && !wifi_has_ip())) {   /* or jolt still needs the WLAN */
                 busy = true;

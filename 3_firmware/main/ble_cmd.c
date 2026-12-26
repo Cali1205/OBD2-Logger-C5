@@ -43,6 +43,7 @@ static void send_config(void)
 static void cmd_hello(char *arg)
 {
     (void)arg;
+    ble_link.relay = 0;                    /* a "relay" of the last connection may have waited in the queue */
     ble_say("hello %s %s", esp_app_get_description()->version, ble_link.active->ble_name);
     ble_send_status();
     ble_send_last_round();

@@ -304,6 +304,7 @@ extension LoggerLink: CBCentralManagerDelegate {
 
     func centralManager(_ c: CBCentralManager, didConnect p: CBPeripheral) {
         guard isCurrent(p) else { c.cancelPeripheralConnection(p); return }
+        guard phase == .connecting else { return }      // restored: attach went on already, and then iOS reports it too
         phase = .pairing
         p.discoverServices([LoggerUUID.service, LoggerUUID.car2xService])
     }

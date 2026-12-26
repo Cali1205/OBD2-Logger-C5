@@ -42,6 +42,7 @@ static char trace[600], order[100];
 /* once, at ev_ms: what comes in */
 static int64_t ev_ms = -1;
 static void (*ev)(void);
+static void (*at_last)(void);                   /* once, when the last batch is out */
 
 static void note(char c) { size_t n = strlen(order); if (n + 1 < sizeof order) order[n] = c; }
 
@@ -125,8 +126,10 @@ bool storage_upload(const cfg_t *c, post_fn post, void *ctx)
 {
     (void)c;
     for (; waiting; waiting--) if (!post("signals,vehicle=x soc_raw=1 1\n", 30, ctx)) return false;
+    if (at_last) { at_last(); at_last = NULL; }
     return true;
 }
+bool storage_pending(void) { return waiting; }
 bool storage_append(const char *line) { (void)line; return true; }
 void storage_add_sync(uint32_t epoch, int64_t dev, int64_t utc) { (void)epoch; (void)dev; (void)utc; }
 
@@ -167,7 +170,7 @@ static void fresh(const char *name, int phone)
     asked_influx = asked_jolt = taken_influx = given_up = joins = posts = wifi_reports = offs = 0;
     asked_ms = last_jolt_ask = worst_jolt_gap = given_up_ms = 0; jolt_sent[0] = influx_url[0] = trace[0] = 0;
     memset(order, 0, sizeof order);
-    ev = NULL;
+    ev = at_last = NULL;
     net_start(&cfg, 1);
 }
 
@@ -279,6 +282,11 @@ static void test_abort(void)
         CHECK(!strcmp(order, A[i].after), "then: %s, expected %s", order, A[i].after);
         CHECK(!upload_err[0] && !net_batches() && !busy, "no error, nothing counted, never busy: '%s' %u", upload_err, (unsigned)net_batches());
     }
+    fresh("hold at the last batch", R_INFLUX);              /* Car2X has the radio: jolt gets no WLAN any more */
+    cfg_set(&cfg, "jolt_token", "example");
+    at_last = ev_hold;
+    run(100);
+    CHECK(taken_influx && !joins && !radio_up, "no WLAN after the hold: %d joins", joins);
     fresh("hold with the WLAN up", R_INFLUX);
     reply_ms = 15000; ip = radio_up = true;
     at(65000, ev_hold);

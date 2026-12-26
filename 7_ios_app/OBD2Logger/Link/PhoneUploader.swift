@@ -40,8 +40,8 @@ final class PhoneUploader: NSObject, URLSessionTaskDelegate {
     @ObservationIgnored private var activeBgTask: UIBackgroundTaskIdentifier = .invalid
     #endif
 
+    @ObservationIgnored private let config: URLSessionConfiguration
     @ObservationIgnored private lazy var session: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 15
         config.timeoutIntervalForResource = 15
         config.urlCache = nil
@@ -51,7 +51,8 @@ final class PhoneUploader: NSObject, URLSessionTaskDelegate {
         return URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }()
 
-    override init() {
+    init(config: URLSessionConfiguration = .ephemeral) {      // pc_check puts a server of its own in
+        self.config = config
         super.init()
         for kind in UploadKind.allCases {
             if let s = UserDefaults.standard.string(forKey: Self.serverKey(kind)), !s.isEmpty {
@@ -66,7 +67,8 @@ final class PhoneUploader: NSObject, URLSessionTaskDelegate {
     // MARK: settings
 
     func relayCommand() -> String {
-        PhoneUploadProtocol.relayCommand(enabled: enabled, servers: servers, joltRejected: joltRejected)
+        // the tokens stay behind when the iPhone's backup moves to another one, the servers do not
+        PhoneUploadProtocol.relayCommand(enabled: enabled, servers: servers, joltRejected: joltRejected || tokenSaved[.jolt] != true)
     }
 
     func host(of kind: UploadKind) -> String? {
@@ -85,8 +87,7 @@ final class PhoneUploader: NSObject, URLSessionTaskDelegate {
         let token = token.trimmingCharacters(in: .whitespacesAndNewlines)      // pasted
         UserDefaults.standard.set(trimmed, forKey: Self.serverKey(kind))
         servers[kind] = trimmed
-        Keychain.set(token, for: kind.rawValue)
-        tokenSaved[kind] = !token.isEmpty
+        tokenSaved[kind] = Keychain.set(token, for: kind.rawValue) && !token.isEmpty
         if kind == .jolt { joltRejected = false }
         lastError[kind] = nil
         onRelayChanged?()
@@ -124,8 +125,8 @@ final class PhoneUploader: NSObject, URLSessionTaskDelegate {
     // MARK: networking
 
     private func send(_ req: UploadRequest) {
-        guard let server = servers[req.kind], !server.isEmpty else {
-            onReply?(PhoneUploadProtocol.formatReply(id: req.id, status: -2, text: "other server"))
+        guard enabled, let server = servers[req.kind] else {
+            onReply?(PhoneUploadProtocol.formatReply(id: req.id, status: -2, text: enabled ? "other server" : "switched off"))
             return
         }
         let token = Keychain.get(req.kind.rawValue) ?? ""
@@ -144,8 +145,8 @@ final class PhoneUploader: NSObject, URLSessionTaskDelegate {
             DispatchQueue.main.async {
                 guard let self, self.generation == gen else { return }
                 self.activeTask = nil
-                self.endBackgroundTask()
                 self.finish(req: req, token: token, data: data, response: response, error: error)
+                self.endBackgroundTask()
             }
         }
         activeTask = task
@@ -165,7 +166,9 @@ final class PhoneUploader: NSObject, URLSessionTaskDelegate {
             return
         }
         let code = http.statusCode
-        let snippet = data.map { String(decoding: $0.prefix(512), as: UTF8.self) } ?? ""
+        // the logger decides by the words "partial write": they must not fall behind the 90 bytes it gets
+        let said = String(decoding: data ?? Data(), as: UTF8.self)
+        let snippet = String(said[(said.range(of: "partial write")?.lowerBound ?? said.startIndex)...].prefix(512))
         if (200..<300).contains(code) {
             lastSuccess[req.kind] = Date()
             lastError[req.kind] = nil
@@ -192,13 +195,8 @@ final class PhoneUploader: NSObject, URLSessionTaskDelegate {
         endBackgroundTask()
         MainActor.assumeIsolated {
             let task = UIApplication.shared.beginBackgroundTask(withName: "phone-upload") { [weak self] in
-                guard let self else { return }
-                if self.generation == gen {
-                    self.generation += 1
-                    self.activeTask?.cancel()
-                    self.activeTask = nil
-                }
-                self.endBackgroundTask()
+                guard let self, self.generation == gen else { return }      // else ended, and the next one is running
+                self.cancelActive()
             }
             self.activeBgTask = task
         }

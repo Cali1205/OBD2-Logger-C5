@@ -620,27 +620,72 @@ check(PhoneUploadProtocol.relayCommand(enabled: false, servers: srvBoth, joltRej
 check(PhoneUploadProtocol.relayCommand(enabled: true, servers: srvBoth, joltRejected: true) == "relay influx", "relay after jolt 401")
 check(PhoneUploadProtocol.relayCommand(enabled: true, servers: srvHttp, joltRejected: false) == "relay jolt", "relay skips http://")
 
-// the uploader itself, against a server that does not exist
-let uploader = PhoneUploader()
-var said: [String] = []
+// the uploader itself, against a server that answers as told
+final class Server: URLProtocol {
+    static var status = 204, answer = "", asked: [URLRequest] = []
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        Self.asked.append(request)
+        let url = request.url!
+        if Self.status < 0 { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)); return }
+        let r = HTTPURLResponse(url: url, statusCode: Self.status, httpVersion: "HTTP/1.1", headerFields: nil)!
+        client?.urlProtocol(self, didReceive: r, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(Self.answer.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+let mocked = URLSessionConfiguration.ephemeral
+mocked.protocolClasses = [Server.self]
+let uploader = PhoneUploader(config: mocked)
+var said: [String] = [], offers: [String] = []
 uploader.onReply = { said.append($0) }
-uploader.save(kind: .influx, server: "https://nobody.invalid", token: " tok ")
-func handOver(_ id: Int) { for l in ["up \(id) influx https://nobody.invalid/x?db=car", "+a b=1 1", "up-end \(id) 8"] { uploader.handle(l) } }
-func settle(_ s: TimeInterval) { let end = Date() + s; while said.isEmpty && Date() < end { RunLoop.main.run(until: Date() + 0.05) } }
-handOver(1); settle(10)
-check(said.count == 1 && said[0].hasPrefix("up 1 -1 "), "no connection is told: \(said)")
-said = []; handOver(2); uploader.disconnected(); settle(3)
+uploader.onRelayChanged = { offers.append(uploader.relayCommand()) }
+func handOver(_ id: Int, _ kind: String = "influx") {
+    let l = kind == "jolt" ? #"+{"token":"","soc":70}"# : "+a b=1 1"
+    for l in ["up \(id) \(kind) https://\(kind).example.org/x?db=car", l, "up-end \(id) \(l.utf8.count)"] { uploader.handle(l) }
+}
+func ask(_ id: Int, _ status: Int, _ answer: String = "", to kind: String = "influx") -> [String] {
+    said = []; Server.asked = []; Server.status = status; Server.answer = answer
+    handOver(id, kind)
+    let end = Date() + 5
+    while said.isEmpty && Date() < end { RunLoop.main.run(until: Date() + 0.02) }
+    RunLoop.main.run(until: Date() + 0.1)
+    return said
+}
+uploader.enabled = true
+uploader.save(kind: .influx, server: "https://influx.example.org", token: " tok\n")
+uploader.save(kind: .jolt, server: "https://jolt.example.org", token: "jtok")
+check(offers.last == "relay influx jolt", "both offered: \(offers)")
+check(ask(1, 204) == ["up 1 204"] && Server.asked.first?.value(forHTTPHeaderField: "Authorization") == "Bearer tok"
+      && uploader.lastSuccess[.influx] != nil, "taken: \(said)")
+let late = #"{"data":[""# + String(repeating: "x", count: 600) + #""],"error":"partial write of line protocol occurred"}"#
+check(ask(2, 400, late).first?.hasPrefix("up 2 400 partial write of line") == true, "the words the logger looks for come through: \(said)")
+check(ask(3, 302, "moved") == ["up 3 302 moved"], "a redirect goes back as it is: \(said)")
+check(ask(4, 500, "tok is wrong") == ["up 4 500 *** is wrong"] && uploader.lastError[.influx] == "HTTP 500: *** is wrong", "no token in an answer: \(said)")
+check(ask(5, -1).first?.hasPrefix("up 5 -1 ") == true, "no connection is told: \(said)")
+said = []; Server.status = 204
+handOver(6); uploader.disconnected(); RunLoop.main.run(until: Date() + 0.5)
 check(said.isEmpty, "nothing after the connection is gone: \(said)")
-handOver(3); handOver(4); settle(10); RunLoop.main.run(until: Date() + 0.5)
-check(said.count == 1 && said[0].hasPrefix("up 4 -1 "), "only the newest request is answered: \(said)")
+handOver(7); handOver(8); RunLoop.main.run(until: Date() + 0.5)
+check(said == ["up 8 204"], "only the newest request is answered: \(said)")
+check(ask(9, 401, to: "jolt") == ["up 9 401"] && offers.last == "relay influx" && uploader.joltRejected, "jolt's 401: \(said) \(offers)")
+check(PhoneUploader(config: mocked).relayCommand() == "relay influx", "not offered again after a restart of the app")
+uploader.save(kind: .jolt, server: "https://jolt.example.org", token: "new")
+check(offers.last == "relay influx jolt", "a new token: \(offers)")
+Keychain.remove("jolt")
+check(PhoneUploader(config: mocked).relayCommand() == "relay influx", "no jolt without its token")
+uploader.enabled = false
+check(ask(10, 204) == ["up 10 -2 switched off"] && Server.asked.isEmpty && offers.last == "relay", "switched off: \(said)")
 let login = URL(string: "https://influx.example.org/login")!
 var followed: URLRequest? = URLRequest(url: login)
 uploader.urlSession(.shared, task: URLSession.shared.dataTask(with: login),
                     willPerformHTTPRedirection: HTTPURLResponse(url: login, statusCode: 302, httpVersion: nil, headerFields: nil)!,
                     newRequest: URLRequest(url: login)) { followed = $0 }
 check(followed == nil, "a redirect is not followed: a sign-in page's 200 is no upload")
-uploader.remove(kind: .influx)
-check(uploader.servers.isEmpty && uploader.tokenSaved[.influx] == false, "removed")
+uploader.remove(kind: .influx); uploader.remove(kind: .jolt)
+check(uploader.servers.isEmpty && Keychain.kept.isEmpty, "removed")
 
 print("\(checks) checks, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

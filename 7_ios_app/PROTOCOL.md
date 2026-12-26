@@ -148,8 +148,10 @@ up-end 17 109
   lines (`live`, `status`, …) may come in between. The body is the text after every `+`, each with a `\n`; `<bytes>` is its
   length. If it differs, something got lost on the way: the app sends nothing to the server and answers `up 17 -2 incomplete`.
 - The app sends the body with POST and answers `up <id> <status> <answer>`: the HTTP status and the first 90 bytes of the
-  server's answer without line breaks, or `-1 <why>` if there was none. The logger waits 20 s and takes a batch as uploaded
-  only by the rule it uses itself; everything else stays and goes out later. An answer with another id is ignored.
+  server's answer without line breaks (from the words `partial write` on, if they are in it), or `-1 <why>` if
+  there was none. The logger waits 20 s and takes a batch as uploaded only by the rule it uses itself; everything else
+  stays and goes out later. An answer with another id is ignored.
+- A redirect is not followed, its status goes back as it is: the data would be lost on the way.
 - One request at a time. A new `up` replaces an unfinished one.
 - **The logger never sends a token**, the user enters them in the app: `influx` goes out with `Authorization: Bearer <token>`;
   in the body of `jolt`, which is JSON, the app fills in the empty `"token":""`. A token belongs to the server it was

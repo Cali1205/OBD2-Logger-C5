@@ -152,7 +152,7 @@ bool run_phone(void)
 {
     if (!net_cfg->influx_url[0]) return false;
     write_url();
-    storage_rotate();
+    if (!storage_pending()) storage_rotate();           /* a card: no new file every minute while the phone has no net */
     uint32_t was = taken;
     int64_t t0 = dev_ms();
     if (!storage_upload(net_cfg, post_phone, NULL)) return false;

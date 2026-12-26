@@ -264,6 +264,7 @@ bool ble_up(int server, const char *url, const char *body, size_t len, bool (*go
         tx_body_line(line, n);                                 /* a cut line shows in the byte count */
     }
     vTaskDelay(1);
+    if (!up_go(server, go)) return false;
     ble_say("up-end %u %u", (unsigned)id, (unsigned)up_bytes(body, len));
     char a[UP_ANSWER];
     for (int64_t t0 = dev_ms(); up_go(server, go) && dev_ms() - t0 < 20000;)
