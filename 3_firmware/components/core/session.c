@@ -7,6 +7,7 @@
 /* ================================================================ may the car be asked? */
 #define GEAR_P 8              /* gear_raw: 8 P, 7 R or N, 5 D, 12 B */
 #define AUX_OFF_KW 0.4        /* in P with the car on the high-voltage consumers take 1 kW and more, switched off 0.1 to 0.3 */
+#define AUX_NONE_KW 25        /* 25.4 (raw FE, no value) is said once, in the moment of switching off */
 #define LOST_MS 30000         /* without an answer, driving or in gear */
 
 void use_init(use_t *u, int64_t now, int wait_s, int quiet_s)
@@ -20,7 +21,7 @@ use_act_t use_feed(use_t *u, const sample_t *x)
     else if (x->has_gear && x->gear == GEAR_P) u->moving = false;
     /* The gear comes only every other round: with the consumers gone, the last one is out of date. The unit that knows
      * both was silent for minutes on some days, while others answered: standing, that counts as off. */
-    bool gone = x->has_aux ? x->aux_kw < AUX_OFF_KW : x->has_soc;
+    bool gone = x->has_aux ? x->aux_kw < AUX_OFF_KW || x->aux_kw > AUX_NONE_KW : x->has_soc;
     if (x->has_gear) u->in_gear = x->gear != GEAR_P;
     else if (gone) u->in_gear = false;
     /* The consumers go within a round when the car is switched off, the speed only three minutes later: long after

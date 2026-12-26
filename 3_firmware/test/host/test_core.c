@@ -671,6 +671,8 @@ static void test_use(void)
     w = u;
     CHECK(rounds(&u, 9, 0, P, 0.2, 1) == USE_STOP && asked == 2, "switched off: %d rounds", asked);
     FROM(w);
+    CHECK(rounds(&u, 1, 0, P, 25.4, 1) == USE_AGAIN && rounds(&u, 9, 0, P, 0.2, 1) == USE_STOP && asked == 1, "the moment of switching off");
+    FROM(w);
     CHECK(rounds(&u, 900, 0, P, 2.9, 1) == USE_STOP && asked <= 63, "P for more than quiet_after_s: %d rounds", asked);
     FROM(w); rounds(&u, 2, 0, P, 2, 1);
     CHECK(rounds(&u, 9, NAN, P, NAN, 1) == USE_STOP && asked == 2, "speed gone in P: %d rounds", asked);
