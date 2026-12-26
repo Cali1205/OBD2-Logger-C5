@@ -130,7 +130,7 @@ typedef struct {
 typedef enum { USE_ASK, USE_AGAIN, USE_STOP } use_act_t;     /* AGAIN: looks switched off, ask once more in a second */
 typedef struct {
     int wait_ms, quiet_ms;                   /* asks this long: a car that is not on yet; one standing in P or not answering */
-    int64_t since;
+    int64_t since, told;                     /* told: gear or consumers were last known */
     bool seen, moving, in_gear;              /* seen: it was on */
     uint8_t off;                             /* rounds in a row that say it is off */
 } use_t;

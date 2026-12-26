@@ -7,21 +7,24 @@
 /* ================================================================ may the car be asked? */
 #define GEAR_P 8              /* gear_raw: 8 P, 7 R or N, 5 D, 12 B */
 #define AUX_OFF_KW 0.4        /* in P with the car on the high-voltage consumers take 1 kW and more, switched off 0.1 to 0.3 */
-#define LOST_MS 30000         /* standing in gear without an answer */
+#define LOST_MS 30000         /* standing without an answer, or without one from the unit that knows gear and consumers */
 
 void use_init(use_t *u, int64_t now, int wait_s, int quiet_s)
 {
-    *u = (use_t){ .wait_ms = wait_s * 1000, .quiet_ms = quiet_s * 1000, .since = now };
+    *u = (use_t){ .wait_ms = wait_s * 1000, .quiet_ms = quiet_s * 1000, .since = now, .told = now };
 }
 
 use_act_t use_feed(use_t *u, const sample_t *x)
 {
     bool charging = x->has_mode && x->mode > 1;
     if (x->has_speed) u->moving = x->speed >= 1;
+    if (x->has_gear || x->has_aux) u->told = x->dev_ms;
+    bool told = x->dev_ms - u->told <= LOST_MS;
     if (x->has_gear) u->in_gear = x->gear != GEAR_P;
+    else if (!told) u->in_gear = false;              /* it was silent for minutes on some days: standing, that counts as off */
     /* The consumers go within a round when the car is switched off, the speed only three minutes later: long after
      * the locking. */
-    bool consumers = u->moving || u->in_gear || !x->has_aux || x->aux_kw >= AUX_OFF_KW;
+    bool consumers = u->moving || u->in_gear || (x->has_aux ? x->aux_kw >= AUX_OFF_KW : told);
     if (x->has_soc && x->has_speed && !(x->has_mode && x->mode != 1) && consumers) {
         if (u->moving || u->in_gear || !u->seen) u->since = x->dev_ms;
         u->seen = true; u->off = 0;

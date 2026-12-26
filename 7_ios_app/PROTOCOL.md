@@ -102,7 +102,7 @@ sniff off car asleep
   a restart; `err dtc car not reachable` in other states, or if the logger stops reading the car first.
 - `v2x own <mac>`: with `car2x=1`, about every 10 s while driving: which Car2X sender is the own car.
 - `status.state`: `boot`, `setup` (after plugging in, car off, waiting for the app), `active` (polling),
-  `quiet` (the car is off and may be locked: nothing is asked), `sleep` (about to fall asleep), `bench` (on USB without 12 V, no car on the bus),
+  `quiet` (the car is or may be off and locked: nothing is asked), `sleep` (about to fall asleep), `bench` (on USB without 12 V, no car on the bus),
   `usb` (on USB without 12 V, reading a car through a separately powered transceiver; never sleeps),
   `sniff` (listen-only, every frame goes to the app).
 - `c <seconds> <id>#<data>`: one CAN frame while sniffing; seconds since sniffing started (µs resolution),

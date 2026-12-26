@@ -25,10 +25,7 @@ static const char *TAG = "main";
 #define APP_HOLD_MAX_MS 600000      /* the app keeps a parked car's logger up at most this long */
 #define V2X_STILL_MS 15000          /* standing this long: a WLAN window ... */
 #define V2X_WINDOW_GAP_MS 120000    /* ... at most this often */
-/* On USB: ask this long for the car to be switched on; a power-on means it was opened. With Car2X it can be short,
- * as a later start is noticed anyway. */
-#define WAIT_ON_S (v2x_on(&cfg) ? 60 : 120)
-#define WAIT_ON_12V_S 15            /* the voltage is up: the car is on now, or it charges and may be locked */
+#define WAIT_ON_S 4                 /* the car is on already, or it is not and may be locked: two rounds to tell */
 #define UPLOAD_IDLE_MS 45000        /* before the sleep: give up when nothing got through for this long ... */
 #define UPLOAD_MAX_MS 600000        /* ... and after this in any case */
 
@@ -40,11 +37,13 @@ typedef struct {
     int sleep_check_s, pending_retry_s;
 } rtc_state_t;
 static RTC_DATA_ATTR rtc_state_t rtc;
-/* The car's last position, and whether it stands there switched off: a restart (the app, a crash) does not start
- * the asking again. Only a power-on and the wake-up from the sleep do. */
-static RTC_NOINIT_ATTR struct { uint32_t parked; double lat, lon; } car;
+/* The car's last position, NAN if not known, and whether it stands there switched off: a restart (the app, a crash)
+ * does not start the asking again. Only a power-on and the wake-up from the sleep do. */
+static RTC_NOINIT_ATTR struct { uint32_t magic; bool parked; double lat, lon; } car;
 
 static cfg_t cfg;
+static int64_t bench_ms;          /* on USB: since when ... */
+static int wait_on_s;             /* ... and how long the car is asked whether it is switched on */
 static int app_window_s;          /* after plugging in: stay awake this long for the app, even with the car off */
 
 static uint32_t next_epoch(void)
@@ -57,6 +56,16 @@ static uint32_t next_epoch(void)
     nvs_commit(h);
     nvs_close(h);
     return e;
+}
+
+/* where the car was parked, for the next power-on: it may be driven off before it gives a position */
+static void parking_place(bool save)
+{
+    nvs_handle_t h; double p[2] = { car.lat, car.lon }; size_t n = sizeof p;
+    if (nvs_open("logger", NVS_READWRITE, &h) != ESP_OK) return;
+    if (save) { nvs_set_blob(h, "place", p, n); nvs_commit(h); }
+    else if (nvs_get_blob(h, "place", p, &n) == ESP_OK && n == sizeof p) { car.lat = p[0]; car.lon = p[1]; }
+    nvs_close(h);
 }
 
 static void go_to_sleep(sess_t *s) __attribute__((noreturn));
@@ -115,7 +124,7 @@ static bool upload_parked(void)
 
 static void go_to_sleep(sess_t *s)
 {
-    car.parked = 0;                              /* from here on the voltage tells */
+    car.parked = false;                          /* from here on the voltage tells */
     if (cfg.car2x) v2x_radio_stop();             /* the upload below needs the radio */
     led_rgb(0, 0, 8);
     can_stop();
@@ -156,7 +165,9 @@ static void handle_sample(sess_t *sess, const sample_t *x)
     sessions_feed(sess, x);
     ble_session(sess->trip.active ? sess->trip.start_ms : -1, sess->charge.active ? sess->charge.start_ms : -1);
     keep_open(sess, rtc.epoch, false);
-    if (x->has_gps) { car.lat = x->lat; car.lon = x->lon; }
+    static int64_t fix_ms;
+    if (x->has_gps) { car.lat = x->lat; car.lon = x->lon; fix_ms = x->dev_ms; }
+    else if (x->has_speed && x->speed >= 1 && x->dev_ms - fix_ms > 30000) car.lat = car.lon = NAN;   /* driven on without one */
 }
 
 typedef struct { int64_t still_since, last_window; bool open; } car2x_t;
@@ -191,12 +202,13 @@ static bool voltage_gone(void)
 
 /* The car is off and may be locked: nothing goes onto the bus any more, whatever the app asks for. What waits is
  * uploaded. Returns when the car is driven off, which its own Car2X messages tell; without Car2X the end is the
- * sleep (12 V) or the next power-on (USB). */
+ * sleep (12 V) or the next power-on (USB). The sniffer runs here too: while it listens, the car may be locked. */
 static void parked(sess_t *sess, bool usb)
 {
     can_stop();
-    car.parked = MAGIC;
-    ESP_LOGI(TAG, "the car is off - not asking it any more");
+    if (!car.parked) parking_place(true);
+    car.parked = true;
+    ESP_LOGI(TAG, "not asking the car any more");
     ble_state("quiet", vbat_read());             /* no new request for fault codes from here on ... */
     ble_dtc_drop();                              /* ... and none left waiting */
     keep_open(sess, rtc.epoch, true);            /* on a USB socket the power is gone any moment */
@@ -211,14 +223,14 @@ static void parked(sess_t *sess, bool usb)
         if (ble_sniff_wanted()) sniff_ble(cfg.v_awake);
         double v = vbat_read();
         if (!usb && voltage_gone()) go_to_sleep(sess);
-        if (usb && v > VBAT_NO_SUPPLY) { car.parked = 0; close_sessions(sess, rtc.epoch); storage_rotate(); esp_restart(); }
+        if (usb && v > VBAT_NO_SUPPLY) { car.parked = false; close_sessions(sess, rtc.epoch); storage_rotate(); esp_restart(); }
         if (open && dev_ms() >= end) { close_sessions(sess, rtc.epoch); storage_rotate(); open = false; next_window = 0; }
         if (v2x_window_poll()) next_window = dev_ms() + V2X_WINDOW_GAP_MS;
         else if (v2x_on(&cfg) && dev_ms() >= next_window && storage_pending()) v2x_window_begin(false);
         nap(2000);
     }
     ESP_LOGI(TAG, "the car is being driven again");
-    car.parked = 0;
+    car.parked = false;
 }
 
 static bool active(bool usb)
@@ -230,29 +242,25 @@ static bool active(bool usb)
     if (cfg.car2x && (!usb || car.parked)) v2x_radio_start();
     car2x_t car2x = { .still_since = -1, .last_window = v2x_on(&cfg) ? dev_ms() : 0 };
     use_t use;
-    use_init(&use, dev_ms(), usb ? WAIT_ON_S : WAIT_ON_12V_S, cfg.quiet_after_s);
+    use_init(&use, usb ? bench_ms : dev_ms(), usb ? wait_on_s : WAIT_ON_S, cfg.quiet_after_s);
     bool off = car.parked, heard = off, rolling = false;     /* off already: restarted while the car stands switched off */
     for (uint32_t round = 0;; round++) {
         if (off) {
             parked(&sess, usb);
             if (!can_start(cfg.can_pad)) { if (usb) return active_usb_exit(&sess, heard); go_to_sleep(&sess); }
-            use_init(&use, dev_ms(), WAIT_ON_12V_S, cfg.quiet_after_s);
+            use_init(&use, dev_ms(), WAIT_ON_S, cfg.quiet_after_s);
             off = false;
         }
         int64_t t0 = dev_ms();
         sample_t x;
         restart_if_asked(&sess);
         if (!usb && !rolling && voltage_gone()) { ESP_LOGI(TAG, "%.2f V - the car is off", vbat_read()); go_to_sleep(&sess); }
-        if (!use.seen || use.off) ble_dtc_drop();
-        else if (ble_dtc_take()) read_faults();
         if (ble_sniff_wanted()) {
             /* two testers asking at once confuse the control units: the logger steps back while the other one works */
-            can_stop();
-            ble_dtc_drop();                       /* asked for in the same breath as the sniffer */
-            sniff_ble(cfg.v_awake);
-            if (!can_start(cfg.can_pad)) { if (usb) return active_usb_exit(&sess, heard); go_to_sleep(&sess); }
-            use.seen = true; use.moving = use.in_gear = false;     /* the car may be off by now: then two rounds are enough to tell */
-            use.since = dev_ms();
+            if (rolling) car.lat = car.lon = NAN;    /* where it parks after that is not known */
+            if (cfg.car2x && !heard) v2x_radio_start();
+            off = heard = true;
+            continue;
         }
         if (!usb) ble_state("active", vbat_read());
         led_rgb(0, 6, 0);
@@ -273,7 +281,11 @@ static bool active(bool usb)
         if (x.has_soc) handle_sample(&sess, &x);
         if (v2x_on(&cfg)) car2x_tick(&car2x, &x);
         if ((off = act == USE_STOP)) continue;
-        if (act == USE_ASK && use.seen) car_clock(rtc.epoch);
+        if (act != USE_ASK || !use.seen) ble_dtc_drop();
+        else {
+            car_clock(rtc.epoch);
+            if (ble_dtc_take()) read_faults();
+        }
         nap(act == USE_AGAIN ? 1000 : (int64_t)cfg.interval_s * 1000 - (dev_ms() - t0));
     }
 }
@@ -281,13 +293,13 @@ static bool active(bool usb)
 /* No 12 V at OBD pin 16: on USB. The carrier board's transceiver then has no supply and there is
  * nothing to read; card, settings and upload can still be tried. A test set-up of only the Zero and
  * a transceiver breakout has a powered transceiver: then the bus is asked as in the car, without sleep. */
-static int64_t bench_ms;                         /* since when */
 
-/* On USB: is a car on the bus? Then it is read as in the car. Only at the beginning: the car's USB socket has
- * power because the car was opened. Later it may be locked again. */
+/* Is a car on the bus? Then it is read as in the car. Only at the beginning: the car's USB socket has power because
+ * the car was opened. Later it may be locked again. */
+static bool may_ask(void) { return dev_ms() - bench_ms <= wait_on_s * 1000 && can_present(); }
 static bool car_check(void)
 {
-    if (dev_ms() - bench_ms > WAIT_ON_S * 1000 || !can_present() || !active(true)) return false;
+    if (!may_ask() || !active(true)) return false;
     net_flush(40);
     return true;
 }
@@ -299,10 +311,14 @@ static void bench(void)
 #ifdef CONFIG_LOGGER_V2X_CAPTURE
     if (cfg.car2x) v2x_bench(car_check);       /* debug capture build: asks the bus before every cycle */
 #endif
-    for (int i = 0;; i++) {
-        bool car = i % 6 == 0 && car_check();      /* every 30 s */
+    for (int i = 0, n = 0;; i++) {
+        if (i % 2 == 0) car_check();               /* every 10 s */
         led_rgb(6, 3, 0);
-        if (!car && i % 12 == 0) net_flush(40);
+        if (!may_ask()) {
+            /* no longer asked, but Car2X tells when it is driven off */
+            if (v2x_on(&cfg) && can_present()) { car.parked = true; active(true); }
+            if (n++ % 12 == 0) net_flush(40);
+        }
         led_rgb(0, 0, 0);
         ESP_LOGI(TAG, "pin 16: %.2f V, files waiting: %s", vbat_read(), storage_pending() ? "yes" : "no");
         ble_state("bench", vbat_read());
@@ -339,8 +355,10 @@ void app_main(void)
     if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) { nvs_flash_erase(); nvs_flash_init(); }
     led_init();
     cfg_defaults(&cfg);
-    if (esp_reset_reason() == ESP_RST_POWERON || esp_reset_reason() == ESP_RST_DEEPSLEEP || car.parked != MAGIC) {
-        car.parked = 0; car.lat = car.lon = NAN;
+    bool power_on = esp_reset_reason() == ESP_RST_POWERON;
+    if (power_on || esp_reset_reason() == ESP_RST_DEEPSLEEP || car.magic != MAGIC) {
+        car.magic = MAGIC; car.parked = false; car.lat = car.lon = NAN;
+        parking_place(false);
     }
     if (cold) {
         memset(&rtc, 0, sizeof rtc);
@@ -355,6 +373,9 @@ void app_main(void)
         ESP_LOGE(TAG, "no microSD card - rounds wait in the flash buffer, settings from NVS");
     }
     if (!storage_load_config(&cfg)) ESP_LOGW(TAG, "no settings yet - defaults, no upload");
+    /* On USB a power-on means that the car was opened, and it may take a while until it is switched on. With Car2X the
+     * wait can be shorter, as a later start is noticed anyway. */
+    wait_on_s = !power_on ? WAIT_ON_S : v2x_on(&cfg) ? 60 : 120;
     rtc.v_awake = (float)cfg.v_awake; rtc.sleep_check_s = cfg.sleep_check_s; rtc.pending_retry_s = cfg.pending_retry_s;
     close_left_open();
     storage_set_epoch(rtc.epoch);

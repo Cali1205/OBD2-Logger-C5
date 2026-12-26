@@ -16,8 +16,10 @@ static int fails, checks;
 #define CHECK(c, ...) do { checks++; if (!(c)) { fails++; printf("FAIL %s:%d: ", name, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 /* ---------------------------------------------------------------- the car */
-enum { OFF, ON, DRIVE, LIGHT, JAM_NO_ANSWER, CHARGE, ASLEEP, PLUG };           /* PLUG: power-on of the logger */
+enum { OFF, ON, DRIVE, LIGHT, JAM_NO_ANSWER, CHARGE, TOPUP, ASLEEP, PLUG };     /* TOPUP: of the 12 V battery; PLUG: power-on of the logger */
 #define L 0x100                                                                 /* locked */
+#define MUTE 0x200                                                              /* the unit with gear and consumers does not answer */
+#define NOGPS 0x400
 typedef struct { int s, state; } step_t;
 static const char *name;
 static const step_t *script;
@@ -28,13 +30,14 @@ static enum { DONE = 1, RESTART, SLEEP, POWER } why;
 static jmp_buf boot;
 static bool verbose;
 /* what happened */
-static int locked_asks, locked_rounds, asks, trips, driven_rounds, drive_s, windows, uploads, says_unreachable;
+static int scans_off, locked_asks, locked_rounds, asks, trips, driven_rounds, drive_s, windows, uploads, says_unreachable;
 static int64_t last_locked_ask;
 static double trip_km;
 static char stored_trip[700];
 /* what the app does: at this time (s) this */
 static struct { int at; char what; } app;
-static bool want_reboot, want_dtc, want_sniff;
+static bool want_reboot, want_dtc, want_sniff, sniffing;
+static int sniff_s = 60;
 static char state[16];
 
 static int st(void) { return script->state & 0xFF; }
@@ -65,7 +68,7 @@ static void tick(int64_t ms)
         }
         if (window_t0 >= 0 && now - window_t0 > 20000) { window_t0 = -1; if (wlan) { pending = false; uploads++; } }
         if (flush_t0 >= 0 && now - flush_t0 > 20000) { flush_t0 = -1; if (wlan) { pending = false; uploads++; } }
-        if (on() && radio && window_t0 < 0 && now - last_msg >= 700) {
+        if (on() && radio && !sniffing && window_t0 < 0 && now - last_msg >= 700) {
             last_msg = now;
             v2x_msg_t m = { .has_pos = true, .mac = { 1 }, .lat = lat, .lon = 9.18, .speed_kmh = st() == DRIVE ? 50 : 0 };
             if (v2x_parked && v2x_drove_off(&spot, &m, -57, now)) v2x_off_road = true;
@@ -79,12 +82,15 @@ int can_query(const pf_addr_t *a, const uint8_t *req, uint8_t n, const uint8_t *
     (void)a;
     asks++;
     if (script->state & L) { locked_asks++; if (now - last_locked_ask > 700) locked_rounds++; last_locked_ask = now; }
-    if (st() == ASLEEP || st() == JAM_NO_ANSWER) { tick(150); return Q_NO_ANSWER; }
+    if (st() == ASLEEP || st() == PLUG || st() == JAM_NO_ANSWER) { tick(150); return Q_NO_ANSWER; }
     tick(15);
     memset(b, 0, sizeof b); *pl = b; *pn = 1;
     int64_t off = on() ? 0 : now - off_t0;
     int mode = st() == CHARGE ? 4 : on() || off < 315000 ? 1 : 0;
+    if (req[0] == 0x19 && !on()) scans_off++;
     if (n > 3) return Q_NEGATIVE;
+    if ((script->state & MUTE) && (req[1] == 0x03 || req[1] == 0x21)) { tick(135); return Q_NO_ANSWER; }
+    if ((script->state & NOGPS) && req[1] == 0x24) return Q_NEGATIVE;
     switch (req[0] << 16 | req[1] << 8 | req[2]) {
     case 0x22028C: b[0] = 180; return Q_OK;                                                        /* soc_raw */
     case 0x227448: b[0] = (uint8_t)mode; return Q_OK;
@@ -109,7 +115,7 @@ double vbat_read(void)
 {
     if (usb) return 0;
     if (on()) return 14.9;
-    if (st() == CHARGE) return 13.43;
+    if (st() == CHARGE || st() == TOPUP) return 13.43;
     return st() == OFF && now - off_t0 < 315000 ? 13.44 : 12.3;
 }
 int64_t dev_ms(void) { return now; }
@@ -160,7 +166,7 @@ void ble_keep(uint32_t e, const char *s) { (void)e; (void)s; }
 void ble_send_round(const char *s) { (void)s; }
 void ble_say(const char *f, ...) { (void)f; }
 bool ble_sniff_wanted(void) { return want_sniff; }
-void sniff_ble(double v) { (void)v; tick(60000); want_sniff = false; }
+void sniff_ble(double v) { (void)v; sniffing = true; tick(sniff_s * 1000); want_sniff = sniffing = false; }
 void ota_confirm(void) {}
 void v2x_radio_start(void) { radio = true; }
 void v2x_radio_stop(void) { radio = false; window_t0 = -1; }
@@ -171,7 +177,7 @@ void v2x_window_begin(bool road) { (void)road; if (window_t0 < 0) { window_t0 = 
 bool v2x_window_poll(void) { return window_t0 >= 0; }
 size_t v2x_round_fields(char *l, size_t c, size_t n) { (void)l; (void)c; return n; }
 
-static char nvs_open_trip[700]; static uint32_t nvs_epoch;
+static char nvs_open_trip[700]; static uint32_t nvs_epoch; static double nvs_place[2];
 esp_err_t nvs_flash_init(void) { return ESP_OK; }
 esp_err_t nvs_flash_erase(void) { return ESP_OK; }
 esp_err_t nvs_open(const char *n, int m, nvs_handle_t *h) { (void)n; (void)m; *h = 1; return ESP_OK; }
@@ -180,6 +186,8 @@ esp_err_t nvs_commit(nvs_handle_t h) { (void)h; return ESP_OK; }
 esp_err_t nvs_get_u32(nvs_handle_t h, const char *k, uint32_t *v) { (void)h; (void)k; *v = nvs_epoch; return ESP_OK; }
 esp_err_t nvs_set_u32(nvs_handle_t h, const char *k, uint32_t v) { (void)h; (void)k; nvs_epoch = v; return ESP_OK; }
 esp_err_t nvs_set_str(nvs_handle_t h, const char *k, const char *v) { (void)h; (void)k; snprintf(nvs_open_trip, sizeof nvs_open_trip, "%s", v); return ESP_OK; }
+esp_err_t nvs_set_blob(nvs_handle_t h, const char *k, const void *v, size_t n) { (void)h; (void)k; memcpy(nvs_place, v, n); return ESP_OK; }
+esp_err_t nvs_get_blob(nvs_handle_t h, const char *k, void *v, size_t *n) { (void)h; (void)k; memcpy(v, nvs_place, *n); return ESP_OK; }
 esp_err_t nvs_erase_key(nvs_handle_t h, const char *k) { (void)h; (void)k; nvs_open_trip[0] = 0; return ESP_OK; }
 esp_err_t nvs_get_str(nvs_handle_t h, const char *k, char *v, size_t *n)
 {
@@ -194,8 +202,8 @@ static void drive(const char *what, const step_t *s, bool on_usb, bool car2x, bo
 {
     name = what; script = s; usb = on_usb; cfg_car2x = car2x; wlan = with_wlan; app.at = at; app.what = app_does;
     now = 1000; step_t0 = now; off_t0 = now - 1000000; last_msg = 0; odo = 1000; lat = 48.5; alt = 400;
-    locked_asks = locked_rounds = asks = trips = driven_rounds = windows = uploads = says_unreachable = 0; trip_km = 0; drive_s = 0; last_locked_ask = -10000;
-    pending = want_reboot = want_dtc = want_sniff = false; nvs_open_trip[0] = 0; stored_trip[0] = 0;
+    scans_off = locked_asks = locked_rounds = asks = trips = driven_rounds = windows = uploads = says_unreachable = 0; trip_km = 0; drive_s = 0; last_locked_ask = -10000;
+    pending = want_reboot = want_dtc = want_sniff = sniffing = false; nvs_place[0] = nvs_place[1] = NAN; nvs_open_trip[0] = 0; stored_trip[0] = 0;
     for (const step_t *p = s; p->s; p++) if ((p->state & 0xFF) == DRIVE) drive_s += p->s;
     if (verbose) printf("--- %s\n", what);
     volatile int again = POWER;
@@ -233,6 +241,24 @@ int main(int argc, char **argv)
         CHECK(!locked_asks && says_unreachable == 1, "asked %d, told %d", locked_asks, says_unreachable);
         drive("sniffer while locked", S(COMMUTE, { 3600, OFF | L }), USB, car2x, true, 1500, 's');
         CHECK(!locked_asks, "asked %d", locked_asks);
+        sniff_s = 900;
+        drive("sniffer while driving, locked meanwhile", S(COMMUTE, { 3600, OFF | L }), USB, car2x, true, 300, 's');
+        CHECK(!locked_asks && trips == 1, "asked %d, trips %d", locked_asks, trips);
+        drive("12 V: the same", S(COMMUTE, { 3600, OFF | L }), V12, car2x, true, 300, 's');
+        CHECK(!locked_asks && trips == 1, "asked %d, trips %d", locked_asks, trips);
+        sniff_s = 60;
+        for (int at = 1000; at < 1012; at++) {               /* switched off at 1006 s, locked at 1018 s */
+            drive("restart by the app around the switching off", S(COMMUTE, { 3600, OFF | L }), USB, car2x, true, at, 'r');
+            CHECK(!locked_asks && trips == 1, "at %d s: asked %d, trips %d", at, locked_asks, trips);
+            drive("fault codes asked for around the switching off", S(COMMUTE, { 3600, OFF | L }), USB, car2x, true, at, 'd');
+            CHECK(!locked_asks && !scans_off, "at %d s: asked %d, scanned %d", at, locked_asks, scans_off);
+        }
+        drive("gear and consumers silent for the whole drive", S({ 20, ON }, { 600, DRIVE | MUTE }, { 12, OFF | MUTE }, { 3600, OFF | L | MUTE }), USB, car2x, true, 0, 0);
+        CHECK(!locked_asks && trips == 1 && seen_pct() > 95, "asked %d, trips %d, seen %d %%", locked_asks, trips, seen_pct());
+        drive("silent from the switching off on", S({ 20, ON }, { 600, DRIVE }, { 40, OFF | MUTE }, { 3600, OFF | L | MUTE }), USB, car2x, true, 0, 0);
+        CHECK(!locked_asks && trips == 1, "asked %d, trips %d", locked_asks, trips);
+        drive("no position at the end of the drive", S({ 20, ON }, { 300, DRIVE }, { 100, DRIVE | NOGPS }, { 12, OFF | NOGPS }, { 3600, OFF | L | NOGPS }), USB, car2x, true, 0, 0);
+        CHECK(!locked_asks && isnan(car.lat), "asked %d, taken to stand at %f", locked_asks, car.lat);
         drive("waiting in P with the heating on", S({ 20, ON }, { 300, DRIVE }, { 200, ON }, { 300, DRIVE }, { 12, OFF }, { 3600, OFF | L }), USB, car2x, true, 0, 0);
         CHECK(!locked_asks && trips == 1 && seen_pct() > 95, "asked %d, trips %d, seen %d %%", locked_asks, trips, seen_pct());
         drive("the car's bus silent for twenty seconds at a light", S({ 20, ON }, { 300, DRIVE }, { 20, LIGHT }, { 20, JAM_NO_ANSWER }, { 300, DRIVE }, { 12, OFF }, { 3600, OFF | L }), USB, car2x, true, 0, 0);
@@ -249,11 +275,15 @@ int main(int argc, char **argv)
         /* not avoidable: the voltage rises, and only an answer tells that it is for charging */
         drive("12 V: starts to charge at night", S({ 600, ASLEEP | L }, { 7200, CHARGE | L }), V12, car2x, true, 0, 0);
         CHECK(locked_rounds <= 2, "%d rounds", locked_rounds);
+        drive("12 V: tops up its battery at night", S({ 600, ASLEEP | L }, { 1800, TOPUP | L }, { 600, ASLEEP | L }), V12, car2x, true, 0, 0);
+        CHECK(locked_rounds <= 2, "%d rounds", locked_rounds);
         /* neither is this one: opened, not switched on, locked again with the socket still on. Not longer than WAIT_ON_S */
         drive("opened and locked again", S({ 20, OFF }, { 7200, OFF | L }), USB, car2x, true, 0, 0);
         CHECK(locked_rounds <= (car2x ? 10 : 22), "%d rounds", locked_rounds);
         drive("no car at all", S({ 7200, ASLEEP }), USB, car2x, true, 0, 0);
-        CHECK(asks <= (car2x ? 4 : 10), "asked %d", asks);          /* two requests per attempt, one attempt in 30 s */
+        CHECK(asks <= (car2x ? 14 : 26), "asked %d", asks);         /* two requests per attempt, one attempt in 10 s */
+        drive("no car yet, and no WLAN", S({ 45, ASLEEP }, { 20, ON }, { 600, DRIVE }, { 12, OFF }, { 3600, OFF | L }), USB, car2x, false, 0, 0);
+        CHECK(!locked_asks && trips == 1 && seen_pct() > 95, "asked %d, trips %d, seen %d %%", locked_asks, trips, seen_pct());
     }
     drive("off for half a minute, then on", S({ 20, ON }, { 300, DRIVE }, { 30, OFF }, { 10, ON }, { 900, DRIVE }, { 12, OFF }, { 3600, OFF | L }), USB, true, true, 0, 0);
     CHECK(!locked_asks && trips == 1 && seen_pct() > 93 && fabs(trip_km - 16.6) <= 1, "asked %d, trips %d, %.1f km, seen %d %%", locked_asks, trips, trip_km, seen_pct());
@@ -265,6 +295,14 @@ int main(int argc, char **argv)
     CHECK(!locked_asks && trips == 2 && seen_pct() > 85, "asked %d, trips %d, seen %d %%", locked_asks, trips, seen_pct());
     drive("two minutes in the car before it is switched on", S({ 120, OFF }, { 20, ON }, { 600, DRIVE }, { 12, OFF }, { 3600, OFF | L }), USB, true, true, 0, 0);
     CHECK(!locked_asks && trips == 1 && seen_pct() > 90, "asked %d, trips %d, seen %d %%", locked_asks, trips, seen_pct());
+    drive("the car silent for longer than it is asked", S(COMMUTE, { 1, PLUG }, { 90, ASLEEP }, COMMUTE, { 3600, OFF | L }), USB, true, true, 0, 0);
+    CHECK(!locked_asks && trips == 2 && seen_pct() > 90, "asked %d, trips %d, seen %d %%", locked_asks, trips, seen_pct());
+    drive("sniffer before the drive", S({ 200, ON }, { 600, DRIVE }, { 12, OFF }, { 3600, OFF | L }), USB, true, true, 60, 's');
+    CHECK(!locked_asks && trips == 1 && seen_pct() > 90, "asked %d, trips %d, seen %d %%", locked_asks, trips, seen_pct());
+    sniff_s = 700;                                           /* driven off and parked again before it ends; a drive after that */
+    drive("sniffer while parked, over a short drive", S(COMMUTE, { 100, OFF }, { 20, ON }, { 60, DRIVE }, { 12, OFF }, { 1200, OFF | L }, COMMUTE, { 3600, OFF | L }), USB, true, true, 1080, 's');
+    CHECK(!locked_asks && trips == 2, "asked %d, trips %d", locked_asks, trips);
+    sniff_s = 60;
     drive("sixteen minutes in a jam", S({ 20, ON }, { 300, DRIVE }, { 1000, LIGHT }, { 300, DRIVE }, { 12, OFF }, { 3600, OFF | L }), USB, false, true, 0, 0);
     CHECK(!locked_asks && seen_pct() > 95, "asked %d, seen %d %%", locked_asks, seen_pct());
     printf("%d checks, %d failed\n", checks, fails);

@@ -216,7 +216,8 @@ in ESP-IDF 5.5.6 (as used by github.com/pit711/V2X2MAP); an IDF update may chang
   is inserted later, its `CONFIG.TXT` applies again.
 - Without 12 V pairing is always open.
 - **A power-on means "the car was opened"**: the logger then asks for up to 2 min (1 min with Car2X) whether the car
-  is switched on, and after that not again. An OBD plug put in later needs a restart of the logger.
+  is switched on, and after that not again; with Car2X it still notices when the car is driven off. After a restart
+  by the app or a crash it asks only twice.
 
 ## Flow
 
@@ -230,13 +231,16 @@ in ESP-IDF 5.5.6 (as used by github.com/pit711/V2X2MAP); an IDF update may chang
   before; otherwise the unit is asked one value at a time for the next 12 rounds, and nothing is missing.
 - **A locked car is never asked**, a request can set off its alarm. Every round tells whether the car is on: its
   mode is "driving", and it drives, is in gear or its consumers draw at least 0.4 kW (`use_feed` in `session.c`).
-  Two rounds a second apart that say otherwise end the asking; so do 5 min (`quiet_after_s`) in P and charging.
+  Two rounds a second apart that say otherwise end the asking; so do 5 min (`quiet_after_s`) in P, charging, and
+  standing for 30 s without an answer from the unit that knows gear and consumers. The sniffer ends it too, as the car
+  may be locked by the time it stops.
   From then on nothing goes onto the bus, whatever the app wants. It starts again only by something that needs no
   request: the voltage at pin 16 going away and coming back, a power-on, or, with Car2X on, the car's own messages
   from more than 120 m away at 15 km/h or more. A restart by the app does not start it. A trip stays open for
-  `trip_gap_s`, so a short stop does not cut it in two.
-  Limits: when charging starts at a locked car, the voltage rises just like when it is switched on, and up to two rounds
-  are asked before the mode tells them apart. On USB, a car that is opened but not switched on and locked again
+  `trip_gap_s`, so a short stop does not cut it in two. **Without Car2X the rest of a drive is missing** after a stop
+  during which the car was switched off but the voltage (or the USB supply) stayed.
+  Limits: when a locked car starts charging or tops up its 12 V battery, the voltage rises just like when it is switched
+  on, and two rounds are asked before the mode tells them apart. On USB, a car that is opened but not switched on and locked again
   while its socket still has power is asked for the rest of the 1-2 min.
 - **Upload:** a separate task looks for a known network every `upload_every_s` and uploads closed
   files. Before falling asleep (arriving home) it goes on for as long as the server takes data, at most 10 min;
@@ -345,8 +349,8 @@ Since 1.3.1 a charging car is not asked any more (it is usually locked), so no n
 **Not checked – watch out with the carrier board**
 
 1. **11-bit ECUs** (climate, `AKKU11`, charger): marked as unconfirmed in jolt.
-2. **Wake and sleep behaviour.** `v_awake` is an assumption, and so is that a locked car that starts charging puts up
-   with two rounds of requests. Watch the alarm and the 12 V battery during the first days.
+2. **Wake and sleep behaviour.** `v_awake` is an assumption, and so is that a locked car puts up with two rounds of
+   requests when it starts charging or tops up its 12 V battery. Watch the alarm and the 12 V battery during the first days.
 3. **SD upload path** (files, pointer, rotation) and rewriting `CONFIG.TXT` on the card only run
    on the device and are untested.
 4. **Stricter parsing.** A value out of range (e.g. `interval_s=0`) used to be clamped to the limit;
