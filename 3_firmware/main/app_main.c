@@ -165,9 +165,7 @@ static void handle_sample(sess_t *sess, const sample_t *x)
     sessions_feed(sess, x);
     ble_session(sess->trip.active ? sess->trip.start_ms : -1, sess->charge.active ? sess->charge.start_ms : -1);
     keep_open(sess, rtc.epoch, false);
-    static int64_t fix_ms;
-    if (x->has_gps) { car.lat = x->lat; car.lon = x->lon; fix_ms = x->dev_ms; }
-    else if (x->has_speed && x->speed >= 1 && x->dev_ms - fix_ms > 30000) car.lat = car.lon = NAN;   /* driven on without one */
+    if (x->has_gps) { car.lat = x->lat; car.lon = x->lon; }
 }
 
 typedef struct { int64_t still_since, last_window; bool open; } car2x_t;
@@ -220,7 +218,7 @@ static void parked(sess_t *sess, bool usb)
     if (!v2x_on(&cfg)) net_flush(0);             /* from then on the network task looks for a WLAN by itself */
     while (!v2x_driven_off()) {
         restart_if_asked(sess);
-        if (ble_sniff_wanted()) sniff_ble(cfg.v_awake);
+        if (ble_sniff_wanted()) { sniff_ble(cfg.v_awake); v2x_park(car.lat, car.lon); }    /* driven off meanwhile, it may be locked again */
         double v = vbat_read();
         if (!usb && voltage_gone()) go_to_sleep(sess);
         if (usb && v > VBAT_NO_SUPPLY) { car.parked = false; close_sessions(sess, rtc.epoch); storage_rotate(); esp_restart(); }
@@ -257,7 +255,6 @@ static bool active(bool usb)
         if (!usb && !rolling && voltage_gone()) { ESP_LOGI(TAG, "%.2f V - the car is off", vbat_read()); go_to_sleep(&sess); }
         if (ble_sniff_wanted()) {
             /* two testers asking at once confuse the control units: the logger steps back while the other one works */
-            if (rolling) car.lat = car.lon = NAN;    /* where it parks after that is not known */
             if (cfg.car2x && !heard) v2x_radio_start();
             off = heard = true;
             continue;

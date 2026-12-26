@@ -80,7 +80,7 @@ static void v2x_task(void *arg)
             double la = car_lat, lo = car_lon, kmh = car_kmh;
             portEXIT_CRITICAL(&mux);
             own = v2x_ego_feed(&ego, &m, r->dev_ms, la, lo, kmh);
-            if (parked && v2x_drove_off(&park, &m, r->rssi, r->dev_ms)) driven_off = true;
+            if (parked && v2x_drove_off(&park, &m, r->rssi)) driven_off = true;
             /* which sender is the own car, for the app's map; again every 10 s for an app that connects later */
             static uint8_t told[6]; static int64_t told_at = -10000;
             if (own && (memcmp(told, m.mac, 6) || r->dev_ms - told_at >= 10000)) {

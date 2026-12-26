@@ -641,7 +641,7 @@ static void test_use(void)
 {
     enum { D = 5, R = 7, P = 8 };
     use_t u, d, w; use_init(&u, say_ms, 300, 300);
-    #define FROM(x) (u = x, u.since = u.told = say_ms)
+    #define FROM(x) (u = x, u.since = say_ms)
     CHECK(rounds(&u, 20, NAN, P, 0, 0) == USE_WAIT, "asks for a while before the car is on");
     CHECK(rounds(&u, 20, 0, P, 0.3, 1) == USE_WAIT, "low consumers while it starts");
     CHECK(rounds(&u, 100, 60, D, 0.2, 1) == USE_ASK, "driving, with little for the consumers");
@@ -674,7 +674,9 @@ static void test_use(void)
     FROM(d);
     CHECK(rounds(&u, 2, 0, D, 0.2, 1) == USE_ASK && !u.off, "... but in the next one");
     FROM(d);
-    CHECK(rounds(&u, 6, 0, NAN, NAN, 1) == USE_ASK && rounds(&u, 9, 0, NAN, NAN, 1) == USE_STOP && asked <= 3, "standing, gear and consumers silent");
+    CHECK(rounds(&u, 9, 0, NAN, NAN, 1) == USE_STOP && asked == 2, "standing, gear and consumers silent: %d rounds", asked);
+    FROM(d);
+    CHECK(rounds(&u, 200, 0, D, NAN, 1) == USE_ASK, "a jam, only the consumers silent");
     FROM(d); rounds(&u, 3, 60, D, 1, 1);
     CHECK(rounds(&u, 50, NAN, D, 1, 1) == USE_ASK && rounds(&u, 3, 60, D, 1, 1) == USE_ASK, "no speed while driving");
     use_init(&u, say_ms, 4, 300);

@@ -7,22 +7,20 @@
 /* ================================================================ may the car be asked? */
 #define GEAR_P 8              /* gear_raw: 8 P, 7 R or N, 5 D, 12 B */
 #define AUX_OFF_KW 0.4        /* in P with the car on the high-voltage consumers take 1 kW and more, switched off 0.1 to 0.3 */
-#define LOST_MS 30000         /* without an answer in gear, or standing without one from the unit that knows gear and consumers */
+#define LOST_MS 30000         /* without an answer, driving or in gear */
 
 void use_init(use_t *u, int64_t now, int wait_s, int quiet_s)
 {
-    *u = (use_t){ .wait_ms = wait_s * 1000, .quiet_ms = quiet_s * 1000, .since = now, .told = now };
+    *u = (use_t){ .wait_ms = wait_s * 1000, .quiet_ms = quiet_s * 1000, .since = now };
 }
 
 use_act_t use_feed(use_t *u, const sample_t *x)
 {
     if (x->has_speed) u->moving = x->speed >= 1;
     else if (x->has_gear && x->gear == GEAR_P) u->moving = false;
-    if (x->has_gear || x->has_aux) u->told = x->dev_ms;
-    bool told = x->dev_ms - u->told <= LOST_MS;
-    /* The gear comes only every other round: with the consumers gone, the last one is out of date. The unit was silent
-     * for minutes on some days: standing, that counts as off. */
-    bool gone = x->has_aux ? x->aux_kw < AUX_OFF_KW : !told;
+    /* The gear comes only every other round: with the consumers gone, the last one is out of date. The unit that knows
+     * both was silent for minutes on some days, while others answered: standing, that counts as off. */
+    bool gone = x->has_aux ? x->aux_kw < AUX_OFF_KW : x->has_soc;
     if (x->has_gear) u->in_gear = x->gear != GEAR_P;
     else if (gone) u->in_gear = false;
     /* The consumers go within a round when the car is switched off, the speed only three minutes later: long after

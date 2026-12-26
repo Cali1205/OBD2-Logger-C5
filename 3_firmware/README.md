@@ -185,7 +185,7 @@ idf.py -B build-v2x -D SDKCONFIG=build-v2x/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkc
 
 The receive functions (`phy_11p_set`, `phy_change_channel`) are undocumented parts of the PHY library
 in ESP-IDF 5.5.6 (as used by github.com/pit711/V2X2MAP); an IDF update may change them. Decoder tests:
-`gcc -std=c11 -Icomponents/core/include -Itest/host test/host/test_v2x.c components/core/[a-z]*.c -lm`.
+`gcc -std=gnu11 -Icomponents/core/include -Itest/host test/host/test_v2x.c components/core/[a-z]*.c -lm`.
 
 ## Setting up
 
@@ -232,11 +232,11 @@ in ESP-IDF 5.5.6 (as used by github.com/pit711/V2X2MAP); an IDF update may chang
 - **A locked car is never asked**, a request can set off its alarm. Every round tells whether the car is on: its
   mode is "driving", and it drives, is in gear or its consumers draw at least 0.4 kW (`use_feed` in `session.c`).
   Two rounds a second apart that say otherwise end the asking; so do 5 min (`quiet_after_s`) in P, charging, and
-  standing for 30 s without an answer from the unit that knows gear and consumers. The sniffer ends it too, as the car
+  standing without an answer from the unit that knows gear and consumers. The sniffer ends it too, as the car
   may be locked by the time it stops.
   From then on nothing goes onto the bus, whatever the app wants. It starts again only by something that needs no
   request: the voltage at pin 16 going away and coming back, a power-on, or, with Car2X on, the car's own messages
-  from more than 120 m away at 15 km/h or more. A restart by the app does not start it. A trip stays open for
+  from more than 200 m away: a sender that was heard at the parking place and is still as loud there. A restart by the app does not start it. A trip stays open for
   `trip_gap_s`, so a short stop does not cut it in two. **Without Car2X the rest of a drive is missing** after a stop
   during which the car was switched off but the voltage (or the USB supply) stayed.
   Limits: when a locked car starts charging or tops up its 12 V battery, the voltage rises just like when it is switched

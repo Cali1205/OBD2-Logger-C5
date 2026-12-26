@@ -159,13 +159,14 @@ bool v2x_ego_feed(v2x_ego_t *e, const v2x_msg_t *m, int64_t now, double car_lat,
 
 /* Three recorded days: the own car is at -57 dBm, 97 % above -68; others beyond 80 m never came above -70. */
 #define OWN_DBM (-68)
-#define AWAY_M 120
-#define AWAY_KMH 15
-bool v2x_drove_off(v2x_park_t *p, const v2x_msg_t *m, int rssi, int64_t now)
+#define THERE_M 120
+#define AWAY_M 200
+bool v2x_drove_off(v2x_park_t *p, const v2x_msg_t *m, int rssi)
 {
-    if (!m->has_pos || rssi < OWN_DBM || m->speed_kmh < AWAY_KMH || !(dist_m(p->lat, p->lon, m->lat, m->lon) > AWAY_M)) return false;
-    if (memcmp(p->mac, m->mac, 6) || now - p->t0_ms > 20000) { memcpy(p->mac, m->mac, 6); p->t0_ms = now; p->n = 0; }
-    return ++p->n >= 5;
+    if (!m->has_pos || rssi < OWN_DBM) return false;
+    double d = dist_m(p->lat, p->lon, m->lat, m->lon);
+    if (d <= THERE_M) { memcpy(p->mac, m->mac, 6); p->n = 0; }
+    return d > AWAY_M && !memcmp(p->mac, m->mac, 6) && ++p->n >= 5;
 }
 
 size_t v2x_line(const v2x_msg_t *m, int64_t dev_ms, char *out, size_t cap)
