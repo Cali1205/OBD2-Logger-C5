@@ -372,8 +372,18 @@ check(TripStats([]).consumption == nil, "no consumption without distance")
 let rows = TripStats.csv(kept2).components(separatedBy: "\r\n")
 check(rows.count == 6 && rows[0].hasPrefix("start,kind,duration_s,soc_start,") && rows[5] == "", "csv rows")
 check(rows[1].hasPrefix("2026-01-01T00:00:00Z,trip,600,,,,,10,2,0.5,") && rows[4].hasPrefix(",charge,60,"), "csv cells: \(rows[1])")
-check(rows.dropLast().allSatisfy { $0.split(separator: ",", omittingEmptySubsequences: false).count == 22 }, "csv columns line up")
+check(rows.dropLast().allSatisfy { $0.split(separator: ",", omittingEmptySubsequences: false).count == 25 }, "csv columns line up")
 check(TripStats.csvField("a,\"b\"") == "\"a,\"\"b\"\"\"" && TripStats.csvField("plain") == "plain", "csv escaping")
+
+// hills: 300 m up, 200 m down with 2600 kg
+func hills(_ fields: String, mass: Double = 2600) -> Hills? {
+    Summary(line: "trip 1 duration_s=600i,\(fields)", now: t0).flatMap { Hills($0.reading, massKg: mass) }
+}
+let hill = hills("distance_km=10,energy_kwh=2.5,climb_m=300,descent_m=200,recup_eff_pct=90")
+check(hill.map { abs($0.energyKwh - 1.0101) < 0.001 && abs($0.flatPer100km! - 14.899) < 0.01 } == true, "hills: \(String(describing: hill))")
+check(hills("distance_km=10,climb_m=0,descent_m=300").map { $0.energyKwh < -1.9 && $0.flatPer100km == nil } == true, "only downhill, efficiency and energy unknown")
+check(hills("distance_km=0.4,energy_kwh=0.1,climb_m=5,descent_m=5")?.flatPer100km == nil && hills("distance_km=10") == nil
+      && hills("climb_m=5,descent_m=5", mass: 0) == nil, "hills: too short, no height, no weight")
 
 // time to a charge level
 func minutes(_ target: Double, soc: Double? = 50, kw: Double? = 11, content: Double? = 38.5, battery: Double? = 60) -> Double? {

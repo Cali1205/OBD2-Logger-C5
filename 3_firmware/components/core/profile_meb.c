@@ -65,14 +65,14 @@ static const pf_val_t v15[] = {
     { "compressor_at", 0, 1, false, false, true, false, false, 1u, 0, 1, 1, 0, 0, 0, PF_LINEAR, 0 },
 };
 static const pf_val_t v16[] = {
-    { "batt_temp_max_c", 0, 2, false, false, false, true, true, 0u, 0, 64, 1, 0, -40, 90, PF_LINEAR, 1 },
+    { "batt_temp_max_c", 0, 2, true, false, false, true, true, 0u, 0, 64, 1, 0, -40, 90, PF_LINEAR, 1 },
 };
 static const pf_val_t v17[] = {
-    { "batt_temp_min_c", 0, 2, false, false, false, true, true, 0u, 0, 64, 1, 0, -40, 90, PF_LINEAR, 1 },
+    { "batt_temp_min_c", 0, 2, true, false, false, true, true, 0u, 0, 64, 1, 0, -40, 90, PF_LINEAR, 1 },
 };
 static const pf_val_t v18[] = {
-    { "coolant_in_c", 2, 2, false, false, false, true, true, 0u, 0, 64, 1, 0, -40, 90, PF_LINEAR, 1 },
-    { "coolant_out_c", 0, 2, false, false, false, true, true, 0u, 0, 64, 1, 0, -40, 90, PF_LINEAR, 1 },
+    { "coolant_in_c", 2, 2, true, false, false, true, true, 0u, 0, 64, 1, 0, -40, 90, PF_LINEAR, 1 },
+    { "coolant_out_c", 0, 2, true, false, false, true, true, 0u, 0, 64, 1, 0, -40, 90, PF_LINEAR, 1 },
 };
 static const pf_val_t v19[] = {
     { "circ_pump_pct", 0, 1, false, false, false, true, true, 0u, 0, 1, 1, 0, 0, 100, PF_LINEAR, 0 },

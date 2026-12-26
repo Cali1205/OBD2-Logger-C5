@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct FirmwareView: View {
     @Environment(LoggerLink.self) private var link
     @Binding var release: GitHubFirmware.Release?
+    @AppStorage(GitHubFirmware.betaKey) private var beta = false
     @State private var working: String?      // what is being fetched from GitHub
     @State private var problem: String?
     @State private var pickFile = false
@@ -37,7 +38,7 @@ struct FirmwareView: View {
         }
         .navigationTitle("Firmware")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await check() }
+        .task(id: beta) { await check() }
         .fileImporter(isPresented: $pickFile, allowedContentTypes: [UTType(filenameExtension: "bin") ?? .data, .data]) { load($0) }
         .alert("Install update?", isPresented: Binding(get: { offer != nil }, set: { if !$0 { offer = nil } }), presenting: offer) { o in
             Button("Install") { Task { await install(o) } }
@@ -77,10 +78,10 @@ struct FirmwareView: View {
     }
 
     private var github: some View {
-        Section("Newest on GitHub") {
+        Section {
             if let working { HStack { ProgressView(); Text(working) } }
             if let release {
-                LabeledContent("Version", value: release.version)
+                LabeledContent(release.test ? "Test version" : "Version", value: release.version)
                 if let d = release.published { LabeledContent("Published", value: d.formatted(date: .abbreviated, time: .omitted)) }
                 let relation = FirmwareImage.relation(installed: link.session.firmware, offered: release.version)
                 if relation == .same {
@@ -96,6 +97,11 @@ struct FirmwareView: View {
             if let problem { Text(problem).font(.footnote).foregroundStyle(.red) }
             Button { Task { await check() } } label: { Label("Check again", systemImage: "arrow.triangle.2.circlepath") }
                 .disabled(working != nil)
+            Toggle("Offer test versions", isOn: $beta)
+        } header: {
+            Text("Newest on GitHub")
+        } footer: {
+            Text("Test versions come earlier and are less tried. Turn this off to go back: the last regular version is offered again.")
         }
     }
 

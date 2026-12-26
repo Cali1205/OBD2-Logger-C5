@@ -60,6 +60,11 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(r?.version, "1.2.0+def5678")
         XCTAssertEqual(r?.asset.absoluteString, "https://github.com/d/2")
         XCTAssertNotNil(r?.published)
+        XCTAssertEqual(r?.test, false)
+        let beta = GitHubFirmware.parse(Data(json.replacingOccurrences(of: "11-30", with: "12-26").replacingOccurrences(of: #"{"name":"1.2.0"#, with: #"{"prerelease":true,"name":"1.3.1"#).utf8))
+        XCTAssertEqual(beta?.test, true)
+        XCTAssertEqual(GitHubFirmware.newest(r!, beta!), beta)
+        XCTAssertEqual(GitHubFirmware.newest(beta!, r!), beta)
         XCTAssertNil(GitHubFirmware.parse(Data(#"{"name":"x","assets":[]}"#.utf8)))
     }
 

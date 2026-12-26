@@ -157,6 +157,28 @@ bool v2x_ego_feed(v2x_ego_t *e, const v2x_msg_t *m, int64_t now, double car_lat,
     return true;
 }
 
+/* Three recorded days: the own car is at -57 dBm, 97 % above -68; others beyond 80 m never came above -70. So one
+ * passing by is that loud over 160 m at most. */
+#define OWN_DBM (-68)
+#define AWAY_M 250
+#define JUMP_M 100              /* between two messages: a position that was wrong until now */
+bool v2x_drove_off(v2x_park_t *p, const v2x_msg_t *m, int rssi)
+{
+    if (!m->has_pos || rssi < OWN_DBM) return false;
+    size_t i = 0;
+    while (i < 3 && memcmp(p->way[i].mac, m->mac, 6)) i++;
+    v2x_way_t w = p->way[i];
+    if (memcmp(w.mac, m->mac, 6) || dist_m(w.lat, w.lon, m->lat, m->lon) > JUMP_M) {
+        w = (v2x_way_t){ .lat0 = m->lat, .lon0 = m->lon };
+        memcpy(w.mac, m->mac, 6);
+    }
+    w.lat = m->lat; w.lon = m->lon;
+    bool off = m->speed_kmh >= 10 && dist_m(w.lat0, w.lon0, m->lat, m->lon) > AWAY_M && ++w.n >= 5;
+    memmove(p->way + 1, p->way, i * sizeof w);
+    p->way[0] = w;
+    return off;
+}
+
 size_t v2x_line(const v2x_msg_t *m, int64_t dev_ms, char *out, size_t cap)
 {
     int w = snprintf(out, cap, "V %lld ", (long long)dev_ms);

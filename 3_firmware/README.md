@@ -185,7 +185,7 @@ idf.py -B build-v2x -D SDKCONFIG=build-v2x/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkc
 
 The receive functions (`phy_11p_set`, `phy_change_channel`) are undocumented parts of the PHY library
 in ESP-IDF 5.5.6 (as used by github.com/pit711/V2X2MAP); an IDF update may change them. Decoder tests:
-`gcc -std=c11 -Icomponents/core/include -Itest/host test/host/test_v2x.c components/core/[a-z]*.c -lm`.
+`gcc -std=gnu11 -Icomponents/core/include -Itest/host test/host/test_v2x.c components/core/[a-z]*.c -lm`.
 
 ## Setting up
 
@@ -215,7 +215,9 @@ in ESP-IDF 5.5.6 (as used by github.com/pit711/V2X2MAP); an IDF update may chang
   and the live report to jolt work as with a card. The app saves the settings in the ESP's flash (NVS); if a card
   is inserted later, its `CONFIG.TXT` applies again.
 - Without 12 V pairing is always open.
-- Do not leave it plugged into the car: without the voltage measurement it keeps asking and keeps the bus awake.
+- **A power-on means "the car was opened"**: the logger then asks for up to 2 min (1 min with Car2X) whether the car
+  is switched on, and after that not again; with Car2X it still notices when the car is driven off. After a restart
+  by the app, an update or a crash two rounds decide.
 
 ## Flow
 
@@ -227,12 +229,23 @@ in ESP-IDF 5.5.6 (as used by github.com/pit711/V2X2MAP); an IDF update may chang
   Up to three values of a unit share one request (`22` with three identifiers), once each has answered on its own:
   5 requests instead of 12 in most rounds. An answer counts only if it holds exactly the values asked, each as long as
   before; otherwise the unit is asked one value at a time for the next 12 rounds, and nothing is missing.
-- **Letting the car rest:** with no driving and no charging for `quiet_after_s` (5 min) it stops polling for
-  `quiet_len_s` (3 min). If the voltage then drops, the car was only awake because of the logger → sleep.
-  If it stays up, it carries on. **Nothing is recorded during these 3 minutes.**
+- **A locked car is never asked**, a request can set off its alarm. Every round tells whether the car is on: its
+  mode is "driving", and it drives, is in gear or its consumers draw at least 0.4 kW (`use_feed` in `session.c`).
+  Two rounds a second apart that say otherwise end the asking; so do 5 min (`quiet_after_s`) in P, charging, and
+  standing without an answer from the unit that knows gear and consumers. The sniffer ends it too, as the car
+  may be locked by the time it stops.
+  From then on nothing goes onto the bus, whatever the app wants. It starts again only by something that needs no
+  request: the voltage at pin 16 going away and coming back, a power-on, or, with Car2X on, the car's own messages
+  from the road: a sender that stays as loud as only the own car is for more than 250 m (so the first 300 m or so
+  of such a drive are missing). A restart by the app does not start it. A trip stays open for
+  `trip_gap_s`, so a short stop does not cut it in two. **Without Car2X the rest of a drive is missing** after a stop
+  during which the car was switched off but the voltage (or the USB supply) stayed.
+  Limits: when a locked car starts charging or tops up its 12 V battery, the voltage rises just like when it is switched
+  on, and two rounds are asked before the mode tells them apart. On USB, a car that is opened but not switched on and locked again
+  while its socket still has power is asked for the rest of the 1-2 min.
 - **Upload:** a separate task looks for a known network every `upload_every_s` and uploads closed
-  files. Before falling asleep there is a last attempt (arriving home); parked with data left
-  every `pending_retry_s` (15 min).
+  files. Before falling asleep (arriving home) it goes on for as long as the server takes data, at most 10 min;
+  parked with data left it tries again every `pending_retry_s` (15 min).
 
 ### Time
 
@@ -286,7 +299,7 @@ All tables carry the `vehicle` tag.
 | Table | Timestamp | Fields |
 |---|---|---|
 | `signals` | time of measurement | all values from the profile under their jolt names, plus `soc_bms_pct`, `soc_pct` (displayed state of charge, `bms·51/46−6.4`), `power_kw`, `vbat_v`; every 7th round `round_ms` (how long reading took). The car's GPS as `gps_lat`/`gps_lon` (6 decimals) and `gps_alt` (m above sea level) |
-| `trips` | start of trip | `duration_s`, `soc_start`, `soc_end`, `odo_start`, `odo_end`, `distance_km`, `energy_kwh` (net, from the energy counters), `recup_kwh`, `kwh_per_100km`, `speed_max_kmh`, `outside_temp_c`, with GPS `lat_start`, `lon_start`, `lat_end`, `lon_end` |
+| `trips` | start of trip | `duration_s`, `soc_start`, `soc_end`, `odo_start`, `odo_end`, `distance_km`, `energy_kwh` (net, from the energy counters), `recup_kwh`, `kwh_per_100km`, `speed_max_kmh`, `climb_m` and `descent_m` (from `gps_alt`, steps under 3 m left out), `recup_eff_pct` (what reached the battery while braking, of the power at the motor shaft), `outside_temp_c`, with GPS `lat_start`, `lon_start`, `lat_end`, `lon_end` |
 | `charges` | start of charging | `duration_s`, `soc_start`, `soc_end`, `energy_kwh` (into the battery, from the charge counter), `power_max_kw`, `power_avg_kw`, `dc` (1 at > 12.5 kW), `outside_temp_c`, with GPS `lat`, `lon` (charging location) |
 | `uploads` | start of the upload | `batches`, `ms` (upload duration), `heap_min_kb`, `road` (1 = a WLAN window on the road). Arrives with the following upload |
 
@@ -308,6 +321,7 @@ WHERE time BETWEEN '2026-11-12T08:00:00Z' AND '2026-11-12T09:00:00Z' ORDER BY ti
 
 A trip ends after `trip_gap_s` of standstill, when charging starts or when the car falls asleep. A charging session
 starts when more than 1 A flows into the battery for two rounds while standing still, and ends after 2 min without charging current.
+Since 1.3.1 a charging car is not asked any more (it is usually locked), so no new `charges` appear.
 
 ## Test status
 
@@ -319,6 +333,8 @@ starts when more than 1 A flows into the battery for two rounds while standing s
 - Time mapping, `Date` parser, line protocol output, trip/charge detection with start, destination and charging location
   in a simulated sequence (drive → traffic light → charge → park). `make -C test/host JOLT=<path to jolt>`
   runs these, the Car2X decoder tests and the sniffer page's test.
+- When the car may be asked: the real main loop (`app_main.c`, `obd_round.c`, `trips.c`) against a simulated car with
+  alarm (`test/host/test_app.c`): parking, locking, charging, short stops, restarts, uploads, on USB and on 12 V.
 - GPS decoding like jolt's `gpsDms`: north/south/east/west, no fix (empty or 0/0), minutes ≥ 60. Altitude from a
   recorded answer of the car, geoid table at its edges, no altitude (0 or answer too short).
 - Configuration: range checks, values too long, control characters, secrets masked, and rewriting `CONFIG.TXT`
@@ -334,8 +350,8 @@ starts when more than 1 A flows into the battery for two rounds while standing s
 **Not checked – watch out with the carrier board**
 
 1. **11-bit ECUs** (climate, `AKKU11`, charger): marked as unconfirmed in jolt.
-2. **Wake and sleep behaviour.** `v_awake` and the rest times are assumptions. If the car does not fall asleep with the
-   logger plugged in: lower `quiet_after_s`, raise `quiet_len_s`. Watch the 12 V battery during the first days.
+2. **Wake and sleep behaviour.** `v_awake` is an assumption, and so is that a locked car puts up with two rounds of
+   requests when it starts charging or tops up its 12 V battery. Watch the alarm and the 12 V battery during the first days.
 3. **SD upload path** (files, pointer, rotation) and rewriting `CONFIG.TXT` on the card only run
    on the device and are untested.
 4. **Stricter parsing.** A value out of range (e.g. `interval_s=0`) used to be clamped to the limit;

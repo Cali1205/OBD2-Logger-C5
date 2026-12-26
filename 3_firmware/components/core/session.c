@@ -1,11 +1,48 @@
 #include "core.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+/* ================================================================ may the car be asked? */
+#define GEAR_P 8              /* gear_raw: 8 P, 7 R or N, 5 D, 12 B */
+#define AUX_OFF_KW 0.4        /* in P with the car on the high-voltage consumers take 1 kW and more, switched off 0.1 to 0.3 */
+#define LOST_MS 30000         /* without an answer, driving or in gear */
+
+void use_init(use_t *u, int64_t now, int wait_s, int quiet_s)
+{
+    *u = (use_t){ .wait_ms = wait_s * 1000, .quiet_ms = quiet_s * 1000, .since = now };
+}
+
+use_act_t use_feed(use_t *u, const sample_t *x)
+{
+    if (x->has_speed) u->moving = x->speed >= 1;
+    else if (x->has_gear && x->gear == GEAR_P) u->moving = false;
+    /* The gear comes only every other round: with the consumers gone, the last one is out of date. The unit that knows
+     * both was silent for minutes on some days, while others answered: standing, that counts as off. */
+    bool gone = x->has_aux ? x->aux_kw < AUX_OFF_KW : x->has_soc;
+    if (x->has_gear) u->in_gear = x->gear != GEAR_P;
+    else if (gone) u->in_gear = false;
+    /* The consumers go within a round when the car is switched off, the speed only three minutes later: long after
+     * the locking. */
+    bool other = x->has_mode && x->mode != 1;        /* charging or off */
+    if (x->has_soc && (x->has_speed || (x->has_gear && u->in_gear)) && !other && (u->moving || u->in_gear || !gone)) {
+        if (u->moving || u->in_gear || !u->seen) u->since = x->dev_ms;
+        u->seen = true; u->off = 0;
+        return x->dev_ms - u->since > u->quiet_ms ? USE_STOP : USE_ASK;
+    }
+    /* not on yet, or the answers stopped while driving or at a traffic light (bus trouble): that is no switching off */
+    int patience = other && (u->seen || x->mode > 1) ? 0 : !u->seen ? u->wait_ms : u->moving || u->in_gear ? LOST_MS : 0;
+    if (patience) return x->dev_ms - u->since > patience ? USE_STOP : USE_WAIT;
+    return u->off++ ? USE_STOP : USE_AGAIN;
+}
+
 /* ================================================================ trips and charges */
 #define CHARGE_A 1.0          /* current into the battery at standstill that counts as charging */
 #define CHARGE_END_MS 120000  /* no charging current for this long ends a charge */
+#define ALT_STEP_M 3          /* the car's height comes in steps of 2 m and flickers by one: less than this is no climb */
+#define BRAKE_NM (-20)        /* rear motor torque that counts as recuperating */
+#define BRAKE_MIN 20          /* rounds of it an efficiency needs */
 
 void sess_init(sess_t *s, int trip_gap_s) { memset(s, 0, sizeof *s); s->trip_gap_ms = trip_gap_s * 1000; }
 
@@ -31,11 +68,34 @@ static void acc_add(sess_acc_t *a, const sample_t *x, bool is_active)
         if (is_active) { a->psum_kw += p; a->pn++; }
     }
     if (x->has_temp) { a->tsum += x->outside_c; a->tn++; }
+    if (is_active && x->has_alt) {                                /* standing, the car's position drifts */
+        if (!a->has_alt) a->alt = x->alt;
+        a->has_alt = true;
+        double d = x->alt - a->alt;
+        if (fabs(d) >= ALT_STEP_M) { if (d > 0) a->up_m += d; else a->down_m -= d; a->alt = x->alt; }
+    }
+    /* Recuperation: what reaches the battery and the consumers, of what the motor takes from the wheels. The
+     * motor's speed comes only every few rounds, but it is the road speed times the gear ratio. */
+    if (!x->has_speed || x->speed < 10) return;
+    if (x->has_rpm) { a->rpm_sum += fabs(x->rpm); a->rpm_kmh += x->speed; }
+    if (x->has_torque && x->torque_nm < BRAKE_NM && x->has_current && x->has_voltage && x->has_aux) {
+        a->brake_kw += x->current_a * x->voltage_v / 1000.0 + x->aux_kw;
+        a->brake_nmkmh -= x->torque_nm * x->speed;
+        a->brake_n++;
+    }
+}
+
+/* in percent, -1: unknown. Above 100 there is a second motor whose torque is not read. */
+static double recup_eff(const sess_acc_t *a)
+{
+    if (a->brake_n < BRAKE_MIN || a->rpm_kmh <= 0 || a->rpm_sum <= 0) return -1;
+    double e = 100.0 * a->brake_kw / (a->brake_nmkmh * a->rpm_sum / a->rpm_kmh * 2 * M_PI / 60000.0);
+    return e > 0 && e <= 100 ? e : -1;
 }
 
 static size_t acc_line(const sess_acc_t *a, char kind, char *out, size_t cap)
 {
-    char f[520]; size_t n = 0;
+    char f[560]; size_t n = 0;
     int64_t end = a->last_active_ms;
     n = lp_field_int(f, sizeof f, n, "duration_s", (end - a->start_ms) / 1000);
     if (a->has_soc) { n = lp_field(f, sizeof f, n, "soc_start", a->soc0); n = lp_field(f, sizeof f, n, "soc_end", a->soc1); }
@@ -50,6 +110,9 @@ static size_t acc_line(const sess_acc_t *a, char kind, char *out, size_t cap)
             if (km >= 1) n = lp_field(f, sizeof f, n, "kwh_per_100km", used / km * 100.0);
         }
         n = lp_field(f, sizeof f, n, "speed_max_kmh", a->vmax);
+        if (a->has_alt) { n = lp_field(f, sizeof f, n, "climb_m", a->up_m); n = lp_field(f, sizeof f, n, "descent_m", a->down_m); }
+        double eff = recup_eff(a);
+        if (eff > 0) n = lp_field_prec(f, sizeof f, n, "recup_eff_pct", eff, 1);
         if (a->has_gps) {
             n = lp_field_prec(f, sizeof f, n, "lat_start", a->lat0, 6); n = lp_field_prec(f, sizeof f, n, "lon_start", a->lon0, 6);
             n = lp_field_prec(f, sizeof f, n, "lat_end", a->lat1, 6); n = lp_field_prec(f, sizeof f, n, "lon_end", a->lon1, 6);
@@ -120,12 +183,6 @@ size_t sess_peek(const sess_t *s, char *out, size_t cap)
     return 0;
 }
 
-bool sess_busy(const sess_t *s, int64_t now)
-{
-    if (s->charge.active && now - s->charge.last_active_ms <= CHARGE_END_MS) return true;
-    if (s->trip.active && now - s->trip.last_active_ms <= 30000) return true;
-    return false;
-}
 
 /* ================================================================ stored line -> line protocol */
 size_t line_to_lp(const char *line, const char *vtag, const sync_pt_t *pts, size_t npts, char *out, size_t cap)
