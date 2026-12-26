@@ -44,12 +44,12 @@ struct DeviceView: View {
                 }
                 waiting(s)
                 if let lost = s.lost, lost > 0 {
-                    warning("Stored lines lost since the logger started: \(lost)", next: "The storage was full. Let the logger upload more often, for example over this iPhone's hotspot.")
+                    warning("Stored lines lost since the logger started: \(lost)", next: "The storage was full. Let the logger upload more often, for example through this iPhone or its hotspot.")
                 }
                 if let e = s.upload_err, !e.isEmpty {
                     warning("Last upload failed: \(e)", next: e.hasPrefix("HTTP 401") || e.hasPrefix("HTTP 403")
-                            ? "The server refuses the token. Enter it again under Settings › Upload."
-                            : "Check WiFi and upload server under Settings, then tap Upload now.")
+                            ? "The server refuses the token. Enter it again under Settings › Upload, or under Phone upload below."
+                            : "Check Phone upload below, or WiFi and the upload server under Settings, then tap Upload now.")
                 }
                 if s.pairing { Label("Pairing is open for new iPhones", systemImage: "lock.open") }
                 Button { link.uploadNow() } label: { Label("Upload now", systemImage: "icloud.and.arrow.up") }
@@ -58,7 +58,7 @@ struct DeviceView: View {
                 if live { Text("State") }
                 else { HStack(spacing: 4) { Text("Last known state:"); AgeText(link.session.statusAt) } }
             } footer: {
-                Text("Uploading needs a known WiFi in range, for example this iPhone's hotspot.")
+                Text("While driving, uploads can go through this iPhone (see Phone upload below). Otherwise the logger uses a known WiFi, for example this iPhone's hotspot.")
             }
         } else {
             Section("State") {
@@ -74,7 +74,7 @@ struct DeviceView: View {
                 ProgressView(value: Double(min(pct, 100)), total: 100).accessibilityHidden(true)
             }
         } else {
-            LabeledContent("Waiting data", value: s.pending ? "waiting for WiFi" : "all uploaded")
+            LabeledContent("Waiting data", value: s.pending ? (link.phoneUpload.enabled ? "waiting for upload" : "waiting for WiFi") : "all uploaded")
         }
         if s.card == false {
             Text(s.store == "flash" ? "No SD card: data waits in the logger itself, about 5 hours of driving."
@@ -99,6 +99,7 @@ struct DeviceView: View {
     private var pages: some View {
         Section {
             NavigationLink { ConfigView() } label: { Label("Settings", systemImage: "slider.horizontal.3") }
+            NavigationLink { PhoneUploadView() } label: { row("Phone upload", "iphone", link.phoneUpload.enabled ? "On" : nil) }
             NavigationLink { FaultCodesView() } label: { Label("Fault codes", systemImage: "wrench.and.screwdriver") }
             NavigationLink { FirmwareView(release: $release) } label: { row("Firmware", "arrow.down.circle", updateNote) }
             NavigationLink { SnifferView() } label: { row("CAN sniffer", "waveform.path.ecg", link.sniffer.running ? "Listening" : nil) }

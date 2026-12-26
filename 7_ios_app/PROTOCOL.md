@@ -38,6 +38,8 @@ to the end of the line. One write to RX may contain several commands, separated 
 | `save` | `ok save restart to apply`, `ok save nothing changed` or `err save …` |
 | `upload` | `ok upload started`, after the attempt `status …` |
 | `time <unix_ms>` | `ok time` or `err time`: the phone's clock, sent after `hello`; times the rounds of a drive without WiFi |
+| `relay <servers>` | `ok relay`: the app takes data to these servers, `influx` and `jolt` separated by a blank; none = not any more. Sent after `hello`, forgotten with the connection. See *Upload through the phone* |
+| `up <id> <status> <answer>` | none: how the server answered a request the logger handed over |
 | `wifi scan` | `wifi <rssi> <channel> <security> <ssid>` per network the logger sees (both bands), then `wifi-end <count>` |
 | `dtc` | `ok dtc start`, then the fault codes (below), or `err dtc car not reachable` / `err dtc busy` |
 | `reboot` | `ok reboot`, then the logger disconnects |
@@ -129,6 +131,32 @@ sniff off car asleep
 - `status.reset`: why the logger last started: `power-on`, `sleep`, `restart`, `crash`, `brownout`, `watchdog`.
 - `meta <key> <str|int|real> <min> <max> <secret 0|1>`: for `str`, `max` is the maximum length and `min 1`
   means "must not be empty".
+
+## Upload through the phone
+
+While the logger reads the car (states `active` and `usb`) and the app has sent `relay`, the logger hands its requests to
+the app instead of looking for a WiFi. In every other state, and when the phone fails, it uses WiFi as before.
+
+```
+up 17 influx https://influx.example.org/api/v3/write_lp?db=car&precision=millisecond&no_sync=true
++signals,vehicle=idbuzz soc_raw=180,voltage_v=398.5 1766740000000
++cam,vehicle=idbuzz speed=13.9 1766740000400
+up-end 17 109
+```
+
+- `up <id> <influx|jolt> <url>` begins a request, each `+` line is one line of the body, `up-end <id> <bytes>` ends it. Other
+  lines (`live`, `status`, …) may come in between. The body is the text after every `+`, each with a `\n`; `<bytes>` is its
+  length. If it differs, something got lost on the way: the app sends nothing to the server and answers `up 17 -2 incomplete`.
+- The app sends the body with POST and answers `up <id> <status> <answer>`: the HTTP status and the first 90 bytes of the
+  server's answer without line breaks (from the words `partial write` on, if they are in it), or `-1 <why>` if
+  there was none. The logger waits 20 s and takes a batch as uploaded only by the rule it uses itself; everything else
+  stays and goes out later. An answer with another id is ignored.
+- A redirect is not followed, its status goes back as it is: the data would be lost on the way.
+- One request at a time. A new `up` replaces an unfinished one.
+- **The logger never sends a token**, the user enters them in the app: `influx` goes out with `Authorization: Bearer <token>`;
+  in the body of `jolt`, which is JSON, the app fills in the empty `"token":""`. A token belongs to the server it was
+  entered for: for another scheme, host or port the app sends nothing and answers `up 17 -2 other server`.
+- After a 401 from jolt the app leaves `jolt` out of `relay` until a new token is entered: jolt throttles repeated attempts.
 
 ## Firmware update
 

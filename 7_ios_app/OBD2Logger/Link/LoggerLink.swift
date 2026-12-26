@@ -42,6 +42,7 @@ final class LoggerLink: NSObject {
     let sniffer: Sniffer
     let car2x = Car2X()
     let dataLog = DataLog()
+    let phoneUpload = PhoneUploader()
 
     @ObservationIgnored private var central: CBCentralManager!
     @ObservationIgnored private var peripheral: CBPeripheral?
@@ -53,6 +54,8 @@ final class LoggerLink: NSObject {
     @ObservationIgnored private var autoConnect = true     // off after "Disconnect" and after a pairing problem
     @ObservationIgnored private var wantsScan = false      // the connect screen is up, whether Bluetooth is or not
 
+    @ObservationIgnored private var restored = false       // iOS started the app again for the logger, see willRestoreState
+
     @ObservationIgnored private var awake = false
 
     private static let pairingHelp = "Pairing failed. Forget the logger in iOS Settings › Bluetooth, unplug it and plug it in again, then connect and enter the PIN within 5 minutes."
@@ -62,7 +65,9 @@ final class LoggerLink: NSObject {
         self.sniffer = sniffer
         session = LoggerSession(sniffer: sniffer)
         super.init()
-        central = CBCentralManager(delegate: self, queue: nil)
+        phoneUpload.onReply = { [weak self] line in self?.sendQuiet(line) }
+        phoneUpload.onRelayChanged = { [weak self] in self.map { $0.send($0.phoneUpload.relayCommand()) } }
+        central = CBCentralManager(delegate: self, queue: nil, options: [CBCentralManagerOptionRestoreIdentifierKey: "de.obd2logger.app.central"])
     }
 
     // MARK: actions
@@ -110,9 +115,15 @@ final class LoggerLink: NSObject {
     }
 
     func send(_ command: String) {
-        guard let p = peripheral, let rx, phase == .ready else { return }
-        p.writeValue(Data((command + "\n").utf8), for: rx, type: .withResponse)
+        guard sendQuiet(command) else { return }
         session.note("→ " + (command.hasPrefix("set ") ? String(command.prefix { $0 != "=" }) + "=…" : command))   // values may be secrets
+    }
+
+    @discardableResult
+    private func sendQuiet(_ command: String) -> Bool {
+        guard let p = peripheral, let rx, phase == .ready else { return false }
+        p.writeValue(Data((command + "\n").utf8), for: rx, type: .withResponse)
+        return true
     }
 
     func refreshStatus() { send("status") }
@@ -176,15 +187,18 @@ final class LoggerLink: NSObject {
     private func attach(_ p: CBPeripheral) {
         peripheral = p
         p.delegate = self
-        phase = .connecting
         assembler.reset()
-        central.connect(p, options: nil)   // a pending connect never times out: it completes when the car is in range
+        phase = .connecting
+        if restored && p.state == .connected { centralManager(central, didConnect: p) }      // iOS kept the connection for us
+        else { central.connect(p, options: nil) }   // a pending connect never times out: it completes when the car is in range
+        restored = false
     }
 
     /// The connection is gone, and with it everything that belonged to it.
     private func dropped() {
         rx = nil; tx = nil; otaChar = nil; car2xChar = nil
         assembler.reset()
+        phoneUpload.disconnected()
         car2x.resetStream()
         session.disconnected()
         keepAwake()
@@ -233,6 +247,7 @@ final class LoggerLink: NSObject {
     }
 
     private func handle(_ line: String) {
+        if UploadAssembler.handles(line) { phoneUpload.handle(line); return }   // too many for DataLog and the session log
         if line.hasPrefix("v2x own ") { car2x.own(String(line.dropFirst(8))); return }   // every 10 s while driving
         if !line.hasPrefix("c ") { dataLog.record(line) }     // sniffed frames have their own file
         for effect in session.apply(line) {
@@ -241,6 +256,7 @@ final class LoggerLink: NSObject {
             case .pumpOta: pumpOta()
             }
         }
+        if line.hasPrefix("hello "), phoneUpload.relayCommand() != "relay" { send(phoneUpload.relayCommand()) }
         keepAwake()
     }
 
@@ -269,6 +285,14 @@ extension LoggerLink: CBCentralManagerDelegate {
         }
     }
 
+    func centralManager(_ c: CBCentralManager, willRestoreState dict: [String: Any]) {
+        guard let list = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral],
+              let p = list.first(where: { $0.identifier == knownDevice }) ?? list.first else { return }
+        peripheral = p
+        p.delegate = self
+        restored = true
+    }
+
     func centralManager(_ c: CBCentralManager, didDiscover p: CBPeripheral, advertisementData ad: [String: Any], rssi: NSNumber) {
         let name = (ad[CBAdvertisementDataLocalNameKey] as? String) ?? p.name ?? "OBD2-Logger"
         if let i = found.firstIndex(where: { $0.id == p.identifier }) {
@@ -280,6 +304,7 @@ extension LoggerLink: CBCentralManagerDelegate {
 
     func centralManager(_ c: CBCentralManager, didConnect p: CBPeripheral) {
         guard isCurrent(p) else { c.cancelPeripheralConnection(p); return }
+        guard phase == .connecting else { return }      // restored: attach went on already, and then iOS reports it too
         phase = .pairing
         p.discoverServices([LoggerUUID.service, LoggerUUID.car2xService])
     }
@@ -337,8 +362,19 @@ extension LoggerLink: CBPeripheralDelegate {
             }
         }
         guard let tx else { fail("Logger firmware is too old", error); return }
+        if tx.isNotifying {
+            becomeReady(p)      // restored link is already paired and notifying
+            return
+        }
         // The read is protected: on first contact iOS pairs here and asks for the PIN.
         p.readValue(for: tx)
+    }
+
+    private func becomeReady(_ p: CBPeripheral) {
+        phase = .ready
+        knownDevice = p.identifier
+        if let car2xChar { p.setNotifyValue(true, for: car2xChar) }   // paired now: the logger sends frames only then
+        send("hello")
     }
 
     func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
@@ -357,10 +393,7 @@ extension LoggerLink: CBPeripheralDelegate {
         guard isCurrent(p), ch.uuid == LoggerUUID.tx else { return }
         if let error { fail("Subscribing failed", error); return }
         if ch.isNotifying {
-            phase = .ready
-            knownDevice = p.identifier
-            if let car2xChar { p.setNotifyValue(true, for: car2xChar) }   // paired now: the logger sends frames only then
-            send("hello")
+            becomeReady(p)
         }
     }
 

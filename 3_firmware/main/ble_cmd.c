@@ -43,6 +43,7 @@ static void send_config(void)
 static void cmd_hello(char *arg)
 {
     (void)arg;
+    ble_link.relay = 0;                    /* a "relay" of the last connection may have waited in the queue */
     ble_say("hello %s %s", esp_app_get_description()->version, ble_link.active->ble_name);
     ble_send_status();
     ble_send_last_round();
@@ -101,6 +102,14 @@ static void cmd_upload(char *arg)
     ble_send_status();
 }
 
+static void cmd_relay(char *arg)
+{
+    ble_link.relay = (strstr(arg, "influx") ? RELAY_INFLUX : 0) | (strstr(arg, "jolt") ? RELAY_JOLT : 0);
+    ble_say("ok relay");
+}
+
+static void cmd_up(char *arg) { ble_up_answer(arg); }
+
 static void cmd_ota_begin(char *arg)
 {
     unsigned long size = 0; char sha[80] = "";
@@ -144,9 +153,7 @@ static void cmd_dtc(char *arg)
 {
     (void)arg;
     if (sniff_wanted || ota_running() || reboot_at_us) { ble_say("err dtc busy"); return; }
-    char state[16];
-    ble_state_name(state, sizeof state);
-    if (strcmp(state, "active") && strcmp(state, "usb")) { ble_say("err dtc car not reachable"); return; }
+    if (!ble_car_read()) { ble_say("err dtc car not reachable"); return; }
     /* Set before anything that blocks: the main task (lower priority, one core) cannot leave the state in
      * between, and drops the request on every way out. */
     dtc_wanted = true;
@@ -166,6 +173,9 @@ static const struct { const char *name; bool takes_arg; void (*run)(char *arg); 
     { "wifi scan",   false, cmd_wifi_scan },
     { "time ",       true,  cmd_time },
     { "upload",      false, cmd_upload },
+    { "relay",       false, cmd_relay },       /* none: trailing blanks are gone */
+    { "relay ",      true,  cmd_relay },
+    { "up ",         true,  cmd_up },
     { "ota begin ",  true,  cmd_ota_begin },
     { "ota cancel",  false, cmd_ota_cancel },
     { "reboot",      false, cmd_reboot },
@@ -180,7 +190,8 @@ static void run_cmd(char *s)
     bool set = !strncmp(s, "set ", 4);                         /* a password or network name may end in a blank */
     while (l && (s[l - 1] == '\r' || s[l - 1] == '\n' || (s[l - 1] == ' ' && !set))) s[--l] = 0;
     if (!l) return;
-    ESP_LOGI(TAG, "cmd: %.*s", (int)strcspn(s, "="), s);       /* never the value: it may be a password */
+    if (strncmp(s, "up ", 3))                                  /* not the answers: one per batch, a server's text */
+        ESP_LOGI(TAG, "cmd: %.*s", (int)strcspn(s, "="), s);   /* never the value: it may be a password */
     for (size_t i = 0; i < sizeof commands / sizeof commands[0]; i++) {
         size_t n = strlen(commands[i].name);
         if (commands[i].takes_arg ? !strncmp(s, commands[i].name, n) : !strcmp(s, commands[i].name)) { commands[i].run(s + n); return; }

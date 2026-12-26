@@ -109,6 +109,7 @@ static int on_gap(struct ble_gap_event *ev, void *arg)
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGI(TAG, "phone gone (reason 0x%x)", ev->disconnect.reason);
         ble_link.conn = BLE_HS_CONN_HANDLE_NONE; ble_link.subscribed = false;
+        ble_link.relay = 0;
         ble_v2x_on_disconnect();
         ota_cancel();
         if (ble_link.running) advertise();

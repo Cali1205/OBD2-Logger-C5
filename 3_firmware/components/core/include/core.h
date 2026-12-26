@@ -63,6 +63,13 @@ void url_encode(char *out, size_t cap, const char *in);      /* for a query valu
 size_t influx_scan(size_t seen, const char *data, size_t n);
 bool influx_written(int status, size_t seen, const char *start);     /* start: the first bytes of the answer */
 
+/* ---------------------------------------------------------------- text.c: a request handed to the phone (PROTOCOL.md) */
+/* the body's next line from *pos (0 at first), without its '\n'; false: no more */
+bool up_next(const char *body, size_t len, size_t *pos, const char **line, size_t *n);
+size_t up_bytes(const char *body, size_t len);       /* what "up-end" says: every line with its '\n' */
+/* "<id> <status> <answer>" from the app; false: unreadable or not the answer to request id. text is cut to cap. */
+bool up_reply(const char *arg, uint32_t id, int *status, char *text, size_t cap);
+
 /* ---------------------------------------------------------------- cfg.c: configuration (key=value lines) */
 #define CFG_WIFI_MAX 4
 typedef struct {

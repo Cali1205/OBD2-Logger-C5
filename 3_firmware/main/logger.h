@@ -66,6 +66,14 @@ void net_report(const sample_t *x, bool charging);
 /* true: the WLAN lets go of the radio (Car2X has it) and makes no attempt until released */
 void net_hold(bool hold);
 
+/* ---- ble_tx.c: requests the app sends for the logger while the car is read (PROTOCOL.md, "Upload through the phone") */
+#define RELAY_INFLUX 1
+#define RELAY_JOLT 2
+int ble_relay(void);                             /* the servers the app serves right now, 0: none */
+/* One request to a server of ble_relay(), then its answer. false: no answer in 20 s, or given up because go()
+ * says so or the app no longer serves it. */
+bool ble_up(int server, const char *url, const char *body, size_t len, bool (*go)(void), int *status, char *answer, size_t cap);
+
 /* ---- ble_gatt.c, ble_tx.c, ble_cmd.c, ble_v2x.c: the app's link, text lines both ways (protocol: ../7_ios_app/PROTOCOL.md) */
 /* pair_window_s: how long a new phone may pair from now; -1 = always (bench), 0 = bonded phones only */
 void ble_start(cfg_t *c, int pair_window_s, uint32_t epoch);   /* epoch: power-on counter, see app_main.c */

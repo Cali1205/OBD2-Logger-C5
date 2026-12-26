@@ -1,6 +1,9 @@
 /* The app's protocol layer, run on any machine with Swift (also Windows/Linux):
  *   sh typecheck.sh */
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 var failures = 0, checks = 0
 func check(_ ok: Bool, _ what: String) {
@@ -510,6 +513,183 @@ check(rel("1.2.0+abc", "1.2.0+abc") == .same && rel("1.2.0+abc", "1.10.0+def") =
 // the settings page shows every group it knows of
 check(ConfigCatalog.labels.values.allSatisfy { (ConfigCatalog.mainSections + ConfigCatalog.advancedSections).contains($0.section) }
       && ConfigCatalog.advancedSections.contains(ConfigCatalog.label("new_key").section), "every setting has a page")
+
+// upload through the phone (PROTOCOL.md)
+var upAsm = UploadAssembler()
+check(UploadAssembler.handles("up 17 influx https://influx.example.org/x")
+      && UploadAssembler.handles("+signals a=1")
+      && UploadAssembler.handles("up-end 17 10")
+      && !UploadAssembler.handles("live 1 a=1")
+      && !UploadAssembler.handles("ok relay"), "upload line routing")
+check(upAsm.feed("+orphan line") == .none, "orphan + line dropped")
+
+let protoUp = [
+    "up 17 influx https://influx.example.org/api/v3/write_lp?db=car&precision=millisecond&no_sync=true",
+    "+signals,vehicle=idbuzz soc_raw=180,voltage_v=398.5 1766740000000",
+    "+cam,vehicle=idbuzz speed=13.9 1766740000400",
+]
+for l in protoUp { check(upAsm.feed(l) == .none, "assembling PROTOCOL.md example: \(l)") }
+let protoRes = upAsm.feed("up-end 17 109")
+let expectedBody = "signals,vehicle=idbuzz soc_raw=180,voltage_v=398.5 1766740000000\ncam,vehicle=idbuzz speed=13.9 1766740000400\n"
+if case .request(let req) = protoRes {
+    check(req.id == 17 && req.kind == .influx && req.body == Data(expectedBody.utf8) && req.body.count == 109, "PROTOCOL.md 109-byte body")
+    if let built = PhoneUploadProtocol.buildRequest(req, server: "https://influx.example.org:443", token: "tok_secret") {
+        check(built.httpMethod == "POST"
+              && built.value(forHTTPHeaderField: "Content-Type") == "text/plain; charset=utf-8"
+              && built.value(forHTTPHeaderField: "Authorization") == "Bearer tok_secret"
+              && built.httpBody == Data(expectedBody.utf8), "influx POST request with bearer token")
+    } else { check(false, "same server with default port matches") }
+    if let noTok = PhoneUploadProtocol.buildRequest(req, server: "https://influx.example.org", token: "") {
+        check(noTok.value(forHTTPHeaderField: "Authorization") == nil, "empty influx token omits Authorization header")
+    } else { check(false, "influx request without token") }
+    check(PhoneUploadProtocol.buildRequest(req, server: "https://other.example.org", token: "tok") == nil, "other host rejected")
+    check(PhoneUploadProtocol.buildRequest(req, server: "https://influx.example.org:8443", token: "tok") == nil, "other port rejected")
+    check(PhoneUploadProtocol.buildRequest(req, server: "http://influx.example.org", token: "tok") == nil, "other scheme rejected")
+} else { check(false, "PROTOCOL.md example assembled") }
+
+// missing line gives -2 incomplete
+_ = upAsm.feed(protoUp[0])
+_ = upAsm.feed(protoUp[1])
+let incomplete = upAsm.feed("up-end 17 109")
+check(incomplete == .error(id: 17, text: "incomplete"), "missing line gives incomplete")
+if case .error(let id, let why) = incomplete {
+    check(PhoneUploadProtocol.formatReply(id: id, status: -2, text: why) == "up 17 -2 incomplete", "incomplete reply format")
+}
+
+// unrelated lines in between do no harm (UploadAssembler ignores non-up lines)
+_ = upAsm.feed(protoUp[0])
+_ = upAsm.feed(protoUp[1])
+check(upAsm.feed("live 5321000 soc_pct=73.4") == .none, "live line in between ignored")
+_ = upAsm.feed(protoUp[2])
+if case .request(let req2) = upAsm.feed("up-end 17 109") {
+    check(req2.body == Data(expectedBody.utf8), "body intact with live line in between")
+} else { check(false, "live line broke assembly") }
+
+// new up replaces an unfinished one
+_ = upAsm.feed("up 17 influx https://influx.example.org/write")
+_ = upAsm.feed("+old line")
+_ = upAsm.feed("up 18 influx https://influx.example.org/write")
+_ = upAsm.feed("+new line")
+check(upAsm.feed("up-end 17 9") == .none, "stale up-end for replaced request ignored")
+if case .request(let req3) = upAsm.feed("up-end 18 9") {
+    check(req3.id == 18 && String(decoding: req3.body, as: UTF8.self) == "new line\n", "new up replaces unfinished one")
+} else { check(false, "replaced request did not complete") }
+
+// unfinished body size limit (64 KB)
+_ = upAsm.feed("up 19 influx https://influx.example.org/write")
+let bigChunk = "+" + String(repeating: "x", count: 40000)
+_ = upAsm.feed(bigChunk)
+_ = upAsm.feed(bigChunk)
+check(upAsm.feed("up-end 19 80002") == .error(id: 19, text: "incomplete"), "body over 64 KB rejected")
+
+// jolt token injection and escaping (only first "token":"")
+let joltBody = Data(#"{"token":"","msg":"hi","nested":{"token":""}}"#.utf8)
+let joltReq = UploadRequest(id: 21, kind: .jolt, url: URL(string: "https://jolt.example.org/api")!, body: joltBody)
+let weirdToken = "a\"b\\c\nd"
+if let built = PhoneUploadProtocol.buildRequest(joltReq, server: "https://jolt.example.org", token: weirdToken) {
+    let bodyStr = String(decoding: built.httpBody ?? Data(), as: UTF8.self)
+    check(built.value(forHTTPHeaderField: "Content-Type") == "application/json"
+          && built.value(forHTTPHeaderField: "Authorization") == nil
+          && bodyStr == #"{"token":"a\"b\\c\nd","msg":"hi","nested":{"token":""}}"#,
+          "jolt token filled and escaped once: \(bodyStr)")
+} else { check(false, "jolt request build") }
+
+// reply formatting: umlauts, line breaks, control chars, length limits, token redaction
+let longUmlauts = String(repeating: "äöüß\n", count: 25) + "\r\t\u{07}"
+let reply = PhoneUploadProtocol.formatReply(id: 17, status: 400, text: longUmlauts)
+let replyPayload = String(reply.dropFirst("up 17 400 ".utf8.count))
+check(reply.hasPrefix("up 17 400 ")
+      && !reply.contains("\n") && !reply.contains("\r") && !reply.contains("\t") && !reply.contains("\u{07}")
+      && replyPayload.utf8.count <= 90
+      && reply.utf8.count < 200
+      && String(decoding: Data(reply.utf8), as: UTF8.self) == reply, "long umlaut reply clipped cleanly: \(replyPayload.utf8.count) B")
+let secretTok = "super_secret_token_123"
+let redacted = PhoneUploadProtocol.formatReply(id: 17, status: -1, text: "bad token \(secretTok)", redact: secretTok)
+check(!redacted.contains(secretTok) && redacted.contains("***"), "token redacted from reply")
+let redactedErr = PhoneUploadProtocol.sanitizeError("echo \(secretTok)", redact: secretTok)
+check(!redactedErr.contains(secretTok), "token redacted from error")
+
+// relay command offers
+let srvBoth: [UploadKind: String] = [.influx: "https://influx.example.org", .jolt: "https://jolt.example.org"]
+let srvOne: [UploadKind: String] = [.influx: "https://influx.example.org"]
+let srvHttp: [UploadKind: String] = [.influx: "http://influx.example.org", .jolt: "https://jolt.example.org"]
+check(PhoneUploadProtocol.relayCommand(enabled: true, servers: [:], joltRejected: false) == "relay", "relay none")
+check(PhoneUploadProtocol.relayCommand(enabled: true, servers: srvOne, joltRejected: false) == "relay influx", "relay one")
+check(PhoneUploadProtocol.relayCommand(enabled: true, servers: srvBoth, joltRejected: false) == "relay influx jolt", "relay two")
+check(PhoneUploadProtocol.relayCommand(enabled: false, servers: srvBoth, joltRejected: false) == "relay", "relay switched off")
+check(PhoneUploadProtocol.relayCommand(enabled: true, servers: srvBoth, joltRejected: true) == "relay influx", "relay after jolt 401")
+check(PhoneUploadProtocol.relayCommand(enabled: true, servers: srvHttp, joltRejected: false) == "relay jolt", "relay skips http://")
+
+// the uploader itself, against a server that answers as told
+final class Server: URLProtocol {
+    static var status = 204, answer = "", asked: [URLRequest] = []
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        Self.asked.append(request)
+        let url = request.url!
+        if Self.status < 0 { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)); return }
+        let r = HTTPURLResponse(url: url, statusCode: Self.status, httpVersion: "HTTP/1.1", headerFields: nil)!
+        client?.urlProtocol(self, didReceive: r, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(Self.answer.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+let mocked = URLSessionConfiguration.ephemeral
+mocked.protocolClasses = [Server.self]
+let uploader = PhoneUploader(config: mocked)
+var said: [String] = [], offers: [String] = []
+uploader.onReply = { said.append($0) }
+uploader.onRelayChanged = { offers.append(uploader.relayCommand()) }
+func handOver(_ id: Int, _ kind: String = "influx") {
+    let l = kind == "jolt" ? #"+{"token":"","soc":70}"# : "+a b=1 1"
+    for l in ["up \(id) \(kind) https://\(kind).example.org/x?db=car", l, "up-end \(id) \(l.utf8.count)"] { uploader.handle(l) }
+}
+func ask(_ id: Int, _ status: Int, _ answer: String = "", to kind: String = "influx") -> [String] {
+    said = []; Server.asked = []; Server.status = status; Server.answer = answer
+    handOver(id, kind)
+    let end = Date() + 5
+    while said.isEmpty && Date() < end { RunLoop.main.run(until: Date() + 0.02) }
+    RunLoop.main.run(until: Date() + 0.1)
+    return said
+}
+uploader.enabled = true
+uploader.save(kind: .influx, server: "https://influx.example.org", token: " tok\n")
+uploader.save(kind: .jolt, server: "https://jolt.example.org", token: "jtok")
+check(offers.last == "relay influx jolt", "both offered: \(offers)")
+check(ask(1, 204) == ["up 1 204"] && Server.asked.first?.value(forHTTPHeaderField: "Authorization") == "Bearer tok"
+      && uploader.lastSuccess[.influx] != nil, "taken: \(said)")
+let late = #"{"data":[""# + String(repeating: "x", count: 600) + #""],"error":"partial write of line protocol occurred"}"#
+check(ask(2, 400, late).first?.hasPrefix("up 2 400 partial write of line") == true, "the words the logger looks for come through: \(said)")
+check(ask(3, 302, "moved") == ["up 3 302 moved"], "a redirect goes back as it is: \(said)")
+check(ask(4, 500, "tok is wrong") == ["up 4 500 *** is wrong"] && uploader.lastError[.influx] == "HTTP 500: *** is wrong", "no token in an answer: \(said)")
+check(ask(5, -1).first?.hasPrefix("up 5 -1 ") == true, "no connection is told: \(said)")
+said = []; Server.status = 204
+handOver(6); uploader.disconnected(); RunLoop.main.run(until: Date() + 0.5)
+check(said.isEmpty, "nothing after the connection is gone: \(said)")
+handOver(7); handOver(8); RunLoop.main.run(until: Date() + 0.5)
+check(said == ["up 8 204"], "only the newest request is answered: \(said)")
+check(ask(9, 401, to: "jolt") == ["up 9 401"] && offers.last == "relay influx" && uploader.joltRejected, "jolt's 401: \(said) \(offers)")
+check(PhoneUploader(config: mocked).relayCommand() == "relay influx", "not offered again after a restart of the app")
+uploader.save(kind: .jolt, server: "https://jolt.example.org", token: "new")
+check(offers.last == "relay influx jolt", "a new token: \(offers)")
+Keychain.refuses = true
+uploader.save(kind: .influx, server: "https://other.example.org", token: "tok2")
+Keychain.refuses = false
+check(uploader.host(of: .influx) == "influx.example.org" && uploader.lastError[.influx] != nil, "the old token never goes to a new server")
+Keychain.remove("jolt")
+check(PhoneUploader(config: mocked).relayCommand() == "relay influx", "no jolt without its token")
+uploader.enabled = false
+check(ask(10, 204) == ["up 10 -2 switched off"] && Server.asked.isEmpty && offers.last == "relay", "switched off: \(said)")
+let login = URL(string: "https://influx.example.org/login")!
+var followed: URLRequest? = URLRequest(url: login)
+uploader.urlSession(.shared, task: URLSession.shared.dataTask(with: login),
+                    willPerformHTTPRedirection: HTTPURLResponse(url: login, statusCode: 302, httpVersion: nil, headerFields: nil)!,
+                    newRequest: URLRequest(url: login)) { followed = $0 }
+check(followed == nil, "a redirect is not followed: a sign-in page's 200 is no upload")
+uploader.remove(kind: .influx); uploader.remove(kind: .jolt)
+check(uploader.servers.isEmpty && Keychain.kept.isEmpty, "removed")
 
 print("\(checks) checks, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

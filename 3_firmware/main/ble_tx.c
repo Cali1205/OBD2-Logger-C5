@@ -22,6 +22,8 @@ static uint32_t rounds;
 static char last_round[REC_MAX + 8];   /* "live ...\n", sent again on connect, so the app shows values at once; tx_mtx */
 static char txbuf[1024];               /* any other message on its way out; tx_mtx. The longest is the status: 821 bytes at most */
 static int64_t trip_ms = -1, charge_ms = -1;     /* start of the running trip/charge, -1: none */
+#define UP_ANSWER 120                  /* "<id> <status> <90 bytes of the server's answer>" */
+static QueueHandle_t up_q;             /* the app's latest one, as it came */
 
 size_t ble_chunk(uint16_t c)
 {
@@ -179,6 +181,8 @@ size_t ble_stream_chunk(void)
 
 void ble_state_name(char *out, size_t cap) { strlcpy(out, state_name, cap); }
 
+bool ble_car_read(void) { return !strcmp(state_name, "active") || !strcmp(state_name, "usb"); }
+
 void ble_state(const char *state, double vbat)
 {
     vbat_last = vbat;
@@ -219,4 +223,64 @@ void ble_send_round(const char *stored)
     }
 }
 
-void ble_tx_setup(void) { if (!tx_mtx) tx_mtx = xSemaphoreCreateMutex(); }
+/* ------------------------------------------------------------------ requests the app sends for the logger */
+
+int ble_relay(void)
+{
+    if (!ble_link.subscribed || !ble_secured(ble_link.conn) || !ble_car_read() || ota_running() || ble_sniff_wanted() ||
+        ble_reboot_pending()) return 0;
+    return ble_link.relay;
+}
+
+/* one line of a body, "+" before it and "\n" after it; a batch line can be longer than txbuf */
+static void tx_body_line(const char *p, size_t n)
+{
+    xSemaphoreTake(tx_mtx, portMAX_DELAY);
+    size_t k = n < sizeof txbuf - 2 ? n : sizeof txbuf - 2;
+    txbuf[0] = '+';
+    memcpy(txbuf + 1, p, k);
+    if (k == n) { txbuf[k + 1] = '\n'; tx_msg(txbuf, k + 2); }
+    else {
+        ble_v2x_tx_active(true);
+        tx_raw(txbuf, k + 1, 0);
+        tx_raw(p + k, n - k, 0);
+        tx_raw("\n", 1, 0);
+        ble_v2x_tx_active(false);
+    }
+    xSemaphoreGive(tx_mtx);
+}
+
+static bool up_go(int server, bool (*go)(void)) { return go() && (ble_relay() & server); }
+
+bool ble_up(int server, const char *url, const char *body, size_t len, bool (*go)(void), int *status, char *answer, size_t cap)
+{
+    static uint32_t id;                                        /* only the net task asks */
+    if (!up_go(server, go)) return false;
+    ble_say("up %u %s %s", (unsigned)++id, server == RELAY_JOLT ? "jolt" : "influx", url);
+    const char *line;
+    for (size_t n, pos = 0; up_next(body, len, &pos, &line, &n);) {
+        vTaskDelay(1);      /* a mutex is not handed over fairly: in this gap the main loop's "live" gets it */
+        if (!up_go(server, go)) return false;
+        tx_body_line(line, n);                                 /* a cut line shows in the byte count */
+    }
+    vTaskDelay(1);
+    if (!up_go(server, go)) return false;
+    ble_say("up-end %u %u", (unsigned)id, (unsigned)up_bytes(body, len));
+    char a[UP_ANSWER];
+    for (int64_t t0 = dev_ms(); up_go(server, go) && dev_ms() - t0 < 20000;)
+        if (xQueueReceive(up_q, a, pdMS_TO_TICKS(100)) == pdTRUE && up_reply(a, id, status, answer, cap)) return true;
+    return false;
+}
+
+void ble_up_answer(const char *arg)                            /* the blecmd task */
+{
+    char a[UP_ANSWER];
+    strlcpy(a, arg, sizeof a);
+    xQueueOverwrite(up_q, a);                                  /* status and text travel together */
+}
+
+void ble_tx_setup(void)
+{
+    if (!tx_mtx) tx_mtx = xSemaphoreCreateMutex();
+    if (!up_q) up_q = xQueueCreate(1, UP_ANSWER);
+}

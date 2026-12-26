@@ -9,10 +9,13 @@ class CBUUID: Equatable {
 }
 
 enum CBManagerState: Int { case unknown, resetting, unsupported, unauthorized, poweredOff, poweredOn }
+enum CBPeripheralState: Int { case disconnected, connecting, connected, disconnecting }
 enum CBCharacteristicWriteType: Int { case withResponse, withoutResponse }
 
 let CBAdvertisementDataLocalNameKey = "kCBAdvDataLocalName"
 let CBCentralManagerScanOptionAllowDuplicatesKey = "kCBScanOptionAllowDuplicates"
+let CBCentralManagerOptionRestoreIdentifierKey = "kCBInitOptionRestoreIdentifier"
+let CBCentralManagerRestoredStatePeripheralsKey = "kCBRestoredPeripherals"
 let CBATTErrorDomain = "CBATTErrorDomain"
 let CBErrorDomain = "CBErrorDomain"
 
@@ -32,6 +35,7 @@ protocol CBPeripheralDelegate: AnyObject {}
 class CBPeripheral: NSObject {
     var identifier = UUID()
     var name: String?
+    var state = CBPeripheralState.disconnected
     var services: [CBService]?
     weak var delegate: CBPeripheralDelegate?
     var canSendWriteWithoutResponse = true
@@ -45,7 +49,7 @@ class CBPeripheral: NSObject {
 
 protocol CBCentralManagerDelegate: AnyObject {}
 class CBCentralManager: NSObject {
-    init(delegate: CBCentralManagerDelegate?, queue: DispatchQueue?) {}
+    init(delegate: CBCentralManagerDelegate?, queue: DispatchQueue?, options: [String: Any]? = nil) {}
     var state = CBManagerState.unknown
     func scanForPeripherals(withServices s: [CBUUID]?, options: [String: Any]? = nil) {}
     func stopScan() {}
@@ -56,4 +60,15 @@ class CBCentralManager: NSObject {
 
 enum SHA256 {
     static func hash(data: Data) -> [UInt8] { [] }
+}
+
+enum Keychain {
+    static var kept: [String: String] = [:]
+    static var refuses = false
+    static func get(_ account: String) -> String? { kept[account] }
+    @discardableResult static func set(_ value: String, for account: String) -> Bool {
+        if !refuses { kept[account] = value }
+        return !refuses
+    }
+    static func remove(_ account: String) { kept[account] = nil }
 }
