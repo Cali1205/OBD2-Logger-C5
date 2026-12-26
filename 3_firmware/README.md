@@ -217,7 +217,7 @@ in ESP-IDF 5.5.6 (as used by github.com/pit711/V2X2MAP); an IDF update may chang
 - Without 12 V pairing is always open.
 - **A power-on means "the car was opened"**: the logger then asks for up to 2 min (1 min with Car2X) whether the car
   is switched on, and after that not again; with Car2X it still notices when the car is driven off. After a restart
-  by the app or a crash it asks only twice.
+  by the app, an update or a crash two rounds decide.
 
 ## Flow
 

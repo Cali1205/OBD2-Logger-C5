@@ -237,7 +237,7 @@ static bool active(bool usb)
 {
     static sess_t sess;
     sess_init(&sess, cfg.trip_gap_s);
-    if (!can_start(cfg.can_pad)) { ESP_LOGE(TAG, "CAN did not start"); if (usb) return false; go_to_sleep(NULL); }
+    if (!car.parked && !can_start(cfg.can_pad)) { ESP_LOGE(TAG, "CAN did not start"); if (usb) return false; go_to_sleep(NULL); }
     /* On 12 V start Car2X at once; on USB wait until a car actually answers so probing does not toggle the radio */
     if (cfg.car2x && (!usb || car.parked)) v2x_radio_start();
     car2x_t car2x = { .still_since = -1, .last_window = v2x_on(&cfg) ? dev_ms() : 0 };
@@ -281,7 +281,7 @@ static bool active(bool usb)
         if (x.has_soc) handle_sample(&sess, &x);
         if (v2x_on(&cfg)) car2x_tick(&car2x, &x);
         if ((off = act == USE_STOP)) continue;
-        if (act != USE_ASK || !use.seen) ble_dtc_drop();
+        if (act != USE_ASK) ble_dtc_drop();          /* only a car that is certainly on */
         else {
             car_clock(rtc.epoch);
             if (ble_dtc_take()) read_faults();
@@ -314,11 +314,8 @@ static void bench(void)
     for (int i = 0, n = 0;; i++) {
         if (i % 2 == 0) car_check();               /* every 10 s */
         led_rgb(6, 3, 0);
-        if (!may_ask()) {
-            /* no longer asked, but Car2X tells when it is driven off */
-            if (v2x_on(&cfg) && can_present()) { car.parked = true; active(true); }
-            if (n++ % 12 == 0) net_flush(40);
-        }
+        if (can_present() && !may_ask()) { car.parked = true; active(true); }     /* from now on it counts as parked */
+        if (!can_present() && n++ % 12 == 0) net_flush(40);
         led_rgb(0, 0, 0);
         ESP_LOGI(TAG, "pin 16: %.2f V, files waiting: %s", vbat_read(), storage_pending() ? "yes" : "no");
         ble_state("bench", vbat_read());

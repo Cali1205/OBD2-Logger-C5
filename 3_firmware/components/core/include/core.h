@@ -127,9 +127,10 @@ typedef struct {
 /* May the car be asked? A locked car takes a request for a break-in and sounds the alarm, and it cannot be asked
  * whether it is locked. So the asking ends when the car is switched off - that comes before the locking - and
  * nothing the car would have to be asked for starts it again. */
-typedef enum { USE_ASK, USE_AGAIN, USE_STOP } use_act_t;     /* AGAIN: looks switched off, ask once more in a second */
+/* ASK: it is on. WAIT: not known, go on for now. AGAIN: looks switched off, ask once more in a second */
+typedef enum { USE_ASK, USE_WAIT, USE_AGAIN, USE_STOP } use_act_t;
 typedef struct {
-    int wait_ms, quiet_ms;                   /* asks this long: a car that is not on yet; one standing in P or not answering */
+    int wait_ms, quiet_ms;                   /* asks this long: a car that is not on yet; one standing in P */
     int64_t since, told;                     /* told: gear or consumers were last known */
     bool seen, moving, in_gear;              /* seen: it was on */
     uint8_t off;                             /* rounds in a row that say it is off */

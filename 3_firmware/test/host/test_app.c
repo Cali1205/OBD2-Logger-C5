@@ -241,6 +241,12 @@ int main(int argc, char **argv)
         CHECK(!locked_asks && says_unreachable == 1, "asked %d, told %d", locked_asks, says_unreachable);
         drive("sniffer while locked", S(COMMUTE, { 3600, OFF | L }), USB, car2x, true, 1500, 's');
         CHECK(!locked_asks, "asked %d", locked_asks);
+        drive("locked nine seconds after the switching off", S({ 20, ON }, { 603, DRIVE }, { 9, OFF }, { 3600, OFF | L }), USB, car2x, true, 0, 0);
+        CHECK(!locked_asks && trips == 1, "asked %d, trips %d", locked_asks, trips);
+        drive("the same, five seconds earlier", S({ 20, ON }, { 598, DRIVE }, { 9, OFF }, { 3600, OFF | L }), USB, car2x, true, 0, 0);
+        CHECK(!locked_asks && trips == 1, "asked %d, trips %d", locked_asks, trips);
+        drive("restart by the app, opened but never switched on", S({ 20, OFF }, { 7200, OFF | L }), USB, car2x, true, 1500, 'r');
+        CHECK(now - last_locked_ask > 3600000, "asked again after the restart");
         sniff_s = 900;
         drive("sniffer while driving, locked meanwhile", S(COMMUTE, { 3600, OFF | L }), USB, car2x, true, 300, 's');
         CHECK(!locked_asks && trips == 1, "asked %d, trips %d", locked_asks, trips);

@@ -7,7 +7,7 @@
 /* ================================================================ may the car be asked? */
 #define GEAR_P 8              /* gear_raw: 8 P, 7 R or N, 5 D, 12 B */
 #define AUX_OFF_KW 0.4        /* in P with the car on the high-voltage consumers take 1 kW and more, switched off 0.1 to 0.3 */
-#define LOST_MS 30000         /* standing without an answer, or without one from the unit that knows gear and consumers */
+#define LOST_MS 30000         /* without an answer in gear, or standing without one from the unit that knows gear and consumers */
 
 void use_init(use_t *u, int64_t now, int wait_s, int quiet_s)
 {
@@ -16,23 +16,26 @@ void use_init(use_t *u, int64_t now, int wait_s, int quiet_s)
 
 use_act_t use_feed(use_t *u, const sample_t *x)
 {
-    bool charging = x->has_mode && x->mode > 1;
     if (x->has_speed) u->moving = x->speed >= 1;
+    else if (x->has_gear && x->gear == GEAR_P) u->moving = false;
     if (x->has_gear || x->has_aux) u->told = x->dev_ms;
     bool told = x->dev_ms - u->told <= LOST_MS;
+    /* The gear comes only every other round: with the consumers gone, the last one is out of date. The unit was silent
+     * for minutes on some days: standing, that counts as off. */
+    bool gone = x->has_aux ? x->aux_kw < AUX_OFF_KW : !told;
     if (x->has_gear) u->in_gear = x->gear != GEAR_P;
-    else if (!told) u->in_gear = false;              /* it was silent for minutes on some days: standing, that counts as off */
+    else if (gone) u->in_gear = false;
     /* The consumers go within a round when the car is switched off, the speed only three minutes later: long after
      * the locking. */
-    bool consumers = u->moving || u->in_gear || (x->has_aux ? x->aux_kw >= AUX_OFF_KW : told);
-    if (x->has_soc && x->has_speed && !(x->has_mode && x->mode != 1) && consumers) {
+    bool other = x->has_mode && x->mode != 1;        /* charging or off */
+    if (x->has_soc && (x->has_speed || (x->has_gear && u->in_gear)) && !other && (u->moving || u->in_gear || !gone)) {
         if (u->moving || u->in_gear || !u->seen) u->since = x->dev_ms;
         u->seen = true; u->off = 0;
         return x->dev_ms - u->since > u->quiet_ms ? USE_STOP : USE_ASK;
     }
     /* not on yet, or the answers stopped while driving or at a traffic light (bus trouble): that is no switching off */
-    int patience = charging ? 0 : !u->seen ? u->wait_ms : u->moving ? u->quiet_ms : u->in_gear ? LOST_MS : 0;
-    if (patience) return x->dev_ms - u->since > patience ? USE_STOP : USE_ASK;
+    int patience = other && (u->seen || x->mode > 1) ? 0 : !u->seen ? u->wait_ms : u->moving || u->in_gear ? LOST_MS : 0;
+    if (patience) return x->dev_ms - u->since > patience ? USE_STOP : USE_WAIT;
     return u->off++ ? USE_STOP : USE_AGAIN;
 }
 
