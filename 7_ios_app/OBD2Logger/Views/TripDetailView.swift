@@ -4,6 +4,8 @@ import SwiftUI
 /// One trip or charge: where on the map, the rest in words.
 struct TripDetailView: View {
     let summary: Summary
+    @AppStorage("vehicle_mass_kg") private var mass = 2600.0
+    @FocusState private var typing: Bool
 
     private struct Place: Identifiable {
         let id: String
@@ -29,6 +31,7 @@ struct TripDetailView: View {
                     LabeledContent(row.0, value: row.1)
                 }
             }
+            if summary.kind == .trip { hills }
             if !more.isEmpty {
                 Section("More") {
                     ForEach(more, id: \.name) { f in
@@ -39,6 +42,39 @@ struct TripDetailView: View {
         }
         .navigationTitle(summary.kind == .trip ? "Trip" : "Charging session")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { typing = false }
+            }
+        }
+    }
+
+    @ViewBuilder private var hills: some View {
+        if summary.reading["climb_m"] != nil {
+            let h = Hills(summary.reading, massKg: mass)
+            Section {
+                if let h {
+                    LabeledContent("Uphill", value: "\(Format.value(h.climbM, decimals: 0)) m")
+                    LabeledContent("Downhill", value: "\(Format.value(h.descentM, decimals: 0)) m")
+                    LabeledContent("Energy for the hills", value: "\(Format.value(h.energyKwh, decimals: 2)) kWh")
+                    if let c = h.flatPer100km {
+                        LabeledContent("Consumption without them", value: "\(Format.value(c, decimals: 1)) kWh/100 km")
+                    }
+                }
+                LabeledContent("Vehicle weight (kg)") {
+                    TextField("2600", value: $mass, format: .number)
+                        .keyboardType(.numberPad)
+                        .multilineTextAlignment(.trailing)
+                        .focused($typing)
+                        .accessibilityLabel("Vehicle weight in kilograms")
+                }
+            } header: {
+                Text("Hills")
+            } footer: {
+                Text("Estimated from the weight with load. Uphill it has to be lifted, downhill the recuperation brings most of that back. Below zero: the trip ended lower than it began.")
+            }
+        }
     }
 
     private var places: [Place] {
@@ -76,7 +112,12 @@ struct TripDetailView: View {
         if summary.kind == .charge, let dc = r["dc"] { rows.append(("Type", dc == 1 ? "DC" : "AC")) }
         add("Consumption", "kwh_per_100km", "kWh/100 km")
         add(summary.kind == .trip ? "Energy used" : "Energy charged", "energy_kwh", "kWh")
-        add("Recuperated", "recup_kwh", "kWh")
+        if let back = r["recup_kwh"] {
+            var text = "\(Format.value(back, decimals: 1)) kWh"
+            if let used = r["energy_kwh"], used + back > 0 { text += " (\(Format.value(back / (used + back) * 100, decimals: 0)) % of what was drawn)" }
+            rows.append(("Recuperated", text))
+        }
+        add("Recuperation efficiency", "recup_eff_pct", "%", decimals: 0)
         add("Top speed", "speed_max_kmh", "km/h", decimals: 0)
         add("Highest power", "power_max_kw", "kW")
         add("Average power", "power_avg_kw", "kW")

@@ -34,6 +34,8 @@ checked on the PC (`pc_check/`). The app runs from TestFlight on an iPhone again
 - **Fault codes** (Logger tab): reads the control units' stored codes and shares them as text. Nothing is cleared.
 - **Firmware** (Logger tab): **update over Bluetooth** from the release `firmware-latest` (built by
   `.github/workflows/firmware.yml`, its title is the version; no GitHub account needed) or from a file.
+  *Offer test versions* also looks at `firmware-beta`, which the same workflow fills when started by hand on a branch;
+  the one published last is offered.
   Installing asks first; the screen stays on while the update is sent.
 - **Diagnosis** (Logger tab): voltage at pin 16, uptime, memory, why the logger last started, the latest
   messages, restart.

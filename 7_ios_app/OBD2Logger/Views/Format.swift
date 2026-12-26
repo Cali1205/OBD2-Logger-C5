@@ -22,7 +22,7 @@ enum Format {
     static func state(_ s: LoggerState) -> (String, Color, String) {
         switch s {
         case .active: return ("Reading the car", .green, "dot.radiowaves.left.and.right")
-        case .quiet: return ("Leaving the bus alone", .orange, "pause.circle")
+        case .quiet: return ("Car is off, not asking it", .orange, "pause.circle")
         case .setup: return ("Waiting for the app", .teal, "iphone.radiowaves.left.and.right")
         case .sleep: return ("About to sleep", .indigo, "moon.zzz")
         case .bench: return ("On USB, no car on the bus", .yellow, "wrench.and.screwdriver")

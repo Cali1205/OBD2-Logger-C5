@@ -1,5 +1,6 @@
 # Logger firmware: every push to main that touches 3_firmware builds it, and the release "firmware-latest"
 # then carries obd2logger.bin. Its title is the firmware version; the app compares it with the logger's.
+# Started by hand on another branch it fills "firmware-beta" instead: the app's test versions.
 name: Firmware
 
 on:
@@ -9,10 +10,17 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: firmware
+  group: firmware-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -C 3_firmware/test/host -o vectors.h
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -34,7 +42,7 @@ jobs:
           path: out
 
   release:
-    needs: build
+    needs: [build, test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -42,11 +50,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: obd2logger
-      - name: Replace firmware-latest
+      - name: Replace the release
         env:
+          TAG: ${{ github.ref == 'refs/heads/main' && 'firmware-latest' || 'firmware-beta' }}
+          KIND: ${{ github.ref == 'refs/heads/main' && '--prerelease=false' || '--prerelease' }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release delete firmware-latest --cleanup-tag -y || true
-          gh release create firmware-latest obd2logger.bin --target "$GITHUB_SHA" --title "$(cat version.txt)" \
-            --notes "Logger firmware built from ${GITHUB_SHA::7}. The app finds it itself: Logger tab → Check GitHub for a newer version."
+          gh release delete "$TAG" --cleanup-tag -y || true
+          gh release create "$TAG" obd2logger.bin "$KIND" --target "$GITHUB_SHA" --title "$(cat version.txt)" \
+            --notes "Logger firmware built from ${GITHUB_SHA::7}. The app finds it itself: Logger tab → Firmware (test versions: switch on \"Offer test versions\" there)."

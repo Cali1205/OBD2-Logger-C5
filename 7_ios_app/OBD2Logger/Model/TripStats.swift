@@ -49,8 +49,8 @@ struct TripStats: Equatable {
 
     // every field session.c writes into a trip or a charge
     static let columns = ["duration_s", "soc_start", "soc_end", "odo_start", "odo_end", "distance_km", "energy_kwh",
-        "recup_kwh", "kwh_per_100km", "speed_max_kmh", "power_max_kw", "power_avg_kw", "dc", "lat_start", "lon_start",
-        "lat_end", "lon_end", "lat", "lon", "outside_temp_c"]
+        "recup_kwh", "kwh_per_100km", "speed_max_kmh", "climb_m", "descent_m", "recup_eff_pct", "power_max_kw",
+        "power_avg_kw", "dc", "lat_start", "lon_start", "lat_end", "lon_end", "lat", "lon", "outside_temp_c"]
 
     static func csv(_ summaries: [Summary]) -> String {
         let iso = ISO8601DateFormatter()
