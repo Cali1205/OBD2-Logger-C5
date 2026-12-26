@@ -236,7 +236,8 @@ in ESP-IDF 5.5.6 (as used by github.com/pit711/V2X2MAP); an IDF update may chang
   may be locked by the time it stops.
   From then on nothing goes onto the bus, whatever the app wants. It starts again only by something that needs no
   request: the voltage at pin 16 going away and coming back, a power-on, or, with Car2X on, the car's own messages
-  from more than 200 m away: a sender that was heard at the parking place and is still as loud there. A restart by the app does not start it. A trip stays open for
+  from the road: a sender that stays as loud as only the own car is for more than 250 m (so the first 300 m or so
+  of such a drive are missing). A restart by the app does not start it. A trip stays open for
   `trip_gap_s`, so a short stop does not cut it in two. **Without Car2X the rest of a drive is missing** after a stop
   during which the car was switched off but the voltage (or the USB supply) stayed.
   Limits: when a locked car starts charging or tops up its 12 V battery, the voltage rises just like when it is switched

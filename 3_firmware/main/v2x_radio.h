@@ -12,7 +12,7 @@ static inline bool v2x_on(const cfg_t *c) { return c->car2x; }     /* built in a
 void v2x_radio_start(void);
 void v2x_radio_stop(void);                 /* the radio back to the WLAN */
 void v2x_car(double lat, double lon, double kmh);   /* the car as OBD sees it, NAN if unknown: finds the own car's messages */
-void v2x_park(double lat, double lon);     /* the car stands here, off and no longer asked: from now on listen for it being driven off */
+void v2x_park(void);                       /* the car is off and no longer asked: from now on listen for it being driven off */
 bool v2x_driven_off(void);
 void v2x_window(int timeout_s);            /* radio to the WLAN for an upload, then back if it was on */
 void v2x_window_begin(bool road);          /* the same without waiting: Car2X pauses, the caller goes on reading OBD */
@@ -34,7 +34,7 @@ static inline bool v2x_on(const cfg_t *c) { (void)c; return false; }
 static inline void v2x_radio_start(void) {}
 static inline void v2x_radio_stop(void) {}
 static inline void v2x_car(double lat, double lon, double kmh) { (void)lat; (void)lon; (void)kmh; }
-static inline void v2x_park(double lat, double lon) { (void)lat; (void)lon; }
+static inline void v2x_park(void) {}
 static inline bool v2x_driven_off(void) { return false; }
 static inline void v2x_window(int timeout_s) { (void)timeout_s; }
 static inline void v2x_window_begin(bool road) { (void)road; }

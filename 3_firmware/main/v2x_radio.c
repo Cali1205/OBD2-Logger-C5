@@ -44,8 +44,8 @@ static int32_t rssi_ego_sum;
 static int64_t rx_since_us, rx_on_us, rx_t0_us;
 static double car_lat = NAN, car_lon = NAN, car_kmh = NAN;
 static v2x_ego_t ego;
-static v2x_park_t park;                                /* v2x_task's while parked is set */
-static volatile bool parked, driven_off;
+static v2x_park_t park;
+static volatile bool driven_off;
 
 /* ---------------------------------------------------------------- receive */
 static void on_rx(void *buf, wifi_promiscuous_pkt_type_t type)
@@ -80,7 +80,7 @@ static void v2x_task(void *arg)
             double la = car_lat, lo = car_lon, kmh = car_kmh;
             portEXIT_CRITICAL(&mux);
             own = v2x_ego_feed(&ego, &m, r->dev_ms, la, lo, kmh);
-            if (parked && v2x_drove_off(&park, &m, r->rssi)) driven_off = true;
+            if (v2x_drove_off(&park, &m, r->rssi)) driven_off = true;
             /* which sender is the own car, for the app's map; again every 10 s for an app that connects later */
             static uint8_t told[6]; static int64_t told_at = -10000;
             if (own && (memcmp(told, m.mac, 6) || r->dev_ms - told_at >= 10000)) {
@@ -281,13 +281,13 @@ void v2x_car(double lat, double lon, double kmh)
     portEXIT_CRITICAL(&mux);
 }
 
-void v2x_park(double lat, double lon)
+void v2x_park(void)
 {
-    parked = false;
     v2x_car(NAN, NAN, NAN);                            /* no other car nearby is taken for the own one */
-    park = (v2x_park_t){ .lat = lat, .lon = lon };
+    portENTER_CRITICAL(&mux);
+    park = (v2x_park_t){ 0 };
     driven_off = false;
-    parked = true;
+    portEXIT_CRITICAL(&mux);
 }
 
 bool v2x_driven_off(void) { return driven_off; }
